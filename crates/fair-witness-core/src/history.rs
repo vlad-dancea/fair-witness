@@ -169,7 +169,7 @@ fn short(id: &str) -> &str {
 }
 
 /// A git command that reads nothing from the user's setup and asks nothing.
-fn git() -> Command {
+pub(crate) fn git() -> Command {
     let mut command = Command::new("git");
     for name in INHERITED_ENVIRONMENT {
         command.env_remove(name);
