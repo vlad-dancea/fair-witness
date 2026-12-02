@@ -8,7 +8,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Instant;
 
 use super::event::{Event, Events};
-use super::retry::{FailedSets, Undecided};
+use super::retry::{FailedSets, Retries, Undecided};
 use crate::dmp::{Dmp, DmpSource, kept_warning};
 use crate::review::{Input, Reviewer, Trace, Verdict, spoken};
 use crate::state::StateKeeper;
@@ -28,6 +28,7 @@ pub(super) struct ReviewLoop {
     pub(super) filter: Filter,
     pub(super) events: Arc<Events>,
     pub(super) state: Option<Arc<StateKeeper>>,
+    pub(super) retries: Retries,
     pub(super) failed: FailedSets,
     pub(super) another_model: Arc<Notify>,
 }
@@ -43,6 +44,7 @@ impl ReviewLoop {
         events: Arc<Events>,
         retry_waits: Vec<Duration>,
     ) -> Self {
+        let retries = Retries::new(retry_waits);
         Self {
             reviewer,
             dmp,
@@ -51,7 +53,8 @@ impl ReviewLoop {
             filter,
             events,
             state: None,
-            failed: FailedSets::new(retry_waits),
+            failed: FailedSets::new(retries.clone()),
+            retries,
             another_model: Arc::default(),
         }
     }
@@ -118,7 +121,7 @@ impl ReviewLoop {
                 }
                 Err(error) => error,
             };
-            let (failed, wait) = self.failed.count_failure(set, &mut undecided, &error);
+            let (failed, wait) = self.retries.after_failure(set, &mut undecided, &error);
             self.events.send(failed);
             match wait {
                 Some(wait) => tokio::time::sleep(wait).await,
@@ -231,6 +234,7 @@ mod tests {
         fn new(reviewer: Arc<dyn Reviewer>) -> Self {
             let root = tempfile::tempdir().unwrap();
             let (sender, reported) = mpsc::unbounded_channel();
+            let retries = Retries::new(RETRY_WAITS.to_vec());
             Self {
                 review_loop: ReviewLoop {
                     reviewer,
@@ -240,7 +244,8 @@ mod tests {
                     filter: Filter::new(root.path()).unwrap(),
                     events: Arc::new(Events::new(sender, None)),
                     state: None,
-                    failed: FailedSets::new(RETRY_WAITS.to_vec()),
+                    failed: FailedSets::new(retries.clone()),
+                    retries,
                     another_model: Arc::default(),
                 },
                 reported,
