@@ -1,3 +1,5 @@
+//! Starting the binary and building the folders and fake servers the tests run it against.
+
 use std::io::{BufRead, BufReader, Read};
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;

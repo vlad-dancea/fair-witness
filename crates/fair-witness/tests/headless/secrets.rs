@@ -1,3 +1,5 @@
+//! Where the API key and the DAMAP login may be sent.
+
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
 

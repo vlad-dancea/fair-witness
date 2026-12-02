@@ -1,3 +1,5 @@
+//! Where the DMP comes from: a file, DAMAP, or the saved copy when DAMAP fails.
+
 use fair_witness_core::project::{Config, Credentials, DamapConfig, DamapLogin, Project};
 use fair_witness_core::testing::{Download, answer, fake_damap, fake_model, one_token};
 use serde_json::{Value, json};

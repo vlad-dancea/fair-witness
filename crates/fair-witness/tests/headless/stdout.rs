@@ -1,3 +1,5 @@
+//! What happens when nobody reads the events on stdout.
+
 use std::io::Read;
 use std::path::Path;
 use std::thread;

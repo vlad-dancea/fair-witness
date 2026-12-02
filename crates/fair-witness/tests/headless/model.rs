@@ -1,3 +1,5 @@
+//! Reviews with the fake model: verdicts, failures that go away, and the start-up model check.
+
 use fair_witness_core::project::Project;
 use fair_witness_core::testing::{
     EFFORT_REFUSED, Reply, asking_to_wait, bad_request, failure, fake_model, one_token,

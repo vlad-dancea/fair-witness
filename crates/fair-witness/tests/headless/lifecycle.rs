@@ -1,3 +1,5 @@
+//! Exit codes, stopping, being killed, and what a run finds after a stop.
+
 use std::net::TcpListener;
 
 use fair_witness_core::project::{Config, DamapConfig, Project};
