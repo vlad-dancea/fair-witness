@@ -99,7 +99,7 @@ pub struct Replaying {
     pub records: UnboundedReceiver<Record>,
     /// Resolves once the replay has stopped and removed its temporary folder, which it does
     /// after the checkout in progress when `records` is dropped, so a caller that exits waits
-    /// for it.
+    /// for it. It fails when the task panicked, which closes `records` without a `WatchStopped`.
     pub stopped: JoinHandle<()>,
 }
 

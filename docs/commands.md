@@ -54,7 +54,7 @@ With `--dmp-file`, `--ai-url` and `--model`, `replay` checks each set. With none
 | Code | When |
 |---|---|
 | `0` | `setup` or `logout` finished, `run` was stopped, or `replay` replayed every commit or was stopped |
-| `1` | `run` or `replay` failed while it went on, such as when nothing reads its events or when `replay` cannot read a commit, or `setup` or `logout` failed |
+| `1` | `run` or `replay` failed while it went on, such as when nothing reads its events or when `replay` cannot read a commit or stops early, or `setup` or `logout` failed |
 | `2` | `run` or `replay` could not start, such as in a folder that is not set up, with a model or effort the API refuses, or for a repository that cannot be cloned. Any command exits with 2 on an option it does not accept or when it cannot read the current folder |
 
 [Stopping and exit codes](scripting.md#stopping-and-exit-codes) describes when `run --headless` stops, and [Replaying a git history](scripting.md#replaying-a-git-history) when `replay` does.

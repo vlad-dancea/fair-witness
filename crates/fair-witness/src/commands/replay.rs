@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::dmp::{Dmp, FileDmp};
 use fair_witness_core::review::ModelReviewer;
 use fair_witness_core::session::{Range, Replay, Replaying};
+use tokio::task::JoinError;
 
 use super::Failure;
 use super::ai::{AiArgs, ai, model_reviewer};
@@ -104,8 +105,18 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     .await;
     // A checkout that is running ends first, and then the folder is removed. Exiting before would
     // leave it behind.
-    let _ = ended.await;
-    printed.map_err(Failure::Failed)
+    finished(printed, ended.await)
+}
+
+/// Fails when printing failed or the replay task did. A panic in the task closes the events
+/// without a `WatchStopped`, which prints as the end of a replay that went through every commit.
+fn finished(printed: Result<()>, ended: Result<(), JoinError>) -> Result<(), Failure> {
+    printed.map_err(Failure::Failed)?;
+    ended.map_err(|e| {
+        Failure::Failed(anyhow!(
+            "the replay stopped early, so commits are missing: {e}"
+        ))
+    })
 }
 
 /// What a replay that checks changes has once the API takes the model and the DMP is read.
@@ -145,4 +156,24 @@ async fn checking(here: &Path, args: &Args) -> Result<Option<Checking>> {
         reviewer,
         unchecked,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn fails_with_exit_code_1_when_the_replay_task_panics() {
+        let panicked = tokio::spawn(async { panic!("the history changed") }).await;
+
+        let failure = finished(Ok(()), panicked).unwrap_err();
+
+        assert_eq!(failure.exit_code(), 1);
+        let error = failure.error().to_string();
+        assert!(
+            error.starts_with("the replay stopped early, so commits are missing: "),
+            "{error}"
+        );
+        assert!(error.contains("the history changed"), "{error}");
+    }
 }
