@@ -93,7 +93,7 @@ The first `trace` of each review is a `dmp_version`. It names the version of the
 - `modified`: when the plan last changed, if the maDMP says
 - `hash`: the first 12 hexadecimal digits of the SHA-256 of the text the model gets. That text is the JSON written out again, so whitespace in a file does not change the hash.
 
-A `dmp_status` event comes when the version, the line that names the DMP, or the problem with the DMP changes, as in `{"event":"dmp_status","status":"Comparing changes with project #3 - Soil samples.","version":{...}}`. A `dmp_status` with a `warning` says that `run` could not fetch the DMP. An example is a file that is not valid JSON because it is half saved. The reviews then go on with the last version, as [When the DMP changes](how-reviews-work.md#when-the-dmp-changes) describes. The warning comes again only when it says something else. The next `dmp_status` without a `warning` says that fetching works again.
+A `dmp_status` event comes when the version, the line that names the DMP, or the problem with the DMP changes, as in `{"event":"dmp_status","status":"Comparing changes with project #3 - Soil samples.","version":{...}}`. A `dmp_status` with a `warning` says that `run` could not fetch the DMP, or fetched it but could not save its copy. An example of a failed fetch is a file that is not valid JSON because it is half saved. The reviews then go on with the last version, as [When the DMP changes](how-reviews-work.md#when-the-dmp-changes) describes. The warning comes again only when it says something else. The next `dmp_status` without a `warning` says that fetching works again.
 
 ## Stopping and exit codes
 

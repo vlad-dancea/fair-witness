@@ -28,7 +28,7 @@
 | `--ai-url` | `FAIR_WITNESS_AI_URL` | Base URL of the OpenAI-compatible API, instead of the one chosen in `setup` |
 | `--api-key` | `FAIR_WITNESS_API_KEY` | API key for the API at `--ai-url`. Needs `--ai-url` |
 | `--model` | `FAIR_WITNESS_MODEL` | Model to use, instead of the one chosen in `setup` |
-| `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, instead of the effort chosen with `m`. Any name goes to the API as given, such as `low` or `xhigh`. [The model panel](#the-model-panel) explains `default` and `none` |
+| `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, instead of the effort chosen with `m`. Any other name goes to the API as given, such as `low` or `xhigh`. [The model panel](#the-model-panel) explains `default` and `none` |
 | `--debounce-ms <ms>` | `FAIR_WITNESS_DEBOUNCE_MS` | How long the folder has to be quiet before its changes count as one set, in milliseconds (default 2000). A set ends at the latest 30 times this long after its first change |
 
 ## Exit codes

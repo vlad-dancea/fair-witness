@@ -114,7 +114,7 @@ created: data/patients.csv                                       #1
 
 - **`in line with the DMP`** (green): nothing to do.
 - **`contradicts the DMP`** (red): the model names the DMP field that the change clashes with and explains why. You also get a **desktop notification**, so you see the verdict even when the terminal is in the background.
-- **`review failed`**: the model could not be reached or gave no verdict. The line shows the reason and when fair-witness tries again, as [When a review fails](how-reviews-work.md#when-a-review-fails) describes.
+- **`review failed`**: the model could not be reached or gave no verdict. The line shows the reason and what comes next, as [When a review fails](how-reviews-work.md#when-a-review-fails) describes.
 
 You decide what to do about a contradiction. Undo the change, or update the DMP in DAMAP if the plan has changed. The next review uses the new version of the DMP.
 
