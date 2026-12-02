@@ -7,8 +7,7 @@ use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::net::{self, in_the_clear};
-use crate::review::retry_after;
+use crate::net::{self, in_the_clear, may_go_away, retry_after};
 
 /// How logging in to DAMAP tells the person in front of the screen how it goes.
 pub trait Notices: Sync {
@@ -111,11 +110,10 @@ impl Refusal {
     /// Whether the same request may succeed later, as after a server error, or when a proxy or
     /// rate limiter in front of the login server asks to wait.
     fn may_pass(&self) -> bool {
-        self.status.is_server_error()
-            || matches!(
-                self.status,
-                StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
-            )
+        // 409 Conflict is the one status that the model API retries and the login does not. OAuth
+        // servers answer a refused request with 400 or 401 and an error code (RFC 6749, RFC 8628),
+        // so a 409 here is a conflict in what was sent, which the same request meets again.
+        may_go_away(self.status) && self.status != StatusCode::CONFLICT
     }
 }
 
@@ -695,6 +693,31 @@ mod tests {
             Some(format!(
                 "login timed out; please try again: {url}/token answered 502 Bad Gateway"
             ))
+        );
+        assert_eq!(server.join().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn ends_the_login_at_once_on_a_conflict() {
+        let (url, server) = fake_model(vec![
+            answer(
+                "200 OK",
+                json!({
+                    "device_code": "secret",
+                    "user_code": "ABCD-EFGH",
+                    "verification_uri": "https://login.example.org/device",
+                    "expires_in": 60,
+                    "interval": 0,
+                }),
+            ),
+            answer("409 Conflict", json!({})),
+        ]);
+
+        let failed = login_server(&url).login(&Browser::default()).await;
+
+        assert_eq!(
+            failed.err().map(|e| format!("{e:#}")),
+            Some(format!("login failed: {url}/token answered 409 Conflict"))
         );
         assert_eq!(server.join().unwrap().len(), 2);
     }
