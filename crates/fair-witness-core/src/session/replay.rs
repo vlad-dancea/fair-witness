@@ -6,10 +6,11 @@ use anyhow::{Result, anyhow};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::task::JoinHandle;
 
+use super::Record;
 use super::event::{Event, Events};
-use super::retry::{RETRY_WAITS, Undecided};
+use super::retry::Undecided;
 use super::review_loop::ReviewLoop;
-use super::{Record, ReviewSettings};
+use super::reviews::Reviews;
 use crate::dmp::{Dmp, DmpSource};
 use crate::history::{Commit, History};
 use crate::review::Reviewer;
@@ -18,9 +19,7 @@ use crate::watcher::{Change, Filter};
 /// Reviews a git history one commit at a time, as `fair-witness replay` does.
 pub struct Replay {
     history: History,
-    review: Option<ReviewSettings>,
-    dmp_source: Option<Arc<dyn DmpSource>>,
-    retry_waits: Vec<Duration>,
+    reviews: Reviews,
 }
 
 impl Replay {
@@ -28,16 +27,14 @@ impl Replay {
     pub fn new(history: History) -> Self {
         Self {
             history,
-            review: None,
-            dmp_source: None,
-            retry_waits: RETRY_WAITS.to_vec(),
+            reviews: Reviews::new(),
         }
     }
 
     /// Reviews each change set against `dmp` with `reviewer`.
     pub fn reviewing(self, dmp: Dmp, reviewer: Arc<dyn Reviewer>) -> Self {
         Self {
-            review: Some(ReviewSettings { dmp, reviewer }),
+            reviews: self.reviews.reviewing(dmp, reviewer),
             ..self
         }
     }
@@ -46,7 +43,7 @@ impl Replay {
     /// fails.
     pub fn following(self, source: Arc<dyn DmpSource>) -> Self {
         Self {
-            dmp_source: Some(source),
+            reviews: self.reviews.following(source),
             ..self
         }
     }
@@ -54,36 +51,21 @@ impl Replay {
     /// Waits `waits` before the further attempts at a failed set instead of `RETRY_WAITS`.
     pub fn retry_waits(self, waits: Vec<Duration>) -> Self {
         Self {
-            retry_waits: waits,
+            reviews: self.reviews.retry_waits(waits),
             ..self
         }
     }
 
     /// Starts replaying, one commit at a time and in the order of the history.
     pub fn start(self) -> Result<Replaying> {
-        let Self {
-            history,
-            review,
-            dmp_source,
-            retry_waits,
-        } = self;
+        let Self { history, reviews } = self;
         let history = Arc::new(history);
         // Read before the first commit is checked out, so that no commit can change which of its
         // own paths a review may read.
         let filter = Filter::new(&history.root())?;
         let (sender, received) = mpsc::unbounded_channel();
         let events = Arc::new(Events::new(sender, None));
-        let review_loop = review.map(|ReviewSettings { dmp, reviewer }| ReviewLoop {
-            dmp_source,
-            ..ReviewLoop::new(
-                reviewer,
-                dmp,
-                history.root(),
-                filter.clone(),
-                events.clone(),
-                retry_waits,
-            )
-        });
+        let review_loop = reviews.into_loop(history.root(), filter.clone(), events.clone());
         let stopped = tokio::spawn(async move {
             replay(&history, &filter, &events, review_loop).await;
             // The events end only once the folder is gone, so that whoever sees them end may exit.

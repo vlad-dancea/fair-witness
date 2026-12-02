@@ -18,6 +18,7 @@ mod fixtures;
 mod replay;
 mod retry;
 mod review_loop;
+mod reviews;
 
 use event::Events;
 pub use event::{Event, Record};
@@ -25,22 +26,16 @@ pub use replay::{Replay, Replaying};
 pub use retry::RETRY_WAITS;
 use retry::Undecided;
 use review_loop::{ReviewLoop, move_past_unreviewed};
+use reviews::Reviews;
 
 /// Watches a project folder and, given a DMP, reviews each change set against it.
 pub struct Session {
     project: Project,
     debounce: Duration,
-    review: Option<ReviewSettings>,
-    dmp_source: Option<Arc<dyn DmpSource>>,
-    retry_waits: Vec<Duration>,
+    reviews: Reviews,
     another_model: Arc<Notify>,
     log: Option<PathBuf>,
     state: Option<Arc<StateKeeper>>,
-}
-
-struct ReviewSettings {
-    dmp: Dmp,
-    reviewer: Arc<dyn Reviewer>,
 }
 
 impl Session {
@@ -49,9 +44,7 @@ impl Session {
         Self {
             project,
             debounce: watcher::DEBOUNCE,
-            review: None,
-            dmp_source: None,
-            retry_waits: RETRY_WAITS.to_vec(),
+            reviews: Reviews::new(),
             another_model: Arc::default(),
             log: None,
             state: None,
@@ -66,7 +59,7 @@ impl Session {
     /// Reviews each change set against `dmp` with `reviewer`.
     pub fn reviewing(self, dmp: Dmp, reviewer: Arc<dyn Reviewer>) -> Self {
         Self {
-            review: Some(ReviewSettings { dmp, reviewer }),
+            reviews: self.reviews.reviewing(dmp, reviewer),
             ..self
         }
     }
@@ -75,7 +68,7 @@ impl Session {
     /// fails.
     pub fn following(self, source: Arc<dyn DmpSource>) -> Self {
         Self {
-            dmp_source: Some(source),
+            reviews: self.reviews.following(source),
             ..self
         }
     }
@@ -83,7 +76,7 @@ impl Session {
     /// Waits `waits` before the further attempts at a failed set instead of `RETRY_WAITS`.
     pub fn retry_waits(self, waits: Vec<Duration>) -> Self {
         Self {
-            retry_waits: waits,
+            reviews: self.reviews.retry_waits(waits),
             ..self
         }
     }
@@ -122,9 +115,7 @@ impl Session {
         let Self {
             project,
             debounce,
-            review,
-            dmp_source,
-            retry_waits,
+            reviews: options,
             another_model,
             log,
             state,
@@ -141,19 +132,13 @@ impl Session {
         let (sender, received) = mpsc::unbounded_channel();
         let events = Arc::new(Events::new(sender, log));
         let (queue, queued) = mpsc::unbounded_channel();
-        let review_loop = review.map(|ReviewSettings { dmp, reviewer }| ReviewLoop {
-            dmp_source,
-            state: state.clone(),
-            another_model,
-            ..ReviewLoop::new(
-                reviewer,
-                dmp,
-                project.root().to_path_buf(),
-                filter.clone(),
-                events.clone(),
-                retry_waits,
-            )
-        });
+        let review_loop = options
+            .into_loop(project.root().to_path_buf(), filter.clone(), events.clone())
+            .map(|review_loop| ReviewLoop {
+                state: state.clone(),
+                another_model,
+                ..review_loop
+            });
         let reviews = tokio::spawn({
             let events = events.clone();
             let state = state.clone();

@@ -34,31 +34,6 @@ pub(super) struct ReviewLoop {
 }
 
 impl ReviewLoop {
-    /// A loop that keeps no state, asks no other DMP source and has no other model to choose, as
-    /// a replay needs it.
-    pub(super) fn new(
-        reviewer: Arc<dyn Reviewer>,
-        dmp: Dmp,
-        root: PathBuf,
-        filter: Filter,
-        events: Arc<Events>,
-        retry_waits: Vec<Duration>,
-    ) -> Self {
-        let retries = Retries::new(retry_waits);
-        Self {
-            reviewer,
-            dmp,
-            dmp_source: None,
-            root,
-            filter,
-            events,
-            state: None,
-            failed: FailedSets::new(retries.clone()),
-            retries,
-            another_model: Arc::default(),
-        }
-    }
-
     // Reviews run one after another, so a review that newer changes make moot still finishes, and
     // the sets that came meanwhile wait in `queued`. A failed set that is due goes first, the
     // oldest of them, and until then it holds up nothing. A review stays limited by its timeout,
