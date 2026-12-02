@@ -79,6 +79,7 @@ pub struct FolderWatcher {
     watching: Watching,
     /// When `watching` had watched every folder.
     watched: Instant,
+    last_handed_on: Instant,
     events: UnboundedReceiver<Delivery>,
     sender: UnboundedSender<Delivery>,
     debounce: Duration,
@@ -109,6 +110,7 @@ impl FolderWatcher {
         Ok(Self {
             watching: Watching::On(debouncer),
             watched,
+            last_handed_on: watched,
             events,
             sender,
             debounce,
@@ -237,6 +239,9 @@ impl FolderWatcher {
                 Wake::Due => self.on_due(),
             };
             if let Some(report) = report {
+                if report.is_ok() {
+                    self.last_handed_on = Instant::now();
+                }
                 return report;
             }
         }
@@ -309,16 +314,20 @@ impl FolderWatcher {
         let mut arrived: Vec<PathBuf> = events.iter().filter_map(arrived_at).collect();
         let mut changes = self.known.handle(events);
         if let Some(noticed) = rescan {
-            // The dropped events came after the set held now began, or with this batch when
-            // none is held, so the files written since then count as changed, which can list
-            // a file of the held set again in the next. Events wait in the system's queue
-            // until notify reads them, longest when it overflows or is busy, so a dropped
-            // write can be older still, and a debounce more allows for some of that.
+            // Events wait in the system's queue until notify reads them, longest when it
+            // overflows or is busy, so a dropped write can be older than any event the watcher
+            // has. The last set handed on holds every change before it unless notify was behind
+            // then too, so the files written since then count as changed, and since a debounce
+            // before the set held now or this batch, which can begin earlier. That can list a
+            // file of the held set again in the next.
             let start = self
                 .held
                 .as_ref()
                 .map_or(first, |held| held.first.min(first));
-            let since = start.checked_sub(self.debounce).unwrap_or(start);
+            let since = start
+                .checked_sub(self.debounce)
+                .unwrap_or(start)
+                .min(self.last_handed_on);
             let found = self.rescan(since, noticed);
             if found.is_empty() {
                 // Nothing the watcher reports changed, as when the dropped events were reads,
