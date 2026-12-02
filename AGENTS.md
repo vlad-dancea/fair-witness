@@ -109,7 +109,8 @@ lists by name live next to the code. Leave them alone and never commit them.
 
 ## Code
 
-For where things live, ask the `how` skill or read `crates/`. Before you change the code, read
+For where things live, read [docs/architecture.md](docs/architecture.md), then ask the `how`
+skill or read `crates/`. Before you change the code, read
 [Rules the code keeps](docs/development.md#rules-the-code-keeps). They say what the core may
 depend on, who reads the working directory, how the model reads files, what error messages say
 and when an `allow` is fine.

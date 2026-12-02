@@ -13,11 +13,7 @@ mise run check          # everything CI checks: formatting, clippy, the core's d
 
 ## The crates
 
-`crates/` holds three crates:
-
-- `fair-witness-core` is a library that watches the folder, talks to DAMAP and reviews changes.
-- `fair-witness` is the binary with the commands, the setup questions and the full-screen interface.
-- `fair-witness-scenarios` runs the scenarios in `scenarios/` against the binary, with a fake model or a real one. It is a development tool, and dist does not release it.
+[Architecture](architecture.md) describes the three crates in `crates/`, what each may depend on and how a change travels from the watcher to a verdict.
 
 ## Rules the code keeps
 
