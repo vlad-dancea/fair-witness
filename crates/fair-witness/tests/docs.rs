@@ -191,26 +191,11 @@ fn variant_names(source: &str, name: &str) -> Vec<String> {
     names
 }
 
-/// Trace names that `docs/scripting.md` does not mention yet. The pull request that documents the
-/// steps of a review removes them from here, and the test fails until it does.
-const TRACE_NAMES_TO_DOCUMENT: &[&str] = &[
-    "model",
-    "prompt",
-    "sent",
-    "request",
-    "rate_limited",
-    "retrying",
-    "effort_not_allowed",
-    "reply",
-    "tool_result",
-    "failed",
-];
-
 #[test]
 fn scripting_guide_names_every_event_and_trace() {
     let core = root().join("crates/fair-witness-core/src");
     let events = variant_names(
-        &fs::read_to_string(core.join("session.rs")).unwrap(),
+        &fs::read_to_string(core.join("session/event.rs")).unwrap(),
         "Event",
     );
     let traces = variant_names(
@@ -223,17 +208,10 @@ fn scripting_guide_names_every_event_and_trace() {
 
     let mut problems = Vec::new();
     for (kind, names) in [("event", &events), ("trace", &traces)] {
-        for name in names {
-            let waived = kind == "trace" && TRACE_NAMES_TO_DOCUMENT.contains(&name.as_str());
-            match (named(name), waived) {
-                (false, false) => problems.push(format!(
-                    "the {kind} `{name}` is not named in docs/scripting.md. Document it there."
-                )),
-                (true, true) => problems.push(format!(
-                    "the trace `{name}` is documented now. Remove it from TRACE_NAMES_TO_DOCUMENT."
-                )),
-                _ => {}
-            }
+        for name in names.iter().filter(|name| !named(name)) {
+            problems.push(format!(
+                "the {kind} `{name}` is not named in docs/scripting.md. Document it there."
+            ));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
