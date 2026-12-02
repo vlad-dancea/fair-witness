@@ -17,10 +17,10 @@ use super::provider::{
     Api, asks_to_allow_effort, blip, openai_compatible, refused, timed_out, why_failed,
 };
 use super::reviewer::{Input, Refused, ReviewFuture, Reviewer};
+use super::secret;
 use super::tools::Tools;
 use super::{Trace, Verdict};
 use crate::model::{Effort, ModelChoice};
-use crate::secret;
 
 const MAX_TURNS: usize = 12;
 /// How often a request goes again after a failure that may go away, such as 429 Too Many

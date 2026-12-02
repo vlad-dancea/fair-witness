@@ -1,7 +1,8 @@
 use anyhow::{Context, Result, anyhow};
 
+use super::oidc::Oidc;
 use super::{Damap, InstanceConfig};
-use crate::auth::{Notices, Oidc, Prompts};
+use super::{Notices, Prompts};
 use crate::net::WebUrl;
 use crate::project::{DamapLogin, Project};
 
@@ -34,6 +35,16 @@ pub async fn reach(url: &str) -> Result<(Damap, InstanceConfig)> {
         anyhow!("{e:#}\nIs DAMAP running? To use a different URL, run `fair-witness setup`.")
     })?;
     Ok((damap, instance))
+}
+
+/// Ends `login` at the login server of the DAMAP it was saved for, which `config.toml` may no
+/// longer name.
+pub async fn log_out(login: &DamapLogin) -> Result<()> {
+    let damap = Damap::new(&WebUrl::parse(&login.url)?)?;
+    let instance = damap.instance_config().await?;
+    let oidc = Oidc::discover(&instance.issuer, &instance.client_id, &instance.scope).await?;
+    oidc.revoke(login.refresh_token_for(damap.url(), oidc.issuer())?)
+        .await
 }
 
 /// Logs `damap` in at the login server `instance` names, with the `saved` session while it can

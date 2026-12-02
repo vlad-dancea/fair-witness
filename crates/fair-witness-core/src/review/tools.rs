@@ -1,9 +1,6 @@
-use std::collections::VecDeque;
-use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
-use std::fs;
-use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use genai::chat::Tool;
@@ -14,11 +11,13 @@ use serde_json::{Value, json};
 use crate::escape;
 use crate::watcher::Filter;
 
+use self::walk::{Entry, Folder, Found, Listing, walk};
+
+mod walk;
+
 /// The most lines one call lists. A longer list is cut there and continues from an offset.
 const MAX_ENTRIES: usize = 200;
 const MAX_READ: u64 = 16 * 1024;
-/// As many links as Linux follows in one path, so that a loop of links ends.
-const MAX_LINKS: usize = 40;
 
 pub struct Tools {
     root: PathBuf,
@@ -143,7 +142,7 @@ impl Tools {
     /// What `path` leads to, if that is research data. Both the name, which the watcher and
     /// `list_dir` judge, and where a link in it leads must be.
     fn find(&self, path: &str) -> Result<Found, String> {
-        let found = self.walk(path)?;
+        let found = walk(&self.root, &self.folder, path)?;
         let is_dir = matches!(found.entry, Entry::Folder(_));
         if self
             .filter
@@ -153,120 +152,6 @@ impl Tools {
             return Err(format!("{path} is not part of the research data"));
         }
         Ok(found)
-    }
-
-    /// Follows `path` from the project folder one name at a time, without letting the system
-    /// follow a link: each folder is opened before the next name is looked up in it, and each
-    /// link is followed here. What is judged is then what was opened, whatever another process
-    /// renames meanwhile.
-    fn walk(&self, path: &str) -> Result<Found, String> {
-        let failed = |e: io::Error| format!("{path}: {e}");
-        let outside = || format!("{path} is outside the project folder");
-        let unescaped = escape::unescape(path).map_err(|e| format!("{path}: {e}"))?;
-        let written = if unescaped.is_absolute() {
-            unescaped.strip_prefix(&self.root).map_err(|_| outside())?
-        } else {
-            &unescaped
-        };
-        // Each step with whether it was written, so that its name counts, or comes from a link.
-        let mut pending: VecDeque<(Step, bool)> = steps(written)
-            .ok_or_else(outside)?
-            .into_iter()
-            .map(|step| (step, true))
-            .collect();
-        // The filter looks for cache tags by path, so it judges what the walk opens only while
-        // the project folder is still at its path.
-        if !self.folder.is_at(&self.root) {
-            return Err(format!(
-                "{path}: the project folder was moved or replaced since the review started"
-            ));
-        }
-        let mut folders = vec![self.folder.try_clone().map_err(failed)?];
-        let mut name = PathBuf::new();
-        let mut name_is_link = false;
-        let mut real = PathBuf::new();
-        let mut end = None;
-        let mut links = 0;
-        while let Some((step, written)) = pending.pop_front() {
-            if end.is_some() {
-                return Err(format!("{path}: not a folder"));
-            }
-            match step {
-                Step::Parent => {
-                    if !real.pop() {
-                        return Err(outside());
-                    }
-                    folders.pop();
-                    // From the folder a link led to, `..` leads to that folder's parent, not
-                    // to the link's, so the name continues from there.
-                    if written {
-                        name.clone_from(&real);
-                        name_is_link = false;
-                    }
-                }
-                Step::Name(part) => {
-                    let folder = folders.last().expect("the project folder stays open");
-                    let entry = folder.entry(&part).map_err(failed)?;
-                    // A file system that ignores case or Unicode normalization, as macOS and
-                    // Windows do by default, also finds `.fair-witness` as `.FAIR-WITNESS`,
-                    // which the filter would not recognize.
-                    if !folder.names().map_err(failed)?.contains(&part) {
-                        return Err(format!(
-                            "{path}: nothing in its folder is named exactly {}, write names as \
-                             list_dir shows them",
-                            escape::path(Path::new(&part))
-                        ));
-                    }
-                    if written {
-                        name.push(&part);
-                        name_is_link = matches!(entry, Entry::Link(_));
-                    }
-                    match entry {
-                        Entry::Link(target) => {
-                            links += 1;
-                            if links > MAX_LINKS {
-                                return Err(format!("{path}: too many links"));
-                            }
-                            let target = if target.is_absolute() {
-                                // Canonical like the project folder, so that a link through
-                                // another name for it, such as /var for /private/var on
-                                // macOS, still leads inside.
-                                let target = target.canonicalize().map_err(failed)?;
-                                folders.truncate(1);
-                                real.clear();
-                                target
-                                    .strip_prefix(&self.root)
-                                    .map_err(|_| outside())?
-                                    .to_path_buf()
-                            } else {
-                                target
-                            };
-                            for step in steps(&target).ok_or_else(outside)?.into_iter().rev() {
-                                pending.push_front((step, false));
-                            }
-                        }
-                        Entry::Folder(folder) => {
-                            folders.push(folder);
-                            real.push(&part);
-                        }
-                        entry => {
-                            real.push(&part);
-                            end = Some(entry);
-                        }
-                    }
-                }
-            }
-        }
-        let entry = match end {
-            Some(entry) => entry,
-            None => Entry::Folder(folders.pop().expect("the project folder stays open")),
-        };
-        Ok(Found {
-            name,
-            name_is_link,
-            real,
-            entry,
-        })
     }
 
     fn list_dir(&self, path: &str, found: Found, offset: usize) -> Result<String, String> {
@@ -280,7 +165,7 @@ impl Tools {
             .filter_map(|(entry, kind)| {
                 // Without following a link, as the watcher looks at it, and by both names, as
                 // `find` judges the folder.
-                let is_dir = matches!(kind, Some(Kind::Folder));
+                let is_dir = matches!(kind, Some(Listing::Folder));
                 let skips =
                     |parent: &Path| self.filter.skips_relative(&parent.join(&entry), is_dir);
                 if skips(&found.name) || (found.real != found.name && skips(&found.real)) {
@@ -288,9 +173,9 @@ impl Tools {
                 }
                 let name = escape::path(Path::new(&entry));
                 Some(match kind {
-                    Some(Kind::Folder) => format!("{name}/"),
-                    Some(Kind::File(size)) => format!("{name} ({size} bytes)"),
-                    Some(Kind::Other) => format!("{name} (not a regular file)"),
+                    Some(Listing::Folder) => format!("{name}/"),
+                    Some(Listing::File(size)) => format!("{name} ({size} bytes)"),
+                    Some(Listing::Other) => format!("{name} (not a regular file)"),
                     None => name,
                 })
             })
@@ -331,214 +216,6 @@ fn page(lines: &[String], offset: usize, tool: &str, empty: &str) -> Result<Stri
     Ok(text)
 }
 
-/// A path the tools walked.
-struct Found {
-    /// The path as written, relative to the project folder, which is how the watcher and
-    /// `list_dir` name it.
-    name: PathBuf,
-    /// Whether `name` ends in a link, which the watcher does not judge as a folder.
-    name_is_link: bool,
-    /// Where the path leads, relative to the project folder.
-    real: PathBuf,
-    /// What it leads to, which is never a link.
-    entry: Entry,
-}
-
-enum Step {
-    Parent,
-    Name(OsString),
-}
-
-/// The steps of a relative path, or nothing when it is not relative.
-fn steps(path: &Path) -> Option<Vec<Step>> {
-    let mut steps = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => steps.push(Step::Name(part.to_os_string())),
-            Component::ParentDir => steps.push(Step::Parent),
-            Component::CurDir => {}
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    Some(steps)
-}
-
-/// What a name in a folder is, seen without following a link.
-enum Entry {
-    Folder(Folder),
-    File(fs::File),
-    Link(PathBuf),
-    /// A pipe, socket or device, which is never opened: a pipe would wait for a writer or take
-    /// the data meant for the researcher's own reader.
-    Other,
-}
-
-/// What `list_dir` shows of an entry.
-enum Kind {
-    Folder,
-    /// A regular file, or a link with its own size.
-    File(u64),
-    Other,
-}
-
-/// A folder opened on the way along a path.
-#[cfg(unix)]
-struct Folder(std::os::fd::OwnedFd);
-
-#[cfg(unix)]
-impl Folder {
-    fn open(path: &Path) -> io::Result<Self> {
-        use rustix::fs::{Mode, OFlags};
-
-        // Should a pipe or a link have taken the folder's place, neither wait for a writer
-        // nor follow the link.
-        let flags = OFlags::RDONLY
-            | OFlags::DIRECTORY
-            | OFlags::NOFOLLOW
-            | OFlags::NONBLOCK
-            | OFlags::CLOEXEC;
-        Ok(Self(rustix::fs::open(path, flags, Mode::empty())?))
-    }
-
-    fn try_clone(&self) -> io::Result<Self> {
-        Ok(Self(self.0.try_clone()?))
-    }
-
-    /// Whether `path`, without following a link at its end, is this folder.
-    fn is_at(&self, path: &Path) -> bool {
-        let (Ok(opened), Ok(named)) = (rustix::fs::fstat(&self.0), rustix::fs::lstat(path)) else {
-            return false;
-        };
-        (opened.st_dev, opened.st_ino) == (named.st_dev, named.st_ino)
-    }
-
-    fn entry(&self, name: &OsStr) -> io::Result<Entry> {
-        use rustix::fs::{AtFlags, FileType, Mode, OFlags};
-        use std::os::unix::ffi::OsStringExt;
-
-        let stat = rustix::fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        match FileType::from_raw_mode(stat.st_mode) {
-            FileType::Symlink => {
-                let target = rustix::fs::readlinkat(&self.0, name, Vec::new())?;
-                Ok(Entry::Link(OsString::from_vec(target.into_bytes()).into()))
-            }
-            FileType::Directory | FileType::RegularFile => {
-                // Should a link or a pipe have taken its place since, neither follow the link
-                // nor wait for a writer.
-                let opened = rustix::fs::openat(
-                    &self.0,
-                    name,
-                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-                    Mode::empty(),
-                )?;
-                Ok(
-                    match FileType::from_raw_mode(rustix::fs::fstat(&opened)?.st_mode) {
-                        FileType::Directory => Entry::Folder(Self(opened)),
-                        FileType::RegularFile => Entry::File(opened.into()),
-                        _ => Entry::Other,
-                    },
-                )
-            }
-            _ => Ok(Entry::Other),
-        }
-    }
-
-    fn names(&self) -> io::Result<Vec<OsString>> {
-        use std::os::unix::ffi::OsStrExt;
-
-        let mut names = Vec::new();
-        for entry in rustix::fs::Dir::read_from(&self.0)?.flatten() {
-            let name = entry.file_name();
-            if name != c"." && name != c".." {
-                names.push(OsStr::from_bytes(name.to_bytes()).to_os_string());
-            }
-        }
-        Ok(names)
-    }
-
-    fn list(&self) -> io::Result<Vec<(OsString, Option<Kind>)>> {
-        use rustix::fs::{AtFlags, FileType};
-
-        Ok(self
-            .names()?
-            .into_iter()
-            .map(|name| {
-                let kind = rustix::fs::statat(&self.0, &name, AtFlags::SYMLINK_NOFOLLOW)
-                    .ok()
-                    .map(|stat| match FileType::from_raw_mode(stat.st_mode) {
-                        FileType::Directory => Kind::Folder,
-                        FileType::RegularFile | FileType::Symlink => {
-                            Kind::File(stat.st_size.try_into().unwrap_or_default())
-                        }
-                        _ => Kind::Other,
-                    });
-                (name, kind)
-            })
-            .collect())
-    }
-}
-
-/// A folder on the way along a path. The standard library cannot open a name inside an opened
-/// folder here, so a link that takes a folder's place after it was looked at is followed.
-#[cfg(not(unix))]
-struct Folder(PathBuf);
-
-#[cfg(not(unix))]
-impl Folder {
-    fn open(path: &Path) -> io::Result<Self> {
-        Ok(Self(path.to_path_buf()))
-    }
-
-    fn try_clone(&self) -> io::Result<Self> {
-        Ok(Self(self.0.clone()))
-    }
-
-    /// Whether `path` leads to this folder without a link.
-    fn is_at(&self, path: &Path) -> bool {
-        path.canonicalize()
-            .is_ok_and(|canonical| canonical == self.0)
-    }
-
-    fn names(&self) -> io::Result<Vec<OsString>> {
-        Ok(fs::read_dir(&self.0)?
-            .flatten()
-            .map(|entry| entry.file_name())
-            .collect())
-    }
-
-    fn entry(&self, name: &OsStr) -> io::Result<Entry> {
-        let path = self.0.join(name);
-        let metadata = fs::symlink_metadata(&path)?;
-        Ok(if metadata.is_symlink() {
-            Entry::Link(fs::read_link(&path)?)
-        } else if metadata.is_dir() {
-            Entry::Folder(Self(path))
-        } else if metadata.is_file() {
-            Entry::File(fs::File::open(&path)?)
-        } else {
-            Entry::Other
-        })
-    }
-
-    fn list(&self) -> io::Result<Vec<(OsString, Option<Kind>)>> {
-        Ok(fs::read_dir(&self.0)?
-            .flatten()
-            .map(|entry| {
-                let kind = entry.metadata().ok().map(|metadata| {
-                    if metadata.is_dir() {
-                        Kind::Folder
-                    } else if metadata.is_file() || metadata.is_symlink() {
-                        Kind::File(metadata.len())
-                    } else {
-                        Kind::Other
-                    }
-                });
-                (entry.file_name(), kind)
-            })
-            .collect())
-    }
-}
-
 fn read_file(path: &str, entry: Entry) -> Result<String, String> {
     let file = match entry {
         Entry::File(file) => file,
@@ -573,6 +250,8 @@ fn read_file(path: &str, entry: Entry) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn project() -> (tempfile::TempDir, Tools) {
