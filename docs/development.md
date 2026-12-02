@@ -23,9 +23,9 @@ mise run check          # everything CI checks: formatting, clippy, tests, scena
 
 These rules hold across the crates:
 
-- `fair-witness-core` has no terminal code. It never depends on ratatui, crossterm, dialoguer or notify-rust, and `cargo tree -p fair-witness-core` shows none of them. It never prompts or prints, so the review logic runs without the interface. The login asks the user for what it needs through the `Prompts` trait in `auth.rs`, which the binary implements.
+- `fair-witness-core` has no terminal code. It never depends on ratatui, crossterm, dialoguer or notify-rust, and `cargo tree -p fair-witness-core` shows none of them. It never prompts or prints, so the review logic runs without the interface. The login asks the user for what it needs through the `Prompts` trait in the `damap` module, which the binary implements.
 - Only `commands/` in the binary reads the working directory. It reads it once at startup and passes the `Project` it finds to the rest of the code.
-- The model reads research data only through `review/tools.rs`. Every path stays inside the project folder and away from what the watcher's `Filter` skips, such as `.fair-witness/`, where the login and the API key are stored. The walk follows a path one name at a time and opens only folders and regular files, so the checks hold for the file it opens. A new tool goes through the same walk, keeps both limits and gets a test like the existing ones.
+- The model reads research data only through `review/tools.rs`. Every path stays inside the project folder and away from what the watcher's `Filter` skips, such as `.fair-witness/`, where the login and the API key are stored. The walk in `review/tools/walk.rs` follows a path one name at a time and opens only folders and regular files, so the checks hold for the file it opens. A new tool goes through the same walk, keeps both limits and gets a test like the existing ones.
 - Errors use anyhow with context. A message the user sees says what went wrong. When a command fixes it, the message names that command.
 - Clippy warnings fail the check. Fix the cause instead of adding an `allow`. When an `allow` is needed, a comment beside it says why.
 - A new public type gets a one-sentence `///` comment. A function gets one only when its signature hides something.
@@ -47,7 +47,7 @@ Commit the `.snap` files with the change. CI never writes snapshots, so a stale 
 
 The scenarios run scripted researcher sessions against `fair-witness run --headless`. [scenarios/README.md](../scenarios/README.md) explains how to run and write them. When you change the scenario format, update that README too.
 
-To try a change to `damap/` or `auth.rs`, use TU Wien's DAMAP at `https://damap.it.tuwien.ac.at`, the default URL. Log in as `user` with password `user`.
+To try a change to `damap/`, use TU Wien's DAMAP at `https://damap.it.tuwien.ac.at`, the default URL. Log in as `user` with password `user`.
 
 ## Documentation
 
