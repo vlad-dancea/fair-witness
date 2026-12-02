@@ -1223,8 +1223,17 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn ends_a_set_in_a_folder_that_keeps_changing() {
+    /// How a folder that a log is appended to every debounce / 10 fared, with the longest time
+    /// between two of its writes.
+    struct Appended {
+        set: Result<Report, tokio::time::error::Elapsed>,
+        waited: Duration,
+        longest_gap: Duration,
+    }
+
+    /// Appends to a log until the watcher reports a set, or ten seconds pass. The writer sleeps
+    /// for `pause` once, as a runner that stops it for a while does.
+    async fn append_until_a_set_ends(debounce: Duration, pause: Duration) -> Appended {
         use std::io::Write;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1232,8 +1241,6 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
         fs::write(root.join("run.log"), "").unwrap();
-        // Long enough that a busy machine does not pause the writes for that long.
-        let debounce = Duration::from_millis(100);
         let mut watcher = FolderWatcher::new(root, debounce).unwrap();
 
         let writing = Arc::new(AtomicBool::new(true));
@@ -1243,24 +1250,77 @@ mod tests {
             // The debouncer holds back the writes to a file that stays open until they pause, so
             // each write opens it again, as `>>` in a shell loop does.
             move || {
+                let mut before = Instant::now();
+                let mut longest_gap = Duration::ZERO;
+                let mut writes = 0;
                 while writing.load(Ordering::Relaxed) {
                     let mut file = fs::OpenOptions::new().append(true).open(&log).unwrap();
                     file.write_all(b"step\n").unwrap();
+                    let now = Instant::now();
+                    longest_gap = longest_gap.max(now - before);
+                    before = now;
+                    writes += 1;
                     std::thread::sleep(debounce / 10);
+                    if writes == 5 {
+                        std::thread::sleep(pause);
+                    }
                 }
+                // The gap after the last write counts too, as when the set ended during it.
+                longest_gap.max(before.elapsed())
             }
         });
         let started = Instant::now();
         let set = tokio::time::timeout(Duration::from_secs(10), watcher.next()).await;
         let waited = started.elapsed();
         writing.store(false, Ordering::Relaxed);
-        writer.join().unwrap();
+        let longest_gap = writer.join().unwrap();
+        Appended {
+            set,
+            waited,
+            longest_gap,
+        }
+    }
 
+    #[tokio::test]
+    async fn ends_a_set_in_a_folder_that_keeps_changing() {
+        let debounce = Duration::from_millis(100);
+        // A set ends early when the folder is quiet for a debounce, so a runner that stops the
+        // writer for that long fails the test through no fault of the watcher. The writer times
+        // its own gaps, and a run with a long one proves nothing and is run again.
+        const RUNS: usize = 5;
+        for _ in 0..RUNS {
+            let Appended {
+                set,
+                waited,
+                longest_gap,
+            } = append_until_a_set_ends(debounce, Duration::ZERO).await;
+            if longest_gap > debounce / 2 {
+                continue;
+            }
+            assert_eq!(
+                set.expect("no set while the folder kept changing").unwrap(),
+                [Change::Changed(PathBuf::from("run.log"))]
+            );
+            assert!(waited >= debounce * LONGEST_SET, "{waited:?}");
+            return;
+        }
+        panic!("the writer stopped for over half a debounce in each of {RUNS} runs");
+    }
+
+    /// What makes `ends_a_set_in_a_folder_that_keeps_changing` run again: a writer that stops
+    /// for long enough ends the set, and its own gaps say so.
+    #[tokio::test]
+    async fn ends_a_set_in_a_folder_that_stops_changing_for_a_while() {
+        let debounce = Duration::from_millis(100);
+
+        let run = append_until_a_set_ends(debounce, debounce * 5).await;
+
+        assert!(run.longest_gap > debounce / 2, "{:?}", run.longest_gap);
+        assert!(run.waited < debounce * LONGEST_SET, "{:?}", run.waited);
         assert_eq!(
-            set.expect("no set while the folder kept changing").unwrap(),
+            run.set.unwrap().unwrap(),
             [Change::Changed(PathBuf::from("run.log"))]
         );
-        assert!(waited >= debounce * LONGEST_SET, "{waited:?}");
     }
 
     #[tokio::test]
