@@ -425,7 +425,8 @@ async fn first_download(damap: &DamapDmp, headless: bool) -> Result<Dmp> {
 fn save_state(state: Option<&StateKeeper>) {
     if let Some(Err(e)) = state.map(StateKeeper::save) {
         let warning = format!(
-            "Warning: could not save what the folder looks like, so the next start may report              changes again: {e:#}"
+            "Warning: could not save what the folder looks like, so the next start may report \
+             changes again: {e:#}"
         );
         tracing::warn!("{warning}");
         eprintln!("{warning}");

@@ -22,7 +22,7 @@ Check that it works with `fair-witness --version`.
 
 ## Quick start
 
-You need a login for a DAMAP with a DMP for your project, by default TU Wien's at [damap.it.tuwien.ac.at](https://damap.it.tuwien.ac.at), and an AI model behind an OpenAI-compatible API, by default TU Wien's [Aqueduct](https://aqueduct.ai.datalab.tuwien.ac.at) with an API token from its web interface. [What you need](docs/usage.md#what-you-need) lists the alternatives.
+You need a login for a DAMAP with a DMP for your project, by default TU Wien's at [damap.it.tuwien.ac.at](https://damap.it.tuwien.ac.at), and an AI model behind an OpenAI-compatible API, by default TU Wien's [Aqueduct](https://aqueduct.ai.datalab.tuwien.ac.at) with an API token from its web interface. [What you need](docs/getting-started.md#what-you-need) lists the alternatives.
 
 1. In the folder you want to watch, run `fair-witness setup`. It logs you in to DAMAP and asks which DMP describes the folder and which model to use.
 2. Run `fair-witness run` and leave it open while you work.
@@ -30,7 +30,9 @@ You need a login for a DAMAP with a DMP for your project, by default TU Wien's a
 
 ## Documentation
 
-- [Usage](docs/usage.md): setting up a folder, reading the screen, the keys and the commands
+- [Getting started](docs/getting-started.md): setting up a folder, making a change and reading the verdict
+- [Commands](docs/commands.md): the commands, their options, the exit codes and the keys
+- [How reviews work](docs/how-reviews-work.md): change sets, what the AI reads, failed reviews and changes while `run` is off
 - [Configuration](docs/configuration.md): setup without prompts, API keys, the files in `.fair-witness/`, what is ignored and a local DAMAP
 - [Running from a script](docs/scripting.md): `fair-witness run --headless`, its events and its exit codes
 - [Troubleshooting](docs/troubleshooting.md): what the error messages mean and what to do
