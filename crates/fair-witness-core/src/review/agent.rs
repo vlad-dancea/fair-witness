@@ -84,7 +84,7 @@ impl ModelReviewer {
         Self::with_timeouts(config, api_key, REQUEST_TIMEOUT, REVIEW_TIMEOUT)
     }
 
-    /// A model step that gives up on a request after `request` and on a review after `review`.
+    /// A model reviewer that gives up on a request after `request` and on a review after `review`.
     pub(crate) fn with_timeouts(
         config: &AiConfig,
         api_key: Option<String>,
