@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use notify_debouncer_full::DebouncedEvent;
-use notify_debouncer_full::notify::EventKind;
-use notify_debouncer_full::notify::event::{ModifyKind, RenameMode};
+use notify_debouncer_full::notify::event::RenameMode;
 
+use super::effect::{Effect, arrived_at};
 use super::filter::CACHE_TAG;
-use super::set::{Held, LOOKS, extend_set, take_under, written_at};
+use super::set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set, take_under, written_at};
 use super::{Change, Filter, missing, walk};
 use crate::state::FolderState;
 
@@ -18,9 +18,7 @@ use crate::state::FolderState;
 /// come in a later one. The debouncer hands on each event once it is a debounce old, a tick at a
 /// time, so it can split one sequence of changes over batches anywhere.
 struct Doubt {
-    /// Whether a rename landed on the file, as `Doubt::replaced` says, rather than the path
-    /// missing from its folder, as `Doubt::missing` says.
-    replaced: bool,
+    kind: DoubtKind,
     /// When the events that raised it happened, which puts what it finds in their set.
     at: Instant,
     /// A debounce and a half after the batch that raised it was handled, as for a set's end, by
@@ -28,27 +26,26 @@ struct Doubt {
     due: Instant,
 }
 
-impl Doubt {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DoubtKind {
     /// A rename landed on the file at the path, which it replaced unless the file there was
     /// renamed away within the debounce. The debouncer joins the steps of a swap through a
     /// temporary name into renames that seem to land on known files, each in its own batch or
     /// both in one.
-    fn replaced(at: Instant, debounce: Duration) -> Self {
-        Self {
-            replaced: true,
-            at,
-            due: Instant::now() + debounce * 3 / 2,
-        }
-    }
-
+    Replaced,
     /// The path was missing from its folder after a batch, which deleted it unless its remove or
     /// rename is still to come. The debouncer drops the remove of a file that a rename lands on
     /// and that moves on within the debounce, unless it had events of its own, so no event may
     /// ever say.
-    fn missing(at: Instant, debounce: Duration) -> Self {
+    Missing,
+}
+
+impl Doubt {
+    fn new(kind: DoubtKind, at: Instant, debounce: Duration) -> Self {
         Self {
-            replaced: false,
-            ..Self::replaced(at, debounce)
+            kind,
+            at,
+            due: Instant::now() + debounce * 3 / 2,
         }
     }
 }
@@ -98,22 +95,22 @@ impl Known {
 
     /// Waits for every doubt to settle too, since what a doubt finds goes with the batch that
     /// raised it.
-    pub(super) fn complete(&self, held: &Held) -> Instant {
+    pub(super) fn completes_at(&self, held: &Held) -> Instant {
         self.doubts
             .values()
             .map(|doubt| doubt.due)
-            .fold(held.complete(self.debounce), Instant::max)
+            .fold(held.completes_at(self.debounce), Instant::max)
     }
 
     fn apply(&mut self, event: &DebouncedEvent, changes: &mut Vec<Change>) {
         let paths = &event.paths;
-        match event.kind {
-            EventKind::Create(_) => paths.iter().for_each(|path| self.arrive(path, changes)),
-            EventKind::Remove(_) => paths.iter().for_each(|path| self.forget(path, changes)),
-            EventKind::Modify(ModifyKind::Name(RenameMode::Both)) if paths.len() == 2 => {
+        match Effect::of(&event.kind) {
+            Effect::Create => paths.iter().for_each(|path| self.arrive(path, changes)),
+            Effect::Remove => paths.iter().for_each(|path| self.forget(path, changes)),
+            Effect::Rename(RenameMode::Both) if paths.len() == 2 => {
                 self.rename(&paths[0], &paths[1], event.time, changes)
             }
-            EventKind::Modify(ModifyKind::Name(_)) => {
+            Effect::Rename(_) => {
                 for path in paths {
                     if fs::symlink_metadata(path).is_ok() {
                         self.arrive(path, changes);
@@ -122,8 +119,8 @@ impl Known {
                     }
                 }
             }
-            EventKind::Modify(ModifyKind::Metadata(_)) => {}
-            EventKind::Modify(_) => {
+            Effect::Metadata | Effect::Other => {}
+            Effect::Write | Effect::Unclassified => {
                 for path in paths {
                     if !self.paths.contains(path) {
                         self.discover(path, changes);
@@ -136,7 +133,6 @@ impl Known {
                     }
                 }
             }
-            _ => {}
         }
     }
 
@@ -186,7 +182,7 @@ impl Known {
         // A file renamed over another replaces it, which the rename alone does not say, and
         // whether it did can wait for a later batch.
         if self.paths.contains(to) && !to_dir {
-            let doubt = Doubt::replaced(at, self.debounce);
+            let doubt = Doubt::new(DoubtKind::Replaced, at, self.debounce);
             self.doubts.insert(to.to_path_buf(), doubt);
         }
         let moved_to = |old: &Path| {
@@ -231,19 +227,19 @@ impl Known {
     /// swap, and any other event comes after the file was replaced, so it changed, also when the
     /// event itself reports nothing, as a write to a path that is gone by now. A missing path is
     /// settled by an event that creates, removes or renames it.
-    fn settle_by(&mut self, event: &DebouncedEvent, changes: &mut Vec<Change>) {
-        let renames = matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
-        let moves = renames || event.kind.is_create() || event.kind.is_remove();
+    fn settle_by_event(&mut self, event: &DebouncedEvent, changes: &mut Vec<Change>) {
+        let effect = Effect::of(&event.kind);
+        let renames = matches!(effect, Effect::Rename(_));
         for (index, path) in event.paths.iter().enumerate() {
             let Some(doubt) = self.doubts.get(path) else {
                 continue;
             };
-            if doubt.replaced {
+            if doubt.kind == DoubtKind::Replaced {
                 let swapped = renames && index == 0 && event.time <= doubt.at + self.debounce;
                 if !swapped {
                     changes.push(Change::Changed(path.clone()));
                 }
-            } else if !moves {
+            } else if !effect.moves() {
                 continue;
             }
             self.doubts.remove(path);
@@ -251,7 +247,7 @@ impl Known {
     }
 
     /// Doubts each path the watcher knows right inside `folder` that is not there, as
-    /// `Doubt::missing` says, with when the events that touched the folder happened.
+    /// `DoubtKind::Missing` says, with when the events that touched the folder happened.
     fn doubt_missing(&mut self, folder: &Path, at: Instant) {
         let Ok(entries) = fs::read_dir(folder) else {
             return;
@@ -259,7 +255,7 @@ impl Known {
         let names: HashSet<OsString> = entries.flatten().map(|entry| entry.file_name()).collect();
         for path in children(&self.paths, folder) {
             if !path.file_name().is_some_and(|name| names.contains(name)) {
-                let doubt = Doubt::missing(at, self.debounce);
+                let doubt = Doubt::new(DoubtKind::Missing, at, self.debounce);
                 self.doubts.entry(path).or_insert(doubt);
             }
         }
@@ -268,7 +264,7 @@ impl Known {
     /// Settles the doubts that are due by `now`, which no event settled: a path still known and
     /// gone is deleted, and a replaced file still there changed. Gives back what they found as a
     /// batch, with when the events that raised them happened.
-    pub(super) fn settle(&mut self, now: Instant) -> Option<Held> {
+    pub(super) fn settle_due(&mut self, now: Instant) -> Option<Batch> {
         let due: Vec<(PathBuf, Doubt)> = self
             .doubts
             .extract_if(.., |_, doubt| doubt.due <= now)
@@ -283,7 +279,7 @@ impl Known {
             let before = changes.len();
             if fs::symlink_metadata(&path).is_err_and(|e| missing(&e)) {
                 self.forget(&path, &mut changes);
-            } else if doubt.replaced && !self.filter.skips(&path, false) {
+            } else if doubt.kind == DoubtKind::Replaced && !self.filter.skips(&path, false) {
                 changes.push(Change::Changed(path));
             }
             if changes.len() > before {
@@ -295,7 +291,11 @@ impl Known {
             .into_iter()
             .map(|change| change.relative_to(&self.root))
             .collect();
-        Some(Held::new(changes, first, last, now + self.debounce / LOOKS))
+        Some(Batch {
+            changes,
+            first,
+            last,
+        })
     }
 
     pub(super) fn handle(&mut self, events: Vec<DebouncedEvent>) -> Vec<Change> {
@@ -303,16 +303,7 @@ impl Known {
         // every read would cause another.
         let tagged: Vec<&Path> = events
             .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind,
-                    EventKind::Create(_)
-                        | EventKind::Remove(_)
-                        | EventKind::Modify(
-                            ModifyKind::Any | ModifyKind::Data(_) | ModifyKind::Name(_)
-                        )
-                )
-            })
+            .filter(|event| Effect::of(&event.kind).writes_tag())
             .flat_map(|event| &event.paths)
             .filter(|path| path.file_name() == Some(OsStr::new(CACHE_TAG)))
             .filter_map(|path| path.parent())
@@ -338,14 +329,14 @@ impl Known {
             .collect();
         let mut changes = Vec::new();
         for (index, event) in events.iter().enumerate() {
-            let replaced = event.kind.is_remove()
+            let overridden = event.kind.is_remove()
                 && event.info() == Some("override")
                 && event.paths.first().and_then(|path| arrivals.get(path)) > Some(&index);
-            if replaced {
+            if overridden {
                 continue;
             }
-            if can_change(&event.kind) {
-                self.settle_by(event, &mut changes);
+            if Effect::of(&event.kind).can_change() {
+                self.settle_by_event(event, &mut changes);
             }
             self.apply(event, &mut changes);
         }
@@ -362,11 +353,7 @@ impl Known {
         // batch would take long in a large one.
         let touched: BTreeSet<&Path> = events
             .iter()
-            .filter(|event| {
-                event.kind.is_create()
-                    || event.kind.is_remove()
-                    || matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)))
-            })
+            .filter(|event| Effect::of(&event.kind).moves())
             .flat_map(|event| &event.paths)
             .filter_map(|path| path.parent())
             .filter(|folder| *folder == self.root || self.paths.contains(*folder))
@@ -397,7 +384,8 @@ impl Known {
     /// own. Only files the watcher reports count, so an ignored file being written keeps no set
     /// open.
     pub(super) fn written_while_held(&self, path: &Path, sent: Instant) -> Option<Instant> {
-        let prompt = Instant::now().saturating_duration_since(sent) <= self.debounce / LOOKS;
+        let prompt =
+            Instant::now().saturating_duration_since(sent) <= self.debounce / POLLS_PER_DEBOUNCE;
         self.paths
             .range::<Path, _>((Bound::Included(path), Bound::Unbounded))
             .take_while(|known| known.starts_with(path))
@@ -423,7 +411,7 @@ impl Known {
     /// Walks the folder and gives back what differs from the paths the watcher knows: what was
     /// created or deleted, and the files it knows that were written since `since`. It knows the
     /// paths it found from then on.
-    pub(super) fn look_again(&mut self, since: Instant) -> Vec<Change> {
+    pub(super) fn rescan_walk(&mut self, since: Instant) -> Vec<Change> {
         let mut found = BTreeSet::new();
         walk(&self.root, &self.filter, &mut |path, _| {
             found.insert(path);
@@ -493,26 +481,11 @@ fn children(paths: &BTreeSet<PathBuf>, folder: &Path) -> Vec<PathBuf> {
     children
 }
 
-/// Where a create or a rename put a file or a folder.
-pub(super) fn arrived_at(event: &DebouncedEvent) -> Option<PathBuf> {
-    match event.kind {
-        EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {
-            event.paths.first().cloned()
-        }
-        EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => event.paths.get(1).cloned(),
-        _ => None,
-    }
-}
-
-/// Whether `Known::apply` can make a change of an event of this kind, which it cannot
-/// of a read or of a change to a file's metadata.
-pub(super) fn can_change(kind: &EventKind) -> bool {
-    !matches!(kind, EventKind::Modify(ModifyKind::Metadata(_)))
-        && (kind.is_create() || kind.is_remove() || kind.is_modify())
-}
-
 #[cfg(test)]
 mod tests {
+    use notify_debouncer_full::notify::EventKind;
+    use notify_debouncer_full::notify::event::ModifyKind;
+
     use super::super::fixtures::{CARGO_TAG, DEBOUNCE, write};
     use super::*;
 
@@ -560,7 +533,7 @@ mod tests {
         let create = notify::Event::new(EventKind::Create(notify::event::CreateKind::File))
             .add_path(root.join("target/app.d"));
         let changes = known.handle(vec![DebouncedEvent::new(create, Instant::now())]);
-        let later = known.settle(Instant::now() + DEBOUNCE * 2);
+        let later = known.settle_due(Instant::now() + DEBOUNCE * 2);
 
         assert_eq!(changes, []);
         assert_eq!(later.map(|found| found.changes), None);
@@ -627,7 +600,7 @@ mod tests {
         let raw = root.join("raw");
 
         fs::set_permissions(&raw, fs::Permissions::from_mode(0o000)).unwrap();
-        let found = known.look_again(Instant::now());
+        let found = known.rescan_walk(Instant::now());
         fs::set_permissions(&raw, fs::Permissions::from_mode(0o755)).unwrap();
 
         assert_eq!(found, []);
@@ -717,7 +690,7 @@ mod tests {
                 }
                 changes.extend(
                     known
-                        .settle(later)
+                        .settle_due(later)
                         .into_iter()
                         .flat_map(|found| found.changes),
                 );
@@ -867,7 +840,7 @@ mod tests {
         for (known, changes) in [&mut together, &mut apart].into_iter().zip(&mut sets) {
             changes.extend(
                 known
-                    .settle(later)
+                    .settle_due(later)
                     .into_iter()
                     .flat_map(|found| found.changes),
             );
