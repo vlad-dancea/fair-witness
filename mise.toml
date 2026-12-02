@@ -1,4 +1,7 @@
 [tools]
+# Keep equal to cargo-dist-version in dist-workspace.toml: another dist version generates a
+# different release.yml.
+"aqua:axodotdev/cargo-dist" = "0.33.0"
 # clippy and rustfmt are listed so `check` finds them whatever rustup profile installs Rust.
 rust = { version = "1.99.1", components = "clippy,rustfmt" }
 
@@ -25,9 +28,13 @@ run = [
   "cargo run --locked -p fair-witness-scenarios --",
 ]
 
+[tasks."check:dist"]
+description = "Check that .github/workflows/release.yml is what dist generates from dist-workspace.toml"
+run = "dist generate --mode ci --check"
+
 [tasks.check]
-description = "Everything CI checks: formatting, clippy, tests, scenarios"
-depends = ["format:check", "lint", "test", "scenarios"]
+description = "Everything CI checks: formatting, clippy, tests, scenarios, the generated release workflow"
+depends = ["format:check", "lint", "test", "scenarios", "check:dist"]
 
 [tasks.dev]
 description = "Run fair-witness from source, with arguments after --, such as `mise run dev -- setup`"
