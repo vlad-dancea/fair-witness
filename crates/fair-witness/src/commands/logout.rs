@@ -2,7 +2,7 @@ use anyhow::Result;
 use fair_witness_core::damap;
 use fair_witness_core::project::Project;
 
-pub async fn run(project: Option<&Project>) -> Result<()> {
+pub(super) async fn run(project: Option<&Project>) -> Result<()> {
     println!("{}", log_out(project).await?);
     Ok(())
 }

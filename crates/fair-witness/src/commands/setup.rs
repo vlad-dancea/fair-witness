@@ -7,7 +7,7 @@ use crate::setup::dmp;
 use crate::setup::model::{self, ModelArgs};
 
 /// Sets up `project`, offering the DAMAP URL and login of the project around it, if any.
-pub async fn run(
+pub(super) async fn run(
     around: Option<&Project>,
     project: Project,
     url: Option<String>,

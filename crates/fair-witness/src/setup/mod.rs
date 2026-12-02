@@ -1,3 +1,3 @@
-pub mod damap;
-pub mod dmp;
-pub mod model;
+pub(crate) mod damap;
+pub(crate) mod dmp;
+pub(crate) mod model;

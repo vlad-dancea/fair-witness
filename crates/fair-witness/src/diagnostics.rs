@@ -11,7 +11,7 @@ use tracing_subscriber::fmt::{self, MakeWriter};
 use tracing_subscriber::prelude::*;
 
 /// Sets which diagnostics are written, with the syntax of `RUST_LOG`.
-pub const LEVEL_VARIABLE: &str = "FAIR_WITNESS_LOG";
+pub(crate) const LEVEL_VARIABLE: &str = "FAIR_WITNESS_LOG";
 const DEFAULT_LEVEL: &str = "info";
 /// The most each of these crates may write, whatever `FAIR_WITNESS_LOG` says. The watcher sees
 /// the diagnostics file, which is in the watched folder, and `notify` and
@@ -26,7 +26,7 @@ const LIMITS: [(&str, LevelFilter); 3] = [
 
 /// Writes the diagnostics of this process to a new file at `path`, at the level
 /// `FAIR_WITNESS_LOG` sets.
-pub fn write_to(path: &Path) -> Result<()> {
+pub(crate) fn write_to(path: &Path) -> Result<()> {
     let filter = filter(env::var(LEVEL_VARIABLE))?;
     let file = project::create_private(path)?;
     subscriber(filter, Mutex::new(file))

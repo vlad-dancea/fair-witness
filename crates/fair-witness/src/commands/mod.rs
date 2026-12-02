@@ -50,7 +50,7 @@ Exit codes: 0 when stopped, 1 when it fails while watching, 2 when it cannot sta
 }
 
 /// Why fair-witness stopped with an error, which decides its exit code.
-pub enum Failure {
+pub(crate) enum Failure {
     /// `run` could not start watching, such as in a folder that is not set up.
     NotStarted(anyhow::Error),
     /// Any other error, such as one while `run` watches or from `setup`.
@@ -60,14 +60,14 @@ pub enum Failure {
 impl Failure {
     /// 2 for a run that never started, as clap exits on bad arguments, so scripts can tell it
     /// from one that failed while watching.
-    pub fn exit_code(&self) -> i32 {
+    pub(crate) fn exit_code(&self) -> i32 {
         match self {
             Failure::NotStarted(_) => 2,
             Failure::Failed(_) => 1,
         }
     }
 
-    pub fn error(&self) -> &anyhow::Error {
+    pub(crate) fn error(&self) -> &anyhow::Error {
         match self {
             Failure::NotStarted(e) | Failure::Failed(e) => e,
         }
@@ -80,7 +80,7 @@ impl From<anyhow::Error> for Failure {
     }
 }
 
-pub async fn run() -> Result<(), Failure> {
+pub(crate) async fn run() -> Result<(), Failure> {
     let command = Cli::parse().command;
     #[expect(
         clippy::disallowed_methods,

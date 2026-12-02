@@ -48,7 +48,7 @@ const BUILT_IN: &[&str] = &[
 
 /// The file that marks a folder as a cache, as the Cache Directory Tagging
 /// Specification (https://bford.info/cachedir/) describes.
-pub const CACHE_TAG: &str = "CACHEDIR.TAG";
+pub(super) const CACHE_TAG: &str = "CACHEDIR.TAG";
 /// A tag only counts when it starts with this, so that a file that happens to
 /// have the name does not hide a folder.
 const CACHE_TAG_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
@@ -65,7 +65,7 @@ impl Filter {
     /// Reads the built-in rules, then `.fair-witness/ignore`, which can add
     /// rules or undo built-in ones with `!`, including the one for folders
     /// tagged as caches.
-    pub fn new(root: &Path) -> Result<Self> {
+    pub(crate) fn new(root: &Path) -> Result<Self> {
         let mut builder = GitignoreBuilder::new(root);
         for rule in BUILT_IN {
             builder.add_line(None, rule)?;
@@ -86,13 +86,13 @@ impl Filter {
         })
     }
 
-    pub fn skips(&self, path: &Path, is_dir: bool) -> bool {
+    pub(crate) fn skips(&self, path: &Path, is_dir: bool) -> bool {
         path.strip_prefix(&self.root)
             .is_ok_and(|relative| self.skips_relative(relative, is_dir))
     }
 
     /// Like `skips`, for a path relative to the project folder.
-    pub fn skips_relative(&self, relative: &Path, is_dir: bool) -> bool {
+    pub(crate) fn skips_relative(&self, relative: &Path, is_dir: bool) -> bool {
         if relative.as_os_str().is_empty() {
             return false;
         }

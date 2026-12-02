@@ -8,16 +8,12 @@ mise run dev -- setup   # run fair-witness from source
 mise run format         # format the sources
 mise run test           # run the tests
 mise run scenarios      # run the scripted researcher sessions in scenarios/edge-cases/ and scenarios/realistic/
-mise run check          # everything CI checks: formatting, clippy, the core's dependencies, tests, scenarios, release.yml matches dist
+mise run check          # everything CI checks: formatting, clippy, the core's dependencies, tests, documentation links, scenarios, release.yml matches dist
 ```
 
 ## The crates
 
-`crates/` holds three crates:
-
-- `fair-witness-core` is a library that watches the folder, talks to DAMAP and reviews changes.
-- `fair-witness` is the binary with the commands, the setup questions and the full-screen interface.
-- `fair-witness-scenarios` runs the scenarios in `scenarios/` against the binary, with a fake model or a real one. It is a development tool, and dist does not release it.
+[Architecture](architecture.md) describes the three crates in `crates/`, what each may depend on and how a change travels from the watcher to a verdict.
 
 ## Rules the code keeps
 

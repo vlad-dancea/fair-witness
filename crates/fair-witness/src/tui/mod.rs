@@ -1,7 +1,7 @@
-pub mod app;
+pub(crate) mod app;
 mod changes_pane;
-pub mod debug_pane;
-pub mod model_panel;
+pub(crate) mod debug_pane;
+pub(crate) mod model_panel;
 mod wrap;
 
 use anyhow::Result;
@@ -12,7 +12,7 @@ use crate::commands::Start;
 use crate::notifications;
 
 /// Draws the screen for `start` until the person quits or watching stops.
-pub async fn show(start: Start) -> Result<()> {
+pub(crate) async fn show(start: Start) -> Result<()> {
     let comes_back = start.state.is_some();
     let Start {
         project,

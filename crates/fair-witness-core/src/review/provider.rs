@@ -92,7 +92,7 @@ pub async fn list_models(api: &Api) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-pub fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> {
+pub(super) fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> {
     let url = api.url.as_str();
     // The client genai builds by default, but for this API and with timeouts, of which genai sets
     // none.
@@ -194,7 +194,7 @@ pub(super) fn classify(error: &genai::Error) -> Failure {
 }
 
 /// Whether the API took a request but did not answer it before the client's timeout.
-pub fn timed_out(error: &genai::Error) -> bool {
+pub(super) fn timed_out(error: &genai::Error) -> bool {
     matches!(
         error,
         genai::Error::WebModelCall { webc_error: webc::Error::Reqwest(e), .. }
@@ -204,7 +204,7 @@ pub fn timed_out(error: &genai::Error) -> bool {
 
 /// Why a request failed, in one line and without the request and the full answer that genai's
 /// errors hold.
-pub fn why_failed(error: &genai::Error) -> String {
+pub(super) fn why_failed(error: &genai::Error) -> String {
     let why = match error {
         genai::Error::WebModelCall { webc_error, .. } => match webc_error {
             webc::Error::ResponseFailedStatus { status, body, .. } => match message(body) {

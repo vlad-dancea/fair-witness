@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::watcher::{self, Change, Kind, Listed};
 
 /// How the model should judge, kept in a file of its own to be read and diffed as text.
-pub const SYSTEM_PROMPT: &str = include_str!("prompt.md").trim_ascii_end();
+pub(super) const SYSTEM_PROMPT: &str = include_str!("prompt.md").trim_ascii_end();
 
 /// The first message of a review: the DMP, then `about_changes`.
 pub fn first_message(dmp: &str, about_changes: &str) -> String {
@@ -14,7 +14,7 @@ pub fn first_message(dmp: &str, about_changes: &str) -> String {
 
 /// The paths of `changes` under `root` that are gone by the time of the review. A set waits for
 /// the reviews before it, and its files can go meanwhile.
-pub fn gone(root: &Path, changes: &[Change]) -> HashSet<PathBuf> {
+pub(super) fn gone(root: &Path, changes: &[Change]) -> HashSet<PathBuf> {
     changes
         .iter()
         .filter(|change| change.kind() != Kind::Deleted)
@@ -25,7 +25,7 @@ pub fn gone(root: &Path, changes: &[Change]) -> HashSet<PathBuf> {
 }
 
 /// `change` as the model is told it, in the first message or by `list_changes`.
-pub fn line(change: &Change, gone: &HashSet<PathBuf>) -> String {
+pub(super) fn line(change: &Change, gone: &HashSet<PathBuf>) -> String {
     let line = format!(
         "{}: {}",
         change.kind().verb(),
@@ -40,7 +40,11 @@ pub fn line(change: &Change, gone: &HashSet<PathBuf>) -> String {
 
 /// What changed, with the paths that are `gone`. Changes made `since_last_run` can be days old,
 /// and the model is told that nobody saw them come.
-pub fn about_changes(changes: &[Change], since_last_run: bool, gone: &HashSet<PathBuf>) -> String {
+pub(super) fn about_changes(
+    changes: &[Change],
+    since_last_run: bool,
+    gone: &HashSet<PathBuf>,
+) -> String {
     let listed = watcher::summarize(changes);
     let lines: Vec<String> = listed
         .iter()

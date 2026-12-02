@@ -18,9 +18,11 @@ lists by name live next to the code. Leave them alone and never commit them.
 - mise owns the Rust toolchain and the tasks. Use `mise run check`, `mise run test`,
   `mise run format` and `mise run dev -- <arguments>` at the repository root.
 - Run `mise run check` after changing the code, the tool pins or a workflow. It runs rustfmt,
-  clippy with every warning as an error, the tests and the scenarios, then `check:names` for the
-  earlier project name and `check:commits` for the commit rules below. Name the changes that no
-  check covers.
+  clippy with every warning as an error, the tests, `mise run check:docs` and the scenarios,
+  then `check:names` for the earlier project name and `check:commits` for the commit rules
+  below. `check:docs` fails on a relative link or anchor in the documentation that leads
+  nowhere, and on an event or trace that `docs/scripting.md` does not name. Name the changes
+  that no check covers.
 - `fair-witness setup` asks questions and opens a browser to log in, and `fair-witness run` draws
   a full-screen terminal interface. Neither works without a terminal, so prove behavior with
   tests and say which parts you could not run. Trying them against a real AI model needs the
@@ -109,7 +111,8 @@ lists by name live next to the code. Leave them alone and never commit them.
 
 ## Code
 
-For where things live, ask the `how` skill or read `crates/`. Before you change the code, read
+For where things live, read [docs/architecture.md](docs/architecture.md), then ask the `how`
+skill or read `crates/`. Before you change the code, read
 [Rules the code keeps](docs/development.md#rules-the-code-keeps). They say what the core may
 depend on, who reads the working directory, how the model reads files, what error messages say
 and when an `allow` is fine.

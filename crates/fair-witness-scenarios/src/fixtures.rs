@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::scenario::{Expected, Kind, Scenario};
 
-pub fn scenario(name: &str, sets: Vec<Expected>) -> Scenario {
+pub(crate) fn scenario(name: &str, sets: Vec<Expected>) -> Scenario {
     Scenario {
         name: name.to_string(),
         kind: Kind::Realistic,
@@ -18,7 +18,11 @@ pub fn scenario(name: &str, sets: Vec<Expected>) -> Scenario {
     }
 }
 
-pub fn expected(changes: Option<Vec<Change>>, contradicts: bool, field: Option<&str>) -> Expected {
+pub(crate) fn expected(
+    changes: Option<Vec<Change>>,
+    contradicts: bool,
+    field: Option<&str>,
+) -> Expected {
     Expected {
         changes,
         contradicts,
@@ -29,11 +33,11 @@ pub fn expected(changes: Option<Vec<Change>>, contradicts: bool, field: Option<&
     }
 }
 
-pub fn record(event: Value) -> Record {
+pub(crate) fn record(event: Value) -> Record {
     record_at(0, event)
 }
 
-pub fn record_at(second: u32, event: Value) -> Record {
+pub(crate) fn record_at(second: u32, event: Value) -> Record {
     let mut record = event;
     record["time"] = json!(format!("2026-10-24T10:00:{second:02}Z"));
     serde_json::from_value(record).unwrap()
@@ -41,7 +45,13 @@ pub fn record_at(second: u32, event: Value) -> Record {
 
 /// The events of a review of change set `set` from second `start` to `end`, which used `tokens`
 /// and ended with `last`.
-pub fn review(set: usize, start: u32, end: u32, tokens: (u32, u32), last: Value) -> Vec<Record> {
+pub(crate) fn review(
+    set: usize,
+    start: u32,
+    end: u32,
+    tokens: (u32, u32),
+    last: Value,
+) -> Vec<Record> {
     let mut last = last;
     last["set"] = json!(set);
     vec![
@@ -62,12 +72,12 @@ pub fn review(set: usize, start: u32, end: u32, tokens: (u32, u32), last: Value)
     ]
 }
 
-pub fn verdict(contradicts: bool, field: Option<&str>) -> Value {
+pub(crate) fn verdict(contradicts: bool, field: Option<&str>) -> Value {
     json!({ "event": "verdict", "verdict": {
         "contradicts": contradicts, "dmp_field": field, "explanation": "Because."
     } })
 }
 
-pub fn review_failed(error: &str) -> Value {
+pub(crate) fn review_failed(error: &str) -> Value {
     json!({ "event": "review_failed", "error": error })
 }

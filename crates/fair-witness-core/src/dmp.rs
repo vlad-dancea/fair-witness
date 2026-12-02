@@ -38,7 +38,7 @@ pub struct DmpVersion {
 /// The text of a DMP, with what a person and the log are told about it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dmp {
-    pub text: String,
+    pub(crate) text: String,
     pub version: DmpVersion,
     /// The header line that names it.
     pub status: String,
@@ -101,7 +101,7 @@ pub(crate) fn kept_warning(origin: DmpOrigin, why: &anyhow::Error) -> String {
     format!("Warning: {kept}: {why:#}")
 }
 
-pub type DmpFuture<'a> = Pin<Box<dyn Future<Output = Result<Dmp>> + Send + 'a>>;
+pub(crate) type DmpFuture<'a> = Pin<Box<dyn Future<Output = Result<Dmp>> + Send + 'a>>;
 
 /// Where a session gets the DMP before each review.
 pub trait DmpSource: Send + Sync {
