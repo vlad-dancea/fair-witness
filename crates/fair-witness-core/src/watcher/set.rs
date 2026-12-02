@@ -68,14 +68,14 @@ impl Held {
         self.last = self.last.max(batch.last);
     }
 
-    /// Moves the set's last event to the latest write to a file the set holds, under the name
-    /// it has now and also in a folder it holds, when that write came within a debounce of it.
-    /// The debouncer holds back writes of one kind to a file until they pause, as a program
-    /// that keeps the file open writes them, so a copy that is still running sends no events
-    /// and would otherwise seem quiet. The watcher polls only every `POLLS_PER_DEBOUNCE`th of a debounce, and
-    /// a write that bridged the pause can be hidden behind a later one by then, so that much
-    /// later still counts. Only files the watcher still knows count, so not those in a folder
-    /// tagged as a cache since, and only when `Seen::written_since` says they were written.
+    /// Moves the set's last event to the latest write to a file the set holds, under the name it
+    /// has now and also in a folder it holds, when that write came within a debounce of it. The
+    /// debouncer holds back writes of one kind to a file until they pause, as a program that keeps
+    /// the file open writes them, so a copy that is still running sends no events and would
+    /// otherwise seem quiet. The watcher polls only every `POLLS_PER_DEBOUNCE`th of a debounce, and
+    /// a write that bridged the pause can be hidden behind a later one by then, so that much later
+    /// still counts. Only files the watcher still knows count, so not those in a folder tagged as a
+    /// cache since, and only when `Seen::written_since` says they were written.
     pub fn note_writes(&mut self, root: &Path, known: &BTreeSet<PathBuf>, debounce: Duration) {
         let mut files: BTreeSet<&PathBuf> = BTreeSet::new();
         for path in &self.paths {

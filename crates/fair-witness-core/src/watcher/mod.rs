@@ -170,7 +170,8 @@ impl FolderWatcher {
         // right. The old one goes first, since both count against the same limits, and what it
         // still holds happened before the walk above. Walking once more finds what was made in
         // a folder before its new watch.
-        // The placeholder drops the old debouncer before the new one starts.
+        // The placeholder drops the old debouncer before the new one starts. Both arms of the
+        // match below replace it, so `next` never sees it.
         self.watching = Watching::Stopped(String::new());
         // Watching stops then, as it does when it cannot start, and is not tried again, since
         // notify leaves a thread running when it cannot make the watcher.
