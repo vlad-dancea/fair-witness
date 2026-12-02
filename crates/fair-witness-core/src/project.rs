@@ -102,7 +102,7 @@ pub struct DamapLogin {
 impl DamapLogin {
     /// The refresh token, unless the DAMAP at `url` or its login server `login_server` is
     /// another one than it was issued by.
-    pub fn refresh_token_for(&self, url: &str, login_server: &str) -> Result<&str> {
+    pub(crate) fn refresh_token_for(&self, url: &str, login_server: &str) -> Result<&str> {
         if !same_url(&self.url, url) {
             bail!("the saved DAMAP login is for {}, not {url}", self.url);
         }
@@ -294,7 +294,7 @@ impl Project {
 
     /// What the folder looked like when its changes were last decided, as an earlier `run` saved
     /// it, if one did.
-    pub fn folder_state(&self) -> Result<Option<FolderState>> {
+    pub(crate) fn folder_state(&self) -> Result<Option<FolderState>> {
         let path = self.dir().join(STATE_FILE);
         let text = match fs::read(&path) {
             Ok(text) => text,
@@ -412,7 +412,7 @@ pub fn create_private(path: &Path) -> Result<File> {
 }
 
 /// Opens the file at `path` to add to its end, creating it for the user alone if it is missing.
-pub fn append_private(path: &Path) -> Result<File> {
+pub(crate) fn append_private(path: &Path) -> Result<File> {
     // Not in append mode, which on Windows takes away the right to cut the file shorter.
     let mut file = private_options()
         .create(true)

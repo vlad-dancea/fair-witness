@@ -77,7 +77,7 @@ impl Change {
     }
 
     /// Every path the change names: both names of a renamed path.
-    pub fn paths(&self) -> Vec<&Path> {
+    pub(crate) fn paths(&self) -> Vec<&Path> {
         match self {
             Change::Created(path) | Change::Changed(path) | Change::Deleted(path) => vec![path],
             Change::Renamed { from, to } => vec![from, to],

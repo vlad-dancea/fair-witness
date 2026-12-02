@@ -35,7 +35,7 @@ pub fn path(path: &Path) -> String {
 }
 
 /// Reads a path written by [`path`]. Characters the model sends unescaped stay as they are.
-pub fn unescape(text: &str) -> Result<PathBuf, String> {
+pub(crate) fn unescape(text: &str) -> Result<PathBuf, String> {
     let mut path = Vec::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {

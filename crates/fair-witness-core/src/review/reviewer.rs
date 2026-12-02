@@ -10,14 +10,14 @@ use crate::watcher::{Change, Filter};
 
 /// What a review looks at.
 pub struct Input<'a> {
-    pub root: &'a Path,
+    pub(crate) root: &'a Path,
     /// What in `root` is not research data, which the watcher leaves out and a review may not
     /// read.
-    pub filter: &'a Filter,
-    pub dmp: &'a str,
-    pub changes: &'a [Change],
+    pub(crate) filter: &'a Filter,
+    pub(crate) dmp: &'a str,
+    pub(crate) changes: &'a [Change],
     /// Whether `changes` were made while nothing watched the folder, since the last run.
-    pub since_last_run: bool,
+    pub(crate) since_last_run: bool,
 }
 
 /// The error of a review that the API refused and would refuse again until another model is

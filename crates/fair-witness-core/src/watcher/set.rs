@@ -16,19 +16,19 @@ pub(super) const POLLS_PER_DEBOUNCE: u32 = 4;
 /// Changes found together, with when the first and the last of the events behind them happened.
 /// The watcher holds them with the set that they join or begin.
 pub(super) struct Batch {
-    pub changes: Vec<Change>,
-    pub first: Instant,
-    pub last: Instant,
+    pub(crate) changes: Vec<Change>,
+    pub(crate) first: Instant,
+    pub(crate) last: Instant,
 }
 
 /// Changes held back until no more can join them, with when the first and the last of the
 /// events behind them happened.
 pub(super) struct Held {
-    pub changes: Vec<Change>,
-    pub first: Instant,
+    pub(crate) changes: Vec<Change>,
+    pub(crate) first: Instant,
     last: Instant,
     /// When the watcher polls the set's files next.
-    pub next_poll: Instant,
+    pub(crate) next_poll: Instant,
     /// The paths the set created, changed or renamed something to, under the names its later
     /// renames gave them, without what it deleted.
     paths: BTreeSet<PathBuf>,
