@@ -108,7 +108,6 @@ impl ReviewLoop {
     }
 }
 
-/// Moves the state past each set as soon as it is reported, for a session with no review.
 pub(super) async fn move_past_unreviewed(
     mut queued: UnboundedReceiver<(usize, Undecided)>,
     state: Option<&StateKeeper>,
@@ -165,7 +164,7 @@ mod tests {
     use super::*;
     use crate::dmp::{DmpFuture, DmpOrigin};
     use crate::review::ReviewFuture;
-    use crate::session::fixtures::{Scripted, down, fine, refused, statuses};
+    use crate::session::fixtures::{Scripted, describe, down, fine, refused, statuses};
     use crate::session::{Event, RETRY_WAITS, Record};
     use crate::testing::empty_dmp;
     use crate::watcher::Change;
@@ -184,14 +183,6 @@ mod tests {
         review_loop: ReviewLoop,
         reported: UnboundedReceiver<Record>,
         _root: tempfile::TempDir,
-    }
-
-    /// A review that failed, as the event reports it.
-    #[derive(Debug, PartialEq)]
-    struct Failure {
-        set: usize,
-        attempt: usize,
-        retry_in_ms: Option<u64>,
     }
 
     impl Reviews {
@@ -238,21 +229,12 @@ mod tests {
             records
         }
 
-        fn failures(&mut self) -> Vec<Failure> {
-            let failed = |record: Record| match record.event {
-                Event::ReviewFailed {
-                    set,
-                    attempt,
-                    retry_in_ms,
-                    ..
-                } => Some(Failure {
-                    set,
-                    attempt,
-                    retry_in_ms,
-                }),
-                _ => None,
-            };
-            self.records().into_iter().filter_map(failed).collect()
+        fn failures(&mut self) -> Vec<String> {
+            self.records()
+                .iter()
+                .filter(|record| matches!(record.event, Event::ReviewFailed { .. }))
+                .map(|record| describe(&record.event))
+                .collect()
         }
     }
 
@@ -284,36 +266,12 @@ mod tests {
         assert_eq!(
             reviews.failures(),
             [
-                Failure {
-                    set: 1,
-                    attempt: 1,
-                    retry_in_ms: Some(60_000)
-                },
-                Failure {
-                    set: 1,
-                    attempt: 2,
-                    retry_in_ms: Some(120_000)
-                },
-                Failure {
-                    set: 1,
-                    attempt: 3,
-                    retry_in_ms: Some(300_000)
-                },
-                Failure {
-                    set: 1,
-                    attempt: 4,
-                    retry_in_ms: Some(900_000)
-                },
-                Failure {
-                    set: 1,
-                    attempt: 5,
-                    retry_in_ms: Some(900_000)
-                },
-                Failure {
-                    set: 1,
-                    attempt: 6,
-                    retry_in_ms: None
-                },
+                "#1 attempt 1 failed, again in 60000 ms: the API is down",
+                "#1 attempt 2 failed, again in 120000 ms: the API is down",
+                "#1 attempt 3 failed, again in 300000 ms: the API is down",
+                "#1 attempt 4 failed, again in 900000 ms: the API is down",
+                "#1 attempt 5 failed, again in 900000 ms: the API is down",
+                "#1 attempt 6 failed, no more by itself: the API is down",
             ]
         );
     }
@@ -337,16 +295,8 @@ mod tests {
         assert_eq!(
             reviews.failures(),
             [
-                Failure {
-                    set: 1,
-                    attempt: 1,
-                    retry_in_ms: Some(60_000)
-                },
-                Failure {
-                    set: 2,
-                    attempt: 1,
-                    retry_in_ms: Some(60_000)
-                }
+                "#1 attempt 1 failed, again in 60000 ms: the API is down",
+                "#2 attempt 1 failed, again in 60000 ms: the API is down"
             ]
         );
     }
@@ -408,11 +358,7 @@ mod tests {
         assert_eq!(scripted.paths(), ["a.csv", "b.csv", "a.csv"]);
         assert_eq!(
             reviews.failures(),
-            [Failure {
-                set: 1,
-                attempt: 1,
-                retry_in_ms: None
-            }]
+            ["#1 attempt 1 failed, no more by itself: the model failed: the key expired"]
         );
     }
 
@@ -462,31 +408,11 @@ mod tests {
         assert_eq!(
             reviews.failures(),
             [
-                Failure {
-                    set: 1,
-                    attempt: 1,
-                    retry_in_ms: Some(60_000)
-                },
-                Failure {
-                    set: 2,
-                    attempt: 1,
-                    retry_in_ms: Some(60_000)
-                },
-                Failure {
-                    set: 1,
-                    attempt: 2,
-                    retry_in_ms: Some(120_000)
-                },
-                Failure {
-                    set: 1,
-                    attempt: 3,
-                    retry_in_ms: None
-                },
-                Failure {
-                    set: 2,
-                    attempt: 2,
-                    retry_in_ms: None
-                },
+                "#1 attempt 1 failed, again in 60000 ms: the API is down",
+                "#2 attempt 1 failed, again in 60000 ms: the API is down",
+                "#1 attempt 2 failed, again in 120000 ms: the API is down",
+                "#1 attempt 3 failed, no more by itself: the model failed: the key expired",
+                "#2 attempt 2 failed, no more by itself: the model failed: the key expired",
             ]
         );
     }
@@ -511,11 +437,7 @@ mod tests {
         // Attempts count on, so that a reader sees how many there were, and the waits start over.
         assert_eq!(
             reviews.failures()[6..],
-            [Failure {
-                set: 1,
-                attempt: 7,
-                retry_in_ms: Some(60_000)
-            }]
+            ["#1 attempt 7 failed, again in 60000 ms: the API is down"]
         );
         assert_eq!(
             scripted.since_first()[6],
@@ -536,7 +458,6 @@ mod tests {
         }
     }
 
-    /// A DMP with the plan `text`.
     fn plan(text: &str) -> Dmp {
         let status = format!("Comparing changes with {text}.");
         Dmp::from_madmp(&json!({ "plan": text }), DmpOrigin::Downloaded, status).unwrap()

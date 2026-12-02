@@ -25,7 +25,6 @@ pub(super) struct Undecided {
     pub(super) changes: Vec<Change>,
     /// Whether the changes were made since the last run, as the model is told.
     pub(super) since_last_run: bool,
-    /// How many of its reviews failed.
     failures: usize,
     /// How many of the waits it has had.
     waited: usize,
