@@ -269,7 +269,6 @@ mod tests {
         (root, project)
     }
 
-    /// The refresh token each token request sent.
     fn sent_tokens(requests: JoinHandle<Vec<Request>>) -> Vec<String> {
         requests
             .join()

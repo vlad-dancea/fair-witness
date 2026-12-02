@@ -94,7 +94,6 @@ pub(crate) fn run_saved() {
     SAVED.notify_all();
 }
 
-/// Kills the process group `group` and everything in it.
 fn kill_group(group: u32) {
     let _ = Command::new("kill")
         .args(["-s", "KILL", "--", &format!("-{group}")])

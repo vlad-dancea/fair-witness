@@ -122,7 +122,7 @@ impl Filter {
             Match::Ignore(_) => true,
             Match::Whitelist(_) => false,
             // Read on every call, because a tool can tag a folder after
-            // creating it, as cargo does with `target/`.
+            // creating it.
             Match::None => is_cache(&self.root.join(relative)),
         }
     }

@@ -290,7 +290,6 @@ impl DebugPane {
         self.rendered = None;
     }
 
-    /// The pane as lines that fit `width` columns.
     pub(crate) fn lines(&mut self, width: u16) -> &[Line<'static>] {
         if self.rendered.as_ref().is_none_or(|(w, _)| *w != width) {
             let mut lines = Vec::new();

@@ -8,7 +8,6 @@ use serde::de::DeserializeOwned;
 
 use crate::net::{self, SecretUrl, WebUrl};
 
-/// How long a request to DAMAP may take.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Deserialize)]

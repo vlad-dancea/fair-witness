@@ -105,7 +105,6 @@ impl ModelPanel {
             // The choice being checked stays as it is until the API answers.
             _ if matches!(self.check, Check::Running { .. }) => {}
             KeyCode::Enter => match self.chosen() {
-                // The one in use needs no check.
                 Some(choice) if choice == self.current => {
                     return PanelOutcome::Chosen(choice, None);
                 }

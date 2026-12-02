@@ -72,7 +72,6 @@ impl ModelReviewer {
         Self::with_timeouts(api, choice, REQUEST_TIMEOUT, REVIEW_TIMEOUT)
     }
 
-    /// A model reviewer that gives up on a request after `request` and on a review after `review`.
     pub(crate) fn with_timeouts(
         api: &Api,
         choice: ModelChoice,
@@ -273,7 +272,6 @@ impl Reviewer for ModelReviewer {
     }
 }
 
-/// What the answer to a check says of the model and effort.
 fn checked(answer: genai::Result<(ChatResponse, Duration)>) -> ChoiceCheck {
     match answer {
         Ok(_) => ChoiceCheck::Accepted,
@@ -287,7 +285,6 @@ fn checked(answer: genai::Result<(ChatResponse, Duration)>) -> ChoiceCheck {
     }
 }
 
-/// The options of every request: the tools at the model's choice and the effort.
 fn options(effort: &Effort) -> ChatOptions {
     // genai knows only a fixed list of efforts, and without one in the options it reads one from
     // the end of the model name, so that `qwen3-max` would go out as `qwen3` at effort `max`. A
@@ -305,7 +302,6 @@ fn options(effort: &Effort) -> ChatOptions {
     }
 }
 
-/// The tools the model may call, the verdict last.
 fn definitions() -> Vec<Tool> {
     let mut definitions = Tools::definitions();
     definitions.push(verdict_tool());

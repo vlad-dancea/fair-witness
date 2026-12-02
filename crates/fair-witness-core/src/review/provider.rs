@@ -12,9 +12,7 @@ use serde_json::Value;
 
 use crate::net::{self, SecretUrl, WebUrl, may_go_away, retry_after};
 
-/// How long listing the models may take.
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long connecting to the API for a chat request may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// An OpenAI-compatible API, with the key each request to it carries if it needs one.
@@ -110,9 +108,10 @@ pub(super) fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> 
             reason = "Api holds the key, and sends it to the URL it was built with"
         )]
         Some(key) => AuthData::from_single(key),
-        // genai's OpenAI adapter sends `Authorization: Bearer ` even without a key, which an API
-        // that takes none can refuse. The override sends the chat request to the URL genai would
-        // use, without that header, the only one the adapter sets.
+        // genai's OpenAI adapter fails without a key, and with an empty one it sends
+        // `Authorization: Bearer `, which an API that takes none can refuse. The override sends
+        // the chat request to the URL genai would use, without that header, the only one the
+        // adapter sets.
         None => AuthData::RequestOverride {
             url: net::under(url, "chat/completions")?,
             headers: Headers::default(),

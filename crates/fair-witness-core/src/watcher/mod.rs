@@ -140,7 +140,6 @@ impl FolderWatcher {
         mem::take(&mut self.first_look)
     }
 
-    /// Polls the files of the held set for writes if it is time to.
     fn poll_writes_if_due(&mut self) {
         let Some(held) = &mut self.held else {
             return;

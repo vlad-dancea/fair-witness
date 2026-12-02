@@ -207,7 +207,6 @@ pub(crate) fn for_server(builder: ClientBuilder, url: &str) -> ClientBuilder {
     }
 }
 
-/// A client for the server at `url` whose requests may take `timeout` each.
 pub(crate) fn client<U: AsRef<str>>(url: &SecretUrl<U>, timeout: Duration) -> Result<Client> {
     for_server(
         Client::builder()

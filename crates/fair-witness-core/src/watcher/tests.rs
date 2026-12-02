@@ -125,7 +125,6 @@ async fn skips_folders_tools_tag_as_caches() {
     let mut watcher = watch(root);
 
     write(root, ".pytest_cache/v/cache/lastfailed", "{}");
-    // As `cargo build` does, in one change set.
     fs::create_dir(root.join("target")).unwrap();
     write(root, "target/CACHEDIR.TAG", CARGO_TAG);
     write(root, "target/debug/app", "x");

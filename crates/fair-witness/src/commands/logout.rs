@@ -81,7 +81,6 @@ mod tests {
         }
     }
 
-    /// A DAMAP whose login server is `login_server`.
     fn damap(login_server: &str) -> String {
         fake_model(vec![json!({
             "issuer": login_server,

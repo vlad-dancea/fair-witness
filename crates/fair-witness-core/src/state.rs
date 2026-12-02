@@ -191,7 +191,6 @@ impl FolderState {
         }
     }
 
-    /// Removes `root` and what is under it and gives them back.
     fn take_under(&mut self, root: &Path) -> Vec<(PathBuf, Look)> {
         let under: Vec<PathBuf> = self
             .looks
@@ -463,12 +462,10 @@ mod tests {
         (root, project)
     }
 
-    /// The id of the folder at `root`.
     fn id_of(root: &Path) -> FileId {
         file_id::get_file_id(root).unwrap()
     }
 
-    /// The folder as a watcher that starts now finds it.
     fn looked_through(root: &Path) -> FolderState {
         crate::watcher::FolderWatcher::new(root, Duration::from_millis(50))
             .unwrap()
@@ -481,7 +478,6 @@ mod tests {
         fs::write(path, contents).unwrap();
     }
 
-    /// `state` compared with the folder under `root`.
     fn compared(state: &mut FolderState, root: &Path) -> Vec<Change> {
         let filter = Filter::new(root).unwrap();
         state.compare(&looked_through(root), root, &filter)

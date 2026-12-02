@@ -236,7 +236,6 @@ fn run_into(
                 if let Some(code) = line.strip_prefix(ENDED) {
                     break code.parse::<i32>().ok();
                 }
-                // Otherwise it is the script's own output.
             }
             Err(RecvTimeoutError::Timeout) => {
                 bail!("{SCRIPT} neither waited for a verdict nor finished within {SCRIPT_STEP:?}")
@@ -354,7 +353,6 @@ struct Process {
     stdin: Option<ChildStdin>,
     stdout: Receiver<String>,
     stderr: Receiver<String>,
-    /// The lines read from stderr so far.
     stderr_lines: Vec<String>,
 }
 
@@ -471,7 +469,6 @@ impl Process {
         }
     }
 
-    /// Reads events for `duration`.
     fn collect_for(&mut self, duration: Duration, records: &mut Vec<Record>) -> Result<()> {
         let deadline = Instant::now() + duration;
         while let Some(record) = self.next_record(deadline)? {
@@ -480,7 +477,6 @@ impl Process {
         Ok(())
     }
 
-    /// The next event, or none if there is none before `deadline`.
     fn next_record(&mut self, deadline: Instant) -> Result<Option<Record>> {
         match self.stdout.recv_timeout(left(deadline)) {
             Ok(line) => serde_json::from_str(&line)

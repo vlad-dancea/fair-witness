@@ -118,7 +118,6 @@ pub async fn log_in(
     Ok(damap)
 }
 
-/// Saves the session `refresh_token` from the login server `oidc` for the DAMAP at `url`.
 fn save_login(
     project: &Project,
     url: &str,
@@ -233,7 +232,6 @@ mod tests {
         (failed, session, token_endpoint, token_requests)
     }
 
-    /// The grant of each token request.
     fn grants(requests: JoinHandle<Vec<Request>>) -> Vec<String> {
         requests
             .join()

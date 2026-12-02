@@ -250,7 +250,6 @@ mod tests {
 
     use super::*;
 
-    /// A folder with `api_key` saved.
     fn folder(api_key: Option<ApiKey>) -> (tempfile::TempDir, Project) {
         let root = tempfile::tempdir().unwrap();
         let project = Project::new(root.path().to_path_buf());
@@ -263,7 +262,6 @@ mod tests {
         (root, project)
     }
 
-    /// The key `sk-saved`, saved for the API at `url`.
     fn saved_for(url: &str) -> Option<ApiKey> {
         Some(ApiKey {
             url: WebUrl::parse(url).unwrap(),

@@ -165,7 +165,6 @@ impl Known {
         }
     }
 
-    /// Applies a rename whose event happened `at`.
     fn rename(&mut self, from: &Path, to: &Path, at: Instant, changes: &mut Vec<Change>) {
         let to_dir = fs::symlink_metadata(to).is_ok_and(|metadata| metadata.is_dir());
         // A move out of the project is a deletion, as when only its source is
@@ -308,8 +307,8 @@ impl Known {
             .filter(|path| path.file_name() == Some(OsStr::new(CACHE_TAG)))
             .filter_map(|path| path.parent())
             .collect();
-        // Cargo creates `target/` before it tags it, so files in a folder can
-        // be known before the folder counts as a cache. Forgetting them before
+        // A tool can tag a folder after it wrote files there, so files in a folder
+        // can be known before the folder counts as a cache. Forgetting them before
         // the events are applied sends every later event there through the
         // filter. Nothing is reported, because nothing was deleted.
         for folder in &tagged {

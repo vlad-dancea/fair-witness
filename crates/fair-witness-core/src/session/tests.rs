@@ -523,7 +523,6 @@ async fn reviews_only_what_a_newer_verdict_left_of_a_failed_set() {
     assert!(!prompt.contains("results.csv"), "{prompt}");
 }
 
-/// A folder that is set up, as a session that keeps its state needs.
 fn set_up_folder() -> (tempfile::TempDir, Project) {
     let root = tempfile::tempdir().unwrap();
     let project = Project::new(root.path().to_path_buf());
