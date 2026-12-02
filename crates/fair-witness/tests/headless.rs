@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use fair_witness_core::model::{Effort, ModelChoice};
+use fair_witness_core::net::WebUrl;
 use fair_witness_core::project::{
     AiConfig, ApiKey, Config, Credentials, DamapConfig, DamapLogin, Project,
 };
@@ -1012,7 +1013,7 @@ fn sends_the_saved_api_key_to_no_other_api() {
         .save_credentials(&Credentials {
             damap: None,
             ai: Some(ApiKey {
-                url: "https://api.example.org/v1".to_string(),
+                url: WebUrl::parse("https://api.example.org/v1").unwrap(),
                 key: "sk-saved".to_string(),
             }),
         })

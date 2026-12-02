@@ -1,6 +1,7 @@
 use anyhow::Result;
 use fair_witness_core::auth::Oidc;
 use fair_witness_core::damap::Damap;
+use fair_witness_core::net::WebUrl;
 use fair_witness_core::project::{DamapLogin, Project};
 
 pub async fn run(project: Option<&Project>) -> Result<()> {
@@ -37,7 +38,7 @@ async fn log_out(project: Option<&Project>) -> Result<String> {
 /// Ends `login` at the login server of the DAMAP it was saved for, which `config.toml` may no
 /// longer name.
 async fn end_session(login: &DamapLogin) -> Result<()> {
-    let damap = Damap::new(&login.url)?;
+    let damap = Damap::new(&WebUrl::parse(&login.url)?)?;
     let instance = damap.instance_config().await?;
     let oidc = Oidc::discover(&instance.issuer, &instance.client_id, &instance.scope).await?;
     oidc.revoke(login.refresh_token_for(damap.url(), oidc.issuer())?)
@@ -86,7 +87,7 @@ mod tests {
 
     fn api_key(key: &str) -> ApiKey {
         ApiKey {
-            url: "https://api.example.org/v1".to_string(),
+            url: WebUrl::parse("https://api.example.org/v1").unwrap(),
             key: key.to_string(),
         }
     }

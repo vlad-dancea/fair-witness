@@ -6,7 +6,7 @@ use reqwest::{Client, RequestBuilder, Response};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::net::{self, in_the_clear};
+use crate::net::{self, SecretUrl, WebUrl};
 
 /// How long a request to DAMAP may take.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -47,23 +47,21 @@ impl DmpListItem {
 
 pub struct Damap {
     http: Client,
-    url: String,
+    url: SecretUrl,
     access_token: Option<String>,
 }
 
 impl Damap {
     /// DAMAP at `url`, unless it uses plain HTTP to another machine, where anyone along the way
-    /// could read the login. `url` is read as `web_url` reads it, so that addresses `same_url`
-    /// takes for the same DAMAP get the same requests.
-    pub fn new(url: &str) -> Result<Self> {
-        let url = net::web_url(url)?;
-        if in_the_clear(&url) {
+    /// could read the login.
+    pub fn new(url: &WebUrl) -> Result<Self> {
+        let Ok(url) = url.for_secrets() else {
             bail!(
                 "{url} uses plain HTTP to another machine, which would send the DAMAP login \
                  unencrypted\nUse DAMAP's https:// address, or a DAMAP on this machine, such as \
                  http://localhost:8085"
             );
-        }
+        };
         Ok(Self {
             http: net::client(&url, TIMEOUT)?,
             url,
@@ -72,7 +70,7 @@ impl Damap {
     }
 
     pub fn url(&self) -> &str {
-        &self.url
+        self.url.as_str()
     }
 
     pub fn set_access_token(&mut self, token: String) {
@@ -81,7 +79,7 @@ impl Damap {
 
     pub async fn instance_config(&self) -> Result<InstanceConfig> {
         let response = send(
-            self.http.get(net::under(&self.url, "/api/config")?),
+            self.http.get(net::under(self.url.as_str(), "/api/config")?),
             "/api/config",
         )
         .await
@@ -108,7 +106,7 @@ impl Damap {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        let request = self.http.get(net::under(&self.url, path)?);
+        let request = self.http.get(net::under(self.url.as_str(), path)?);
         send_json(self.authorize(request), path).await
     }
 
@@ -163,7 +161,7 @@ mod tests {
             "scope": "openid"
         });
         let (url, server) = fake_model(vec![instance, json!([])]);
-        let damap = Damap::new(&format!("{url}/?tenant=team")).unwrap();
+        let damap = Damap::new(&WebUrl::parse(&format!("{url}/?tenant=team")).unwrap()).unwrap();
 
         damap.instance_config().await.unwrap();
         damap.list_dmps().await.unwrap();

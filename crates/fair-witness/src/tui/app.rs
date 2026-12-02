@@ -561,7 +561,7 @@ impl Screen {
             header_lines.push(Line::from(vec![
                 "Using ".into(),
                 choice.to_string().bold(),
-                format!(" from {}.", settings.url).into(),
+                format!(" from {}.", settings.api.url()).into(),
             ]));
         }
         let header_text = Paragraph::new(header_lines).wrap(Wrap { trim: false });
@@ -723,8 +723,9 @@ mod tests {
     use std::sync::Arc;
 
     use fair_witness_core::dmp::{DmpOrigin, DmpVersion};
-    use fair_witness_core::project::{AiConfig, Project};
+    use fair_witness_core::project::Project;
     use fair_witness_core::review::{ModelStep, Trace, Verdict};
+    use fair_witness_core::testing::api;
     use fair_witness_core::watcher::Change;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -734,18 +735,15 @@ mod tests {
 
     fn screen() -> Screen {
         let root = Path::new("/home/researcher/sleep-study");
-        let ai = AiConfig {
-            url: "http://localhost:11434/v1".to_string(),
-            choice: ModelChoice {
-                model: "qwen3:8b".to_string(),
-                effort: "medium".parse().unwrap(),
-            },
+        let api = api("http://localhost:11434/v1", None);
+        let choice = ModelChoice {
+            model: "qwen3:8b".to_string(),
+            effort: "medium".parse().unwrap(),
         };
         let settings = ModelSettings {
             project: Project::new(root.to_path_buf()),
-            reviewer: Arc::new(ModelStep::new(&ai, None).unwrap()),
-            url: ai.url,
-            api_key: None,
+            reviewer: Arc::new(ModelStep::new(&api, choice).unwrap()),
+            api,
         };
         let status = "Comparing changes with project #7 - Sleep and screen time.".to_string();
         let dmp = Dmp::from_madmp(&json!({}), DmpOrigin::Downloaded, status).unwrap();
