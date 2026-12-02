@@ -25,9 +25,13 @@ run = [
   "cargo run --locked -p fair-witness-scenarios --",
 ]
 
+[tasks."check:names"]
+description = "Check that the earlier project name is in no tracked file"
+run = "scripts/check-names.sh"
+
 [tasks.check]
-description = "Everything CI checks: formatting, clippy, tests, scenarios"
-depends = ["format:check", "lint", "test", "scenarios"]
+description = "Everything CI checks: formatting, clippy, tests, scenarios and the earlier project name"
+depends = ["format:check", "lint", "test", "scenarios", "check:names"]
 
 [tasks.dev]
 description = "Run fair-witness from source, with arguments after --, such as `mise run dev -- setup`"
