@@ -1,6 +1,8 @@
 //! Watching a research project folder and reviewing its changes against the project's DMP,
 //! without a terminal interface.
 
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 pub mod auth;
 pub mod damap;
 pub mod dmp;

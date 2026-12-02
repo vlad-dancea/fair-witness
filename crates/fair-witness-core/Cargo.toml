@@ -6,6 +6,9 @@ description = "Watches a research project folder and reviews its changes against
 repository = "https://github.com/vlad-dancea/fair-witness"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "1.0.104"
 genai = "0.7.0"
