@@ -25,8 +25,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use clap::Parser;
 use fair_witness_core::model::{Effort, ModelChoice};
-use fair_witness_core::net::{in_the_clear, web_url};
+use fair_witness_core::net::{InTheClear, WebUrl};
 use fair_witness_core::project::AiConfig;
+use fair_witness_core::review::Api;
 use fair_witness_core::secret::can_hide;
 use fair_witness_core::session::Record;
 use jiff::Timestamp;
@@ -118,11 +119,11 @@ struct Args {
         long,
         value_name = "URL",
         default_value = AQUEDUCT,
-        value_parser = web_url,
+        value_parser = WebUrl::parse,
         requires = "models",
         help = "The OpenAI-compatible API of the models"
     )]
-    ai_url: String,
+    ai_url: WebUrl,
     #[arg(
         long,
         value_name = "N",
@@ -210,13 +211,15 @@ fn run() -> Result<bool> {
     if !fake && api_key.is_none() {
         eprintln!("{API_KEY} is not set, so the models are asked without an API key.");
     }
-    if api_key.is_some() && in_the_clear(&args.ai_url) {
-        bail!(
+    let api = match (api_key, args.ai_url.for_secrets()) {
+        (None, _) => Api::without_key(args.ai_url.clone()),
+        (Some(key), Ok(url)) => Api::with_key(url, key),
+        (Some(_), Err(InTheClear)) => bail!(
             "--ai-url uses plain HTTP to another machine, which would send {API_KEY} \
              unencrypted. Use https://, or http:// only for this machine, such as for a stub API"
-        );
-    }
-    if api_key.as_deref().is_some_and(|key| !can_hide(key)) {
+        ),
+    };
+    if api.key().is_some_and(|key| !can_hide(key)) {
         bail!(
             "{API_KEY} may hold only printable ASCII characters other than a backslash, or the \
              runner could not hide it in its results"
@@ -225,7 +228,7 @@ fn run() -> Result<bool> {
     let settings = Settings {
         binary,
         debounce: Duration::from_millis(args.debounce_ms),
-        api_key,
+        api,
     };
     let refused = run::check(&models, &settings)?;
     let tried = models.len();
@@ -259,7 +262,7 @@ fn run() -> Result<bool> {
     let results = Results {
         started: Timestamp::now(),
         status: Status::Running,
-        ai_url: (!fake).then(|| args.ai_url.clone()),
+        ai_url: (!fake).then(|| args.ai_url.to_string()),
         repeats,
         debounce_ms: Debounces {
             edge_cases: args.debounce_ms,
@@ -458,7 +461,7 @@ fn models(args: &Args) -> Result<Vec<Model>> {
     for name in &args.models {
         for effort in &efforts {
             let model = Model::Real(AiConfig {
-                url: args.ai_url.clone(),
+                url: args.ai_url.to_string(),
                 choice: ModelChoice {
                     model: name.clone(),
                     effort: effort.clone(),

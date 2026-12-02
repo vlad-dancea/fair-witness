@@ -6,9 +6,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::damap::Login;
 use fair_witness_core::dmp::{DamapDmp, Dmp, DmpSource, FileDmp};
 use fair_witness_core::model::{Effort, ModelChoice};
-use fair_witness_core::net::{api_key_unencrypted, in_the_clear, web_url};
+use fair_witness_core::net::{InTheClear, WebUrl, api_key_unencrypted};
 use fair_witness_core::project::{AiConfig, Config, NOT_SET_UP, Project};
-use fair_witness_core::review::{ChoiceCheck, ModelStep};
+use fair_witness_core::review::{Api, ChoiceCheck, ModelStep};
 use fair_witness_core::session::{RETRY_WAITS, Record, Session};
 use fair_witness_core::state::StateKeeper;
 use fair_witness_core::watcher::DEBOUNCE;
@@ -122,10 +122,9 @@ enum Source {
     Damap { id: i64, frontend_url: String },
 }
 
-/// The model to check with and its API key.
 struct Ai {
     config: AiConfig,
-    api_key: Option<String>,
+    api: Api,
     /// Why the saved API key is not sent, when it is for another API than the saved one.
     key_not_sent: Option<String>,
 }
@@ -252,7 +251,7 @@ async fn checking(
     ai: &Ai,
     args: &Args,
 ) -> Result<Checking> {
-    let reviewer = Arc::new(ModelStep::new(&ai.config, ai.api_key.clone())?);
+    let reviewer = Arc::new(ModelStep::new(&ai.api, ai.config.choice.clone())?);
     // Before the DMP, so that a refusal comes before any DAMAP login.
     let unchecked = if args.skip_model_check {
         None
@@ -281,8 +280,7 @@ async fn checking(
     let settings = ModelSettings {
         project: project.clone(),
         reviewer,
-        url: ai.config.url.clone(),
-        api_key: ai.api_key.clone(),
+        api: ai.api.clone(),
     };
     Ok(Checking {
         reviewing: Reviewing { dmp, settings },
@@ -343,15 +341,15 @@ async fn check_model(reviewer: &ModelStep, url: &str) -> Result<Option<String>> 
 fn ai(project: &Project, config: Option<&Config>, args: &Args) -> Result<Option<Ai>> {
     let saved = config.and_then(|config| config.ai.as_ref());
     let url = match &args.ai_url {
-        Some(url) => web_url(url)?,
+        Some(url) => WebUrl::parse(url)?,
         None => match saved {
-            Some(ai) => ai.url.clone(),
+            Some(ai) => WebUrl::parse(&ai.url)?,
             None if args.model.is_some() => bail!("--model needs --ai-url too"),
             None => return Ok(None),
         },
     };
     // Only the API from `setup` gets its saved model and effort.
-    let saved_choice = saved.and_then(|ai| ai.for_api(&url));
+    let saved_choice = saved.and_then(|ai| ai.for_api(url.as_str()));
     let model = match (&args.model, saved_choice) {
         (Some(model), _) => model.clone(),
         (None, Some(saved)) => saved.model.clone(),
@@ -383,18 +381,24 @@ fn ai(project: &Project, config: Option<&Config>, args: &Args) -> Result<Option<
         },
         (None, None) => None,
     };
-    // Also for an API saved before `setup` refused plain HTTP to another machine.
-    if api_key.is_some() && in_the_clear(&url) {
-        let without_key = match args.api_key {
-            Some(_) => "or leave out --api-key if it needs none",
-            None => "or run `fair-witness setup` again to use it without the saved key",
-        };
-        bail!("{}, {without_key}", api_key_unencrypted(&url));
-    }
+    let api = match (api_key, url.for_secrets()) {
+        (None, _) => Api::without_key(url.clone()),
+        (Some(key), Ok(secret_url)) => Api::with_key(secret_url, key),
+        (Some(_), Err(InTheClear)) => {
+            let without_key = match args.api_key {
+                Some(_) => "or leave out --api-key if it needs none",
+                None => "or run `fair-witness setup` again to use it without the saved key",
+            };
+            bail!("{}, {without_key}", api_key_unencrypted(url.as_str()));
+        }
+    };
     let choice = ModelChoice { model, effort };
     Ok(Some(Ai {
-        config: AiConfig { url, choice },
-        api_key,
+        config: AiConfig {
+            url: url.to_string(),
+            choice,
+        },
+        api,
         key_not_sent,
     }))
 }
@@ -498,7 +502,7 @@ mod tests {
             .save_credentials(&Credentials {
                 damap: None,
                 ai: Some(ApiKey {
-                    url: "https://api.example.org/v1".to_string(),
+                    url: WebUrl::parse("https://api.example.org/v1").unwrap(),
                     key: "sk-saved".to_string(),
                 }),
             })
@@ -526,7 +530,7 @@ mod tests {
                 ai.config.url,
                 ai.config.choice.model,
                 ai.config.choice.effort.name().to_string(),
-                ai.api_key,
+                ai.api.key().map(str::to_string),
             )
         };
         let saved = (

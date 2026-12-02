@@ -74,10 +74,9 @@ pub struct ModelPanel {
 impl ModelPanel {
     pub fn open(settings: &ModelSettings) -> Self {
         let (sender, models) = oneshot::channel();
-        let url = settings.url.clone();
-        let api_key = settings.api_key.clone();
+        let api = settings.api.clone();
         tokio::spawn(async move {
-            let listed = review::list_models(&url, api_key.as_deref()).await;
+            let listed = review::list_models(&api).await;
             let _ = sender.send(listed);
         });
         let current = settings.reviewer.choice();
@@ -404,9 +403,9 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use fair_witness_core::project::{AiConfig, Project};
+    use fair_witness_core::project::Project;
     use fair_witness_core::testing::{
-        EFFORT_REFUSED, Reply, bad_request, fake_model, one_token, too_many_requests,
+        self, EFFORT_REFUSED, Reply, api, bad_request, fake_model, one_token, too_many_requests,
     };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -430,18 +429,14 @@ mod tests {
         ];
         replies.extend(checks);
         let (url, _server) = fake_model(replies);
-        let ai = AiConfig {
-            url: url.clone(),
-            choice: ModelChoice {
-                model: "qwen3:8b".to_string(),
-                effort: effort.parse().unwrap(),
-            },
+        let choice = ModelChoice {
+            model: "qwen3:8b".to_string(),
+            effort: effort.parse().unwrap(),
         };
         let settings = ModelSettings {
             project: Project::new(PathBuf::from("/home/researcher/sleep-study")),
-            reviewer: Arc::new(ModelStep::new(&ai, None).unwrap()),
-            url,
-            api_key: None,
+            reviewer: Arc::new(ModelStep::new(&api(&url, None), choice).unwrap()),
+            api: api(&url, None),
         };
         let mut panel = ModelPanel::open(&settings);
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -604,14 +599,11 @@ mod tests {
             }
         });
         let mut panel = loaded("medium", Vec::new()).await;
-        let ai = AiConfig {
-            url,
-            choice: ModelChoice {
-                model: "qwen3:8b".to_string(),
-                effort: "medium".parse().unwrap(),
-            },
+        let choice = ModelChoice {
+            model: "qwen3:8b".to_string(),
+            effort: "medium".parse().unwrap(),
         };
-        panel.reviewer = Arc::new(ModelStep::new(&ai, None).unwrap());
+        panel.reviewer = Arc::new(ModelStep::new(&testing::api(&url, None), choice).unwrap());
         for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter] {
             panel.handle_key(key.into());
         }
