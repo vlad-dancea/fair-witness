@@ -7,23 +7,8 @@ use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::net::{self, in_the_clear};
-use crate::review::retry_after;
-
-/// How logging in to DAMAP tells the person in front of the screen how it goes.
-pub trait Notices: Sync {
-    /// Tells them how the login goes, such as which DAMAP it reached.
-    fn notice(&self, message: &str);
-}
-
-/// What logging in to DAMAP asks of the person in front of the screen.
-pub trait Prompts: Notices {
-    /// Asks them to confirm `code` at `link` in the browser.
-    fn confirm_code(&self, link: &str, code: &str);
-    fn username_and_password(&self) -> Result<(String, String)>;
-    /// Asks whether to keep the saved session, or to log in again, such as with another account.
-    fn stay_logged_in(&self) -> Result<bool>;
-}
+use super::Prompts;
+use crate::net::{self, SecretUrl, may_go_away, retry_after};
 
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -39,9 +24,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const SECRETS: [&str; 4] = ["password", "refresh_token", "device_code", "token"];
 
 #[derive(Deserialize)]
-pub struct Tokens {
-    pub access_token: String,
-    pub refresh_token: Option<String>,
+pub(super) struct Tokens {
+    pub(super) access_token: String,
+    pub(super) refresh_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -111,11 +96,10 @@ impl Refusal {
     /// Whether the same request may succeed later, as after a server error, or when a proxy or
     /// rate limiter in front of the login server asks to wait.
     fn may_pass(&self) -> bool {
-        self.status.is_server_error()
-            || matches!(
-                self.status,
-                StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
-            )
+        // 409 Conflict is the one status that the model API retries and the login does not. OAuth
+        // servers answer a refused request with 400 or 401 and an error code (RFC 6749, RFC 8628),
+        // so a 409 here is a conflict in what was sent, which the same request meets again.
+        may_go_away(self.status) && self.status != StatusCode::CONFLICT
     }
 }
 
@@ -148,14 +132,18 @@ fn unencrypted(url: &str) -> String {
     )
 }
 
+fn for_login(url: &str) -> Result<SecretUrl<String>> {
+    SecretUrl::named(url).map_err(|_| anyhow!(unencrypted(url)))
+}
+
 /// Posts `form` to `endpoint` of the login server, and fails when it could not be reached.
 async fn post(
     http: &Client,
-    endpoint: &str,
+    endpoint: &SecretUrl<String>,
     form: &[(&str, &str)],
 ) -> Result<Result<Response, Refusal>> {
     let response = http
-        .post(endpoint)
+        .post(endpoint.as_str())
         .form(form)
         .send()
         .await
@@ -195,30 +183,28 @@ async fn read<T: DeserializeOwned>(endpoint: &str, response: Response) -> Result
         .with_context(|| format!("{endpoint} answered {status} with something unexpected"))
 }
 
-pub struct Oidc {
+pub(super) struct Oidc {
     issuer: String,
     /// For the token endpoint, which may be on another machine than the issuer and so need
     /// another proxy setting.
     token_http: Client,
     client_id: String,
     scope: String,
-    token_endpoint: String,
-    device_endpoint: Option<String>,
+    token_endpoint: SecretUrl<String>,
+    device_endpoint: Option<SecretUrl<String>>,
     revocation_endpoint: Option<String>,
 }
 
 impl Oidc {
-    pub async fn discover(issuer: &str, client_id: &str, scope: &str) -> Result<Self> {
+    pub(super) async fn discover(issuer: &str, client_id: &str, scope: &str) -> Result<Self> {
         // The issuer is asked where to log in, so an answer read and changed along the way could
         // send the login anywhere.
-        if in_the_clear(issuer) {
-            bail!(unencrypted(issuer));
-        }
+        let issuer_url = for_login(issuer)?;
         let url = format!(
             "{}/.well-known/openid-configuration",
             issuer.trim_end_matches('/')
         );
-        let discovery: Discovery = net::client(issuer, TIMEOUT)?
+        let discovery: Discovery = net::client(&issuer_url, TIMEOUT)?
             .get(&url)
             .send()
             .await
@@ -227,34 +213,29 @@ impl Oidc {
             .json()
             .await
             .with_context(|| format!("unexpected OpenID configuration at {url}"))?;
-        let endpoints = [
-            Some(&discovery.token_endpoint),
-            discovery.device_authorization_endpoint.as_ref(),
-        ];
-        if let Some(endpoint) = endpoints
-            .into_iter()
-            .flatten()
-            .find(|url| in_the_clear(url))
-        {
-            bail!(unencrypted(endpoint));
-        }
+        let token_endpoint = for_login(&discovery.token_endpoint)?;
+        let device_endpoint = discovery
+            .device_authorization_endpoint
+            .as_deref()
+            .map(for_login)
+            .transpose()?;
         Ok(Self {
             issuer: issuer.to_string(),
-            token_http: net::client(&discovery.token_endpoint, TIMEOUT)?,
+            token_http: net::client(&token_endpoint, TIMEOUT)?,
             client_id: client_id.to_string(),
             scope: scope.to_string(),
-            token_endpoint: discovery.token_endpoint,
-            device_endpoint: discovery.device_authorization_endpoint,
+            token_endpoint,
+            device_endpoint,
             revocation_endpoint: discovery.revocation_endpoint,
         })
     }
 
     /// The login server, as DAMAP named it.
-    pub fn issuer(&self) -> &str {
+    pub(super) fn issuer(&self) -> &str {
         &self.issuer
     }
 
-    pub async fn refresh(&self, refresh_token: &str) -> Result<Tokens> {
+    pub(super) async fn refresh(&self, refresh_token: &str) -> Result<Tokens> {
         let mut tokens = self
             .token_request(&[
                 ("grant_type", "refresh_token"),
@@ -271,14 +252,12 @@ impl Oidc {
     }
 
     /// Ends the session `refresh_token` belongs to at the login server, as RFC 7009 describes.
-    pub async fn revoke(&self, refresh_token: &str) -> Result<()> {
+    pub(super) async fn revoke(&self, refresh_token: &str) -> Result<()> {
         let Some(endpoint) = &self.revocation_endpoint else {
             bail!("the login server names no endpoint to end a session at");
         };
         // Checked here rather than in `discover`, so that it stops only logging out.
-        if in_the_clear(endpoint) {
-            bail!(unencrypted(endpoint));
-        }
+        let endpoint = for_login(endpoint)?;
         let form = [
             ("client_id", self.client_id.as_str()),
             ("token", refresh_token),
@@ -286,13 +265,13 @@ impl Oidc {
         ];
         // The login server answers 200 also for a token that has already expired, so any success
         // means the session is over.
-        match post(&net::client(endpoint, TIMEOUT)?, endpoint, &form).await? {
+        match post(&net::client(&endpoint, TIMEOUT)?, &endpoint, &form).await? {
             Ok(_) => Ok(()),
             Err(e) => bail!("{e}"),
         }
     }
 
-    pub async fn login(&self, prompts: &dyn Prompts) -> Result<Tokens> {
+    pub(super) async fn login(&self, prompts: &dyn Prompts) -> Result<Tokens> {
         if let Some(endpoint) = &self.device_endpoint {
             match self.start_device_flow(endpoint).await? {
                 Ok(authorization) => {
@@ -313,14 +292,14 @@ impl Oidc {
 
     async fn start_device_flow(
         &self,
-        endpoint: &str,
+        endpoint: &SecretUrl<String>,
     ) -> Result<Result<DeviceAuthorization, Refusal>> {
         let form = [
             ("client_id", self.client_id.as_str()),
             ("scope", self.scope.as_str()),
         ];
         match post(&net::client(endpoint, TIMEOUT)?, endpoint, &form).await? {
-            Ok(response) => Ok(Ok(read(endpoint, response).await?)),
+            Ok(response) => Ok(Ok(read(endpoint.as_str(), response).await?)),
             Err(refusal) => Ok(Err(refusal)),
         }
     }
@@ -335,10 +314,8 @@ impl Oidc {
             .as_deref()
             .unwrap_or(&authorization.verification_uri);
         // The browser would ask for the password there.
-        if in_the_clear(link) {
-            bail!(unencrypted(link));
-        }
-        prompts.confirm_code(link, &authorization.user_code);
+        let link = for_login(link)?;
+        prompts.confirm_code(link.as_str(), &authorization.user_code);
 
         let deadline = Instant::now() + Duration::from_secs(authorization.expires_in);
         let mut interval = Duration::from_secs(authorization.interval.unwrap_or(5));
@@ -414,7 +391,7 @@ impl Oidc {
             "the login server answered a token request"
         );
         match answer {
-            Ok(response) => Ok(Ok(read(&self.token_endpoint, response).await?)),
+            Ok(response) => Ok(Ok(read(self.token_endpoint.as_str(), response).await?)),
             Err(refusal) => Ok(Err(refusal)),
         }
     }
@@ -426,6 +403,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
+    use super::super::Notices;
     use super::*;
     use crate::testing::{answer, fake_model, hang_up, page, too_many_requests};
 
@@ -535,13 +513,14 @@ mod tests {
 
     /// The login server at `url`, with all its endpoints there.
     fn login_server(url: &str) -> Oidc {
+        let endpoint = |path: &str| SecretUrl::named(&format!("{url}/{path}")).unwrap();
         Oidc {
             issuer: url.to_string(),
-            token_http: net::client(url, TIMEOUT).unwrap(),
+            token_http: net::client(&endpoint("token"), TIMEOUT).unwrap(),
             client_id: "damap".to_string(),
             scope: "openid".to_string(),
-            token_endpoint: format!("{url}/token"),
-            device_endpoint: Some(format!("{url}/device")),
+            token_endpoint: endpoint("token"),
+            device_endpoint: Some(endpoint("device")),
             revocation_endpoint: Some(format!("{url}/revoke")),
         }
     }
@@ -695,6 +674,31 @@ mod tests {
             Some(format!(
                 "login timed out; please try again: {url}/token answered 502 Bad Gateway"
             ))
+        );
+        assert_eq!(server.join().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn ends_the_login_at_once_on_a_conflict() {
+        let (url, server) = fake_model(vec![
+            answer(
+                "200 OK",
+                json!({
+                    "device_code": "secret",
+                    "user_code": "ABCD-EFGH",
+                    "verification_uri": "https://login.example.org/device",
+                    "expires_in": 60,
+                    "interval": 0,
+                }),
+            ),
+            answer("409 Conflict", json!({})),
+        ]);
+
+        let failed = login_server(&url).login(&Browser::default()).await;
+
+        assert_eq!(
+            failed.err().map(|e| format!("{e:#}")),
+            Some(format!("login failed: {url}/token answered 409 Conflict"))
         );
         assert_eq!(server.join().unwrap().len(), 2);
     }

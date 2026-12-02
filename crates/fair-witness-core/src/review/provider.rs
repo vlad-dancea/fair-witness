@@ -4,23 +4,48 @@ use anyhow::{Context, Result, bail};
 use genai::adapter::AdapterKind;
 use genai::resolver::{AuthData, Endpoint};
 use genai::{Client, Headers, ModelIden, ServiceTarget, WebConfig, webc};
-use jiff::Timestamp;
-use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
 use reqwest::Client as HttpClient;
 use reqwest::StatusCode;
 use reqwest::header::RETRY_AFTER;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::net;
+use crate::net::{self, SecretUrl, WebUrl, may_go_away, retry_after};
 
 /// How long listing the models may take.
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long connecting to the API for a chat request may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub async fn list_models(url: &str, api_key: Option<&str>) -> Result<Vec<String>> {
+/// An OpenAI-compatible API, with the key each request to it carries if it needs one.
+#[derive(Clone)]
+pub struct Api {
+    url: WebUrl,
+    key: Option<String>,
+}
+
+impl Api {
+    pub fn without_key(url: WebUrl) -> Self {
+        Self { url, key: None }
+    }
+
+    pub fn with_key(url: SecretUrl, key: String) -> Self {
+        Self {
+            url: url.into_web_url(),
+            key: Some(key),
+        }
+    }
+
+    pub fn url(&self) -> &WebUrl {
+        &self.url
+    }
+
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+}
+
+pub async fn list_models(api: &Api) -> Result<Vec<String>> {
     #[derive(Deserialize)]
     struct Models {
         data: Vec<Model>,
@@ -30,9 +55,7 @@ pub async fn list_models(url: &str, api_key: Option<&str>) -> Result<Vec<String>
         id: String,
     }
 
-    // As `web_url` reads it, so that addresses `same_url` takes for the same API get the same
-    // requests.
-    let url = &net::web_url(url)?;
+    let url = api.url.as_str();
     // Unlike DAMAP's client, it follows any redirect: an API that takes no key may be on another
     // machine over plain HTTP, and reqwest drops the key on a redirect to another host or scheme.
     let http = net::for_server(
@@ -44,7 +67,7 @@ pub async fn list_models(url: &str, api_key: Option<&str>) -> Result<Vec<String>
     .build()?;
     let url = net::under(url, "models")?;
     let mut request = http.get(&url);
-    if let Some(key) = api_key {
+    if let Some(key) = api.key() {
         request = request.bearer_auth(key);
     }
     let response = request
@@ -64,11 +87,8 @@ pub async fn list_models(url: &str, api_key: Option<&str>) -> Result<Vec<String>
     Ok(ids)
 }
 
-/// A client for the API at `url` that gives up on a request after `timeout`.
-pub fn openai_compatible(url: &str, api_key: Option<String>, timeout: Duration) -> Result<Client> {
-    // As `web_url` reads it, so that addresses `same_url` takes for the same API get the same
-    // requests.
-    let url = &net::web_url(url)?;
+pub fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> {
+    let url = api.url.as_str();
     // The client genai builds by default, but for this API and with timeouts, of which genai sets
     // none.
     let web = WebConfig::default()
@@ -79,7 +99,7 @@ pub fn openai_compatible(url: &str, api_key: Option<String>, timeout: Duration) 
         .with_context(|| format!("could not set up a client for the AI API at {url}"))?;
     // genai joins its paths to the endpoint and keeps its query.
     let endpoint = Endpoint::from_owned(net::under(url, "")?);
-    let auth = match api_key {
+    let auth = match api.key.clone() {
         Some(key) => AuthData::from_single(key),
         // genai's OpenAI adapter sends `Authorization: Bearer ` even without a key, which an API
         // that takes none can refuse. The override sends the chat request to the URL genai would
@@ -102,92 +122,66 @@ pub fn openai_compatible(url: &str, api_key: Option<String>, timeout: Duration) 
         .with_context(|| format!("could not set up a client for the AI API at {url}"))
 }
 
-/// A failed request that may go through when it is sent again.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Blip {
-    /// The failure status the API answered with, if it did.
-    pub status: Option<StatusCode>,
-    /// How long the API asks to wait, if it says.
-    pub retry_after: Option<Duration>,
-    /// What the API answered with that status.
-    pub body: String,
+pub(super) enum Failure {
+    Transient {
+        status: Option<StatusCode>,
+        retry_after: Option<Duration>,
+        body: String,
+    },
+    /// What the model itself writes wrong, which genai reports as `ChatResponseGeneration`.
+    Unreadable,
+    Refused {
+        body: String,
+        /// Whether it asks to name `reasoning_effort` in `allowed_openai_params`, as LiteLLM,
+        /// which Aqueduct is built on, does for a model it does not know to take an effort.
+        asks_to_allow_effort: bool,
+    },
+    Other,
 }
 
-/// `error` as a failure that may go away by itself, or `None` for one that would come back the
-/// same however often the request goes again.
-pub fn blip(error: &genai::Error) -> Option<Blip> {
-    let genai::Error::WebModelCall { webc_error, .. } = error else {
-        return None;
-    };
-    let unanswered = Blip {
+pub(super) fn classify(error: &genai::Error) -> Failure {
+    let unanswered = || Failure::Transient {
         status: None,
         retry_after: None,
         body: String::new(),
+    };
+    let genai::Error::WebModelCall { webc_error, .. } = error else {
+        return match error {
+            genai::Error::ChatResponseGeneration { .. } => Failure::Unreadable,
+            _ => Failure::Other,
+        };
     };
     match webc_error {
         webc::Error::ResponseFailedStatus {
             status,
             body,
             headers,
-        } => may_go_away(*status).then(|| {
+        } if may_go_away(*status) => {
             let header = headers
                 .get(RETRY_AFTER)
                 .and_then(|value| value.to_str().ok());
-            Blip {
+            Failure::Transient {
                 status: Some(*status),
                 retry_after: retry_after(header, body),
                 body: body.clone(),
             }
-        }),
-        // Usually a proxy's error page or a reply cut off. What the model itself writes wrong
-        // comes as `genai::Error::ChatResponseGeneration`.
+        }
+        webc::Error::ResponseFailedStatus { status, body, .. } if status.is_client_error() => {
+            Failure::Refused {
+                body: body.clone(),
+                asks_to_allow_effort: *status == StatusCode::BAD_REQUEST && asks_for_effort(body),
+            }
+        }
+        // Usually a proxy's error page or a reply cut off.
         webc::Error::ResponseFailedNotJson { .. }
-        | webc::Error::ResponseFailedInvalidJson { .. } => Some(unanswered),
+        | webc::Error::ResponseFailedInvalidJson { .. } => unanswered(),
         // A connection that could not be made or broke off, or a request that timed out. A
         // request that cannot be built, such as with a key that cannot go in a header, or that
         // redirects in a loop, goes the same way every time.
-        webc::Error::Reqwest(e) if !e.is_builder() && !e.is_redirect() => Some(unanswered),
-        _ => None,
+        webc::Error::Reqwest(e) if !e.is_builder() && !e.is_redirect() => unanswered(),
+        _ => Failure::Other,
     }
-}
-
-/// Whether sending a request again may change the failure `status`. OpenAI's SDK sends a request
-/// again after 408 Request Timeout, 409 Conflict and 429 Too Many Requests, which a busy API
-/// answers. A gateway often passes on a model's failure as a plain 500, so all of 5xx count.
-fn may_go_away(status: StatusCode) -> bool {
-    let busy = [
-        StatusCode::REQUEST_TIMEOUT,
-        StatusCode::CONFLICT,
-        StatusCode::TOO_MANY_REQUESTS,
-    ];
-    status.is_server_error() || busy.contains(&status)
-}
-
-/// What the API answered when it refused a request with 400 Bad Request and asked to name
-/// `reasoning_effort` in `allowed_openai_params`, as LiteLLM, which Aqueduct is built on, does
-/// for a model it does not know to take an effort.
-pub fn asks_to_allow_effort(error: &genai::Error) -> Option<String> {
-    let genai::Error::WebModelCall {
-        webc_error: webc::Error::ResponseFailedStatus { status, body, .. },
-        ..
-    } = error
-    else {
-        return None;
-    };
-    (*status == StatusCode::BAD_REQUEST && asks_for_effort(body)).then(|| body.clone())
-}
-
-/// What the API said when it refused a request with a 4xx status that sending it again would
-/// not change.
-pub fn refused(error: &genai::Error) -> Option<String> {
-    let genai::Error::WebModelCall {
-        webc_error: webc::Error::ResponseFailedStatus { status, body, .. },
-        ..
-    } = error
-    else {
-        return None;
-    };
-    (status.is_client_error() && !may_go_away(*status)).then(|| message(body))
 }
 
 /// Whether the API took a request but did not answer it before the client's timeout.
@@ -276,7 +270,7 @@ fn quoted_len(text: &str) -> Option<usize> {
 
 /// The message in an error body, which OpenAI and the APIs like it give as
 /// `{"error": {"message": "..."}}` and others in a field of its own, or else the whole body.
-fn message(body: &str) -> String {
+pub(super) fn message(body: &str) -> String {
     let parsed: Option<Value> = serde_json::from_str(body).ok();
     let message = parsed.as_ref().and_then(|body| {
         let error = body.get("error");
@@ -308,53 +302,6 @@ fn asks_for_effort(body: &str) -> bool {
         })
 }
 
-/// The forms of a date in HTTP, always in GMT: the one in use, then two obsolete ones that
-/// recipients must still accept.
-const HTTP_DATES: [&str; 3] = [
-    "%a, %d %b %Y %H:%M:%S GMT",
-    "%A, %d-%b-%y %H:%M:%S GMT",
-    "%a %b %e %H:%M:%S %Y",
-];
-
-/// Reads the wait from the `Retry-After` header, in seconds or as a date, or else from a body
-/// such as Aqueduct's, whose message ends in "(Retry after 4s)".
-pub(crate) fn retry_after(header: Option<&str>, body: &str) -> Option<Duration> {
-    let from_header = header.and_then(|value| {
-        let value = value.trim();
-        if let Ok(seconds) = value.parse() {
-            return wait(seconds);
-        }
-        // A date that seems to have passed, such as when the clocks differ, gives no hint, so
-        // that the waits grow as without one instead of the retries going out at once.
-        Duration::try_from(http_date(value)?.duration_since(Timestamp::now())).ok()
-    });
-    from_header.or_else(|| {
-        let body = body.to_ascii_lowercase();
-        let (_, rest) = body.split_once("retry after ")?;
-        let number = rest
-            .find(|c: char| !c.is_ascii_digit() && c != '.')
-            .unwrap_or(rest.len());
-        let (seconds, unit) = rest.split_at(number);
-        if !unit.starts_with('s') {
-            return None;
-        }
-        wait(seconds.parse().ok()?)
-    })
-}
-
-fn http_date(value: &str) -> Option<Timestamp> {
-    let date = HTTP_DATES
-        .iter()
-        .find_map(|format| DateTime::strptime(format, value).ok())?;
-    Some(date.to_zoned(TimeZone::UTC).ok()?.timestamp())
-}
-
-/// A wait of `seconds`, or none for a negative one. One too long for a `Duration` stays too
-/// long to wait for.
-fn wait(seconds: f64) -> Option<Duration> {
-    (seconds >= 0.0).then(|| Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX))
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -362,7 +309,7 @@ mod tests {
     use genai::chat::{ChatMessage, ChatRequest};
 
     use super::*;
-    use crate::testing::{EFFORT_NOT_ALLOWED, fake_model, one_token};
+    use crate::testing::{EFFORT_NOT_ALLOWED, api, fake_model, one_token};
 
     #[tokio::test]
     async fn lists_the_models_a_server_offers() {
@@ -374,7 +321,7 @@ mod tests {
             ]
         })]);
 
-        let models = list_models(&format!("{url}/"), Some("sk-test"))
+        let models = list_models(&api(&format!("{url}/"), Some("sk-test")))
             .await
             .unwrap();
 
@@ -408,15 +355,15 @@ mod tests {
         // is not another one.
         let url = url.replace("127.0.0.1", "0.0.0.0");
 
-        assert_eq!(list_models(&url, None).await.unwrap(), ["qwen3:8b"]);
+        assert_eq!(list_models(&api(&url, None)).await.unwrap(), ["qwen3:8b"]);
         assert_eq!(server.join().unwrap().len(), 2);
     }
 
     #[tokio::test]
     async fn sends_an_authorization_header_only_with_a_key() {
         let (url, server) = fake_model(vec![one_token(), one_token()]);
-        for api_key in [Some("sk-test".to_string()), None] {
-            openai_compatible(&url, api_key, Duration::from_secs(10))
+        for api_key in [Some("sk-test"), None] {
+            openai_compatible(&api(&url, api_key), Duration::from_secs(10))
                 .unwrap()
                 .exec_chat(
                     "small",
@@ -465,9 +412,9 @@ mod tests {
 
         for [one, other] in &alike {
             assert!(net::same_url(one, other), "{one} and {other}");
-            list_models(one, None).await.unwrap();
-            for (url, api_key) in [(one, Some("sk-test".to_string())), (other, None)] {
-                openai_compatible(url, api_key, Duration::from_secs(10))
+            list_models(&api(one, None)).await.unwrap();
+            for (url, api_key) in [(one, Some("sk-test")), (other, None)] {
+                openai_compatible(&api(url, api_key), Duration::from_secs(10))
                     .unwrap()
                     .exec_chat(
                         "small",
@@ -498,67 +445,113 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_wait_from_the_header_or_else_the_body() {
-        let aqueduct = r#"{"error": {"message": "Rate limit exceeded. Request limit (12.5/min) (Retry after 44s).", "type": "rate_limit_error"}}"#;
-        let secs = |s| Some(Duration::from_secs(s));
-        assert_eq!(retry_after(Some("3"), aqueduct), secs(3));
-        assert_eq!(retry_after(Some("soon"), aqueduct), secs(44));
-        assert_eq!(retry_after(None, aqueduct), secs(44));
-        assert_eq!(retry_after(None, "Retry after 2 minutes"), None);
-        assert_eq!(retry_after(None, "Too many requests"), None);
-        assert_eq!(
-            retry_after(Some("18446744073709551616"), ""),
-            Some(Duration::MAX)
-        );
-        assert_eq!(
-            retry_after(None, "Retry after 99999999999999999999s"),
-            Some(Duration::MAX)
-        );
-        assert_eq!(retry_after(Some("-1"), aqueduct), secs(44));
-        assert_eq!(retry_after(Some("Sun, 06 Nov 1994 08:49:37 GMT"), ""), None);
-        let in_a_minute = (Timestamp::now() + Duration::from_secs(60)).to_zoned(TimeZone::UTC);
-        for format in HTTP_DATES {
-            let date = in_a_minute.strftime(format).to_string();
-            let wait = retry_after(Some(&date), "").unwrap();
-            assert!(
-                wait > secs(58).unwrap() && wait <= secs(60).unwrap(),
-                "{date}: {wait:?}"
-            );
+    fn draws_one_line_between_failures_that_go_away_and_refusals() {
+        let answered = |code, body: &str| {
+            classify(&genai::Error::WebModelCall {
+                model_iden: ModelIden::new(AdapterKind::OpenAI, "test"),
+                webc_error: webc::Error::ResponseFailedStatus {
+                    status: StatusCode::from_u16(code).unwrap(),
+                    body: body.to_string(),
+                    headers: Box::default(),
+                },
+            })
+        };
+        let transient = |code| Failure::Transient {
+            status: Some(StatusCode::from_u16(code).unwrap()),
+            retry_after: None,
+            body: "No.".to_string(),
+        };
+        let refused = |asks_to_allow_effort| Failure::Refused {
+            body: "No.".to_string(),
+            asks_to_allow_effort,
+        };
+
+        for code in [408, 409, 429, 500, 501, 502, 503, 504, 599] {
+            assert_eq!(answered(code, "No."), transient(code), "{code}");
         }
+        for code in [400, 401, 402, 403, 404, 422] {
+            assert_eq!(answered(code, "No."), refused(false), "{code}");
+        }
+        assert_eq!(answered(304, "No."), Failure::Other);
     }
 
     #[test]
-    fn draws_one_line_between_failures_that_go_away_and_refusals() {
-        let error = |status| genai::Error::WebModelCall {
+    fn classifies_failures_that_carry_no_status() {
+        let web = |webc_error| genai::Error::WebModelCall {
             model_iden: ModelIden::new(AdapterKind::OpenAI, "test"),
-            webc_error: webc::Error::ResponseFailedStatus {
-                status,
-                body: "No.".to_string(),
-                headers: Box::default(),
-            },
+            webc_error,
         };
-        let status = |code| StatusCode::from_u16(code).unwrap();
+        let unanswered = Failure::Transient {
+            status: None,
+            retry_after: None,
+            body: String::new(),
+        };
 
-        for code in [408, 409, 429, 500, 501, 502, 503, 504, 599] {
-            let error = error(status(code));
-            assert_eq!(
-                blip(&error),
-                Some(Blip {
-                    status: Some(status(code)),
-                    retry_after: None,
-                    body: "No.".to_string(),
-                }),
-                "{code}"
-            );
-            assert_eq!(refused(&error), None, "{code}");
-        }
-        for code in [400, 401, 402, 403, 404, 422] {
-            let error = error(status(code));
-            assert_eq!(blip(&error), None, "{code}");
-            assert_eq!(refused(&error), Some("No.".to_string()), "{code}");
-        }
-        assert_eq!(blip(&error(status(304))), None);
-        assert_eq!(refused(&error(status(304))), None);
+        let page = webc::Error::ResponseFailedNotJson {
+            content_type: "text/html".to_string(),
+            body: "<h1>Log in</h1>".to_string(),
+        };
+        let cut_off = webc::Error::ResponseFailedInvalidJson {
+            body: "{".to_string(),
+            cause: "EOF".to_string(),
+        };
+        assert_eq!(classify(&web(page)), unanswered);
+        assert_eq!(classify(&web(cut_off)), unanswered);
+        let unreadable = genai::Error::ChatResponseGeneration {
+            model_iden: ModelIden::new(AdapterKind::OpenAI, "test"),
+            request_payload: Box::default(),
+            response_body: Box::default(),
+            cause: "EOF".to_string(),
+        };
+        assert_eq!(classify(&unreadable), Failure::Unreadable);
+        assert_eq!(
+            classify(&genai::Error::NoChatResponse {
+                model_iden: ModelIden::new(AdapterKind::OpenAI, "test"),
+            }),
+            Failure::Other
+        );
+    }
+
+    #[test]
+    fn reads_what_a_failure_asks_for_from_its_status_and_headers() {
+        let status = |code, retry_after: Option<&str>, body: &str| {
+            let mut headers = reqwest::header::HeaderMap::new();
+            if let Some(wait) = retry_after {
+                headers.insert(RETRY_AFTER, wait.parse().unwrap());
+            }
+            classify(&genai::Error::WebModelCall {
+                model_iden: ModelIden::new(AdapterKind::OpenAI, "test"),
+                webc_error: webc::Error::ResponseFailedStatus {
+                    status: StatusCode::from_u16(code).unwrap(),
+                    body: body.to_string(),
+                    headers: Box::new(headers),
+                },
+            })
+        };
+        let effort = json!({ "error": { "message": EFFORT_NOT_ALLOWED } }).to_string();
+
+        assert_eq!(
+            status(503, Some("7"), "Back soon."),
+            Failure::Transient {
+                status: Some(StatusCode::SERVICE_UNAVAILABLE),
+                retry_after: Some(Duration::from_secs(7)),
+                body: "Back soon.".to_string(),
+            }
+        );
+        assert_eq!(
+            status(400, None, &effort),
+            Failure::Refused {
+                body: effort.clone(),
+                asks_to_allow_effort: true,
+            }
+        );
+        assert_eq!(
+            status(422, None, &effort),
+            Failure::Refused {
+                body: effort,
+                asks_to_allow_effort: false,
+            }
+        );
     }
 
     #[test]
@@ -587,17 +580,5 @@ mod tests {
         assert!(!asks_for_effort(&body(
             "openai does not support parameters: ['reasoning_effort']"
         )));
-    }
-
-    #[test]
-    fn reads_dates_in_each_form_http_allows() {
-        let date: Timestamp = "1994-11-06T08:49:37Z".parse().unwrap();
-        for value in [
-            "Sun, 06 Nov 1994 08:49:37 GMT",
-            "Sunday, 06-Nov-94 08:49:37 GMT",
-            "Sun Nov  6 08:49:37 1994",
-        ] {
-            assert_eq!(http_date(value), Some(date), "{value}");
-        }
     }
 }

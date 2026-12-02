@@ -1,7 +1,9 @@
 use anyhow::{Context, Result, anyhow};
 
+use super::oidc::Oidc;
 use super::{Damap, InstanceConfig};
-use crate::auth::{Notices, Oidc, Prompts};
+use super::{Notices, Prompts};
+use crate::net::WebUrl;
 use crate::project::{DamapLogin, Project};
 
 /// What `log_in` may ask of the person in front of the screen.
@@ -26,12 +28,23 @@ impl<'a> Login<'a> {
 }
 
 pub async fn reach(url: &str) -> Result<(Damap, InstanceConfig)> {
-    let damap = Damap::new(url)
+    let damap = WebUrl::parse(url)
+        .and_then(|url| Damap::new(&url))
         .map_err(|e| anyhow!("{e:#}\nTo use a different URL, run `fair-witness setup`."))?;
     let instance = damap.instance_config().await.map_err(|e| {
         anyhow!("{e:#}\nIs DAMAP running? To use a different URL, run `fair-witness setup`.")
     })?;
     Ok((damap, instance))
+}
+
+/// Ends `login` at the login server of the DAMAP it was saved for, which `config.toml` may no
+/// longer name.
+pub async fn log_out(login: &DamapLogin) -> Result<()> {
+    let damap = Damap::new(&WebUrl::parse(&login.url)?)?;
+    let instance = damap.instance_config().await?;
+    let oidc = Oidc::discover(&instance.issuer, &instance.client_id, &instance.scope).await?;
+    oidc.revoke(login.refresh_token_for(damap.url(), oidc.issuer())?)
+        .await
 }
 
 /// Logs `damap` in at the login server `instance` names, with the `saved` session while it can
@@ -208,7 +221,7 @@ mod tests {
             scope: "openid".to_string(),
             app_title: None,
         };
-        let damap = Damap::new(&saved.url).unwrap();
+        let damap = Damap::new(&WebUrl::parse(&saved.url).unwrap()).unwrap();
 
         let failed = log_in(&project, damap, &instance, Some(&saved), login)
             .await
@@ -321,7 +334,7 @@ mod tests {
             scope: "openid".to_string(),
             app_title: None,
         };
-        let damap = Damap::new(&saved.url).unwrap();
+        let damap = Damap::new(&WebUrl::parse(&saved.url).unwrap()).unwrap();
         let person = Person::default();
         let logging_in = log_in(
             &project,
@@ -353,7 +366,7 @@ mod tests {
         let oidc = Oidc::discover(&issuer, "damap", "openid").await.unwrap();
         let person = Person::default();
         let log_in = |url: &str, refresh_token: Option<&str>| {
-            let damap = Damap::new(url).unwrap();
+            let damap = Damap::new(&WebUrl::parse(url).unwrap()).unwrap();
             let refresh_token = refresh_token.map(str::to_string);
             save_login(&project, damap.url(), &oidc, refresh_token, &person).unwrap();
             project.credentials().unwrap().damap
