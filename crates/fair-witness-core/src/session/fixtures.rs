@@ -109,7 +109,6 @@ impl Scripted {
         })
     }
 
-    /// The paths it was asked about, in turn.
     pub(super) fn paths(&self) -> Vec<String> {
         let asked = self.asked.lock().unwrap();
         asked

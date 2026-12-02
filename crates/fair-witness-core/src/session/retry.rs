@@ -23,7 +23,6 @@ pub const RETRY_WAITS: [Duration; 5] = [
 pub(super) struct Undecided {
     /// What is left of it, without what a newer set's verdict covered.
     pub(super) changes: Vec<Change>,
-    /// Whether the changes were made since the last run, as the model is told.
     pub(super) since_last_run: bool,
     failures: usize,
     /// How many of the waits it has had.
@@ -157,7 +156,6 @@ mod tests {
 
         failed.settle(3, &[changed("b.csv")], &events);
         assert_eq!(failed.sets[&2].changes, [renamed]);
-        // A verdict on an older set covers nothing of a newer one.
         failed.settle(1, &[changed("a.csv"), changed("b.csv")], &events);
         assert!(received.try_recv().is_err());
 

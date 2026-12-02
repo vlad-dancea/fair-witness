@@ -63,7 +63,6 @@ fn reviewer(endpoint: String) -> Arc<dyn Reviewer> {
     Arc::new(ModelReviewer::new(&api(&endpoint, None), choice).unwrap())
 }
 
-/// A reviewer with a bug that makes it panic.
 struct Panics;
 
 impl Reviewer for Panics {
@@ -465,7 +464,6 @@ async fn settles_a_failed_set_when_a_newer_verdict_covers_all_its_paths() {
     )
     .await;
     let settled = events.recv().await.unwrap();
-    // The next set goes straight to the model, with nothing for the settled set before it.
     fs::write(root.path().join("notes.txt"), "Ask about consent").unwrap();
     let next = until(
         &mut events,
@@ -533,7 +531,6 @@ fn set_up_folder() -> (tempfile::TempDir, Project) {
     (root, project)
 }
 
-/// A session of `project` that keeps its state, with `reviewer` to review if there is one.
 fn keeping_session(
     project: &Project,
     reviewer: Option<Arc<dyn Reviewer>>,
@@ -629,7 +626,6 @@ async fn reports_nothing_the_first_time_and_nothing_new_in_a_set_with_no_review_
     // There is no earlier state to differ from, so the first thing to report is this.
     until(&mut events, r#"#1 changes [Created("first.csv")]"#).await;
     tokio::time::timeout(PATIENCE, async {
-        // The look at a set's paths comes right after the set, with no review to wait for.
         while !state.has_moved_past(Path::new("first.csv")) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

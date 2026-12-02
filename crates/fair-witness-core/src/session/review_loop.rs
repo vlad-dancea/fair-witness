@@ -169,7 +169,6 @@ mod tests {
     use crate::testing::empty_dmp;
     use crate::watcher::Change;
 
-    /// Change set `set`, which creates `path`.
     fn created(set: usize, path: &str) -> (usize, Undecided) {
         (
             set,
@@ -310,7 +309,6 @@ mod tests {
 
         reviews
             .run(queued, async {
-                // Well before the first wait ends.
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 queue.send(created(2, "b.csv")).unwrap();
                 tokio::time::sleep(DAY).await;
@@ -342,7 +340,6 @@ mod tests {
             .run(queued, async {
                 tokio::time::sleep(DAY).await;
                 paths.lock().unwrap().push(scripted.paths());
-                // A verdict from the same model does not lift it either.
                 queue.send(created(2, "b.csv")).unwrap();
                 tokio::time::sleep(DAY).await;
                 paths.lock().unwrap().push(scripted.paths());
