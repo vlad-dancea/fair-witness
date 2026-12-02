@@ -53,21 +53,16 @@ impl Doubt {
     }
 }
 
-/// The paths of the project folder that the watcher reports on, which it keeps up to date from
-/// the debouncer's events and by looking through the folder, and what a batch left open about
-/// them.
+/// The paths the watcher knows in the project folder, and what a batch left open about them.
 pub(super) struct Known {
     root: PathBuf,
     filter: Filter,
     debounce: Duration,
     paths: BTreeSet<PathBuf>,
-    /// What a batch left open about `paths`, until a later event or the time settles it.
     doubts: BTreeMap<PathBuf, Doubt>,
 }
 
 impl Known {
-    /// Walks `root` for the paths to know, and also gives how each looked, which the walk gets
-    /// without another look at each path, which can take a while on a network drive.
     pub(super) fn scan(root: &Path, filter: Filter, debounce: Duration) -> (Self, FolderState) {
         let mut paths = BTreeSet::new();
         let mut first_look = FolderState::default();
@@ -89,7 +84,6 @@ impl Known {
         (known, first_look)
     }
 
-    /// What the watcher leaves out as not research data.
     pub(super) fn filter(&self) -> &Filter {
         &self.filter
     }
@@ -98,13 +92,12 @@ impl Known {
         &self.paths
     }
 
-    /// When the earliest doubt is due.
     pub(super) fn next_doubt(&self) -> Option<Instant> {
         self.doubts.values().map(|doubt| doubt.due).min()
     }
 
-    /// When the held set is complete: when `Held::complete` says, and not before every doubt is
-    /// settled, since what a doubt finds goes with the batch that raised it.
+    /// Waits for every doubt to settle too, since what a doubt finds goes with the batch that
+    /// raised it.
     pub(super) fn complete(&self, held: &Held) -> Instant {
         self.doubts
             .values()

@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use notify_debouncer_full::file_id::{self, FileId};
 use notify_debouncer_full::notify::event::ModifyKind;
-use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, Watcher as _, WatcherKind};
+use notify_debouncer_full::notify::{
+    self, EventKind, RecommendedWatcher, Watcher as _, WatcherKind,
+};
 use notify_debouncer_full::{DebouncedEvent, Debouncer, RecommendedCache};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -53,6 +55,16 @@ pub enum WatchError {
     /// The project folder could not be watched again after the system dropped events, for the
     /// reason given, so nothing is watched any more. The changes found before come first.
     Stopped(String),
+}
+
+type Report = Result<Vec<Change>, WatchError>;
+
+enum Wake {
+    Batch(Instant, Vec<DebouncedEvent>),
+    Failed(Vec<notify::Error>),
+    /// A look at the held set's files, a doubt or the end of the set came due, or, with no set
+    /// held, the folder was quiet for a debounce.
+    Due,
 }
 
 pub struct FolderWatcher {
@@ -200,153 +212,144 @@ impl FolderWatcher {
 
     /// The next change set, once the folder has been quiet for the debounce or the set's first
     /// change is 30 debounces old.
-    pub async fn next(&mut self) -> Option<Result<Vec<Change>, WatchError>> {
+    pub async fn next(&mut self) -> Report {
         loop {
             if !self.pending.is_empty() {
-                return Some(Err(WatchError::Failed(mem::take(&mut self.pending))));
+                return Err(WatchError::Failed(mem::take(&mut self.pending)));
             }
-            // No more events come, so the set is complete.
             if let Some(stopped) = &self.stopped {
-                return Some(match self.held.take() {
+                return match self.held.take() {
                     Some(held) => Ok(held.changes),
                     None => Err(WatchError::Stopped(stopped.clone())),
-                });
+                };
             }
             // By the clock, since batches of other files can keep coming while a file is copied.
             self.look_if_due();
-            let doubts_due = self.known.next_doubt();
-            let held = self.held.as_ref();
-            let received = match held.map(|held| (self.known.complete(held), held.next_look)) {
-                // `timeout_at` polls the channel first, so batches that waited there while the
-                // watcher handled others still go into sets by when their events happened.
-                Some((complete, next_look)) => {
-                    let until = doubts_due
-                        .into_iter()
-                        .fold(complete.min(next_look), Instant::min);
-                    match tokio::time::timeout_at(until.into(), self.events.recv()).await {
-                        Ok(received) => received,
-                        // A look or a doubt is due, or the set is complete unless the look finds a
-                        // write.
-                        Err(_) => {
-                            self.look_if_due();
-                            if let Some(found) = self.known.settle(Instant::now())
-                                && let Some(done) = self.hold(found)
-                            {
-                                return Some(Ok(done));
-                            }
-                            let held = self.held.as_ref();
-                            if held.is_some_and(|held| Instant::now() < self.known.complete(held)) {
-                                continue;
-                            }
-                            None
-                        }
-                    }
-                }
-                // Windows sends no event when the project folder itself is deleted, and no system
-                // sends one when a folder above it moves, so a quiet folder is looked at once a
-                // debounce.
-                None => {
-                    let quiet = Instant::now() + self.debounce;
-                    let until = doubts_due.map_or(quiet, |due| due.min(quiet));
-                    match tokio::time::timeout_at(until.into(), self.events.recv()).await {
-                        Ok(received) => received,
-                        Err(_) if self.gone(&[]) => return Some(Err(WatchError::Gone)),
-                        Err(_) => {
-                            if let Some(found) = self.known.settle(Instant::now()) {
-                                self.held = Some(found);
-                            }
-                            continue;
-                        }
-                    }
-                }
-            };
-            let (sent, events) = match received {
-                Some((sent, Ok(events))) => (sent, events),
-                Some((_, Err(errors))) => {
+            // Each handler gives back what to report, or none to go on waiting.
+            let report = match self.wake().await {
+                Wake::Batch(sent, events) => self.on_batch(sent, events),
+                Wake::Failed(errors) => {
                     let errors = errors.into_iter().map(unwatched).collect();
-                    return Some(Err(WatchError::Failed(errors)));
+                    Some(Err(WatchError::Failed(errors)))
                 }
-                // The set is complete, or the debouncer stopped. A folder can go without an event
-                // while the set is held, and the set goes with it then, as below.
-                None if self.gone(&[]) => {
-                    self.held = None;
-                    return Some(Err(WatchError::Gone));
-                }
-                None => return self.held.take().map(|held| Ok(held.changes)),
+                Wake::Due => self.on_due(),
             };
-            // The watches stay on the folder wherever it went, or on nothing, and their events
-            // name paths that are not the project's any more. The held set goes too, since
-            // nothing in it can be read where it was.
-            if self.gone(&events) {
-                self.held = None;
-                return Some(Err(WatchError::Gone));
-            }
-            // The system dropped events, which notify says with an event of its own that names
-            // no path and makes no change, so the folder has to be looked through again.
-            let rescan = events
-                .iter()
-                .filter(|event| event.need_rescan())
-                .map(|event| event.time)
-                .max();
-            // Only events that can make a change count, so that reading a file bridges no
-            // pause, and a batch that made none, such as in a folder the filter leaves out, keeps
-            // no set open. The events that were dropped made changes, though.
-            let times = events
-                .iter()
-                .filter(|event| can_change(&event.kind) || event.need_rescan())
-                .map(|event| event.time);
-            let (Some(mut first), Some(last)) = (times.clone().min(), times.max()) else {
-                continue;
-            };
-            let mut arrived: Vec<PathBuf> = events.iter().filter_map(arrived_at).collect();
-            let mut changes = self.known.handle(events);
-            if let Some(noticed) = rescan {
-                // The dropped events came after the set held now began, or with this batch when
-                // none is held, so the files written since then count as changed, which can list
-                // a file of the held set again in the next. Events wait in the system's queue
-                // until notify reads them, longest when it overflows or is busy, so a dropped
-                // write can be older still, and a debounce more allows for some of that.
-                let start = self
-                    .held
-                    .as_ref()
-                    .map_or(first, |held| held.first.min(first));
-                let since = start.checked_sub(self.debounce).unwrap_or(start);
-                let found = self.rescan(since, noticed);
-                if found.is_empty() {
-                    // Nothing the watcher reports changed, as when the dropped events were reads,
-                    // which notify's opening every folder to watch it at the start can be.
-                    tracing::info!("the system dropped events, and none of them made a change");
-                } else {
-                    self.pending.insert(0, MISSED.to_string());
-                }
-                // What the dropped events wrote counts as written while they were held, as for
-                // a create, so that a copy the walk found still running keeps its set open.
-                arrived.extend(
-                    found
-                        .iter()
-                        .filter(|change| !matches!(change, Change::Deleted(_)))
-                        .map(|change| self.root.join(change.path())),
-                );
-                extend_set(&mut changes, found);
-            }
-            // The debouncer handed this batch on after every event that could settle these
-            // doubts, and they go with the batches that raised them.
-            if let Some(found) = self.known.settle(sent) {
-                extend_set(&mut changes, found.changes);
-                first = first.min(found.first);
-            }
-            if changes.is_empty() {
-                continue;
-            }
-            let last = arrived
-                .iter()
-                .filter_map(|path| self.known.written_while_held(path, sent))
-                .fold(last, Instant::max);
-            let batch = Held::new(changes, first, last, Instant::now() + self.debounce / LOOKS);
-            if let Some(done) = self.hold(batch) {
-                return Some(Ok(done));
+            if let Some(report) = report {
+                return report;
             }
         }
+    }
+
+    async fn wake(&mut self) -> Wake {
+        let until = match &self.held {
+            Some(held) => self.known.complete(held).min(held.next_look),
+            None => Instant::now() + self.debounce,
+        };
+        let until = self.known.next_doubt().map_or(until, |due| due.min(until));
+        // `timeout_at` polls the channel first, so batches that waited there while the watcher
+        // handled others still go into sets by when their events happened.
+        match tokio::time::timeout_at(until.into(), self.events.recv()).await {
+            Ok(Some((sent, Ok(events)))) => Wake::Batch(sent, events),
+            Ok(Some((_, Err(errors)))) => Wake::Failed(errors),
+            Ok(None) => unreachable!("the watcher keeps a sender of its own"),
+            Err(_) => Wake::Due,
+        }
+    }
+
+    fn on_due(&mut self) -> Option<Report> {
+        self.look_if_due();
+        // Windows sends no event when the project folder itself is deleted, and no system sends
+        // one when a folder above it moves, so a quiet folder is looked at once a debounce.
+        if self.held.is_none() && self.gone(&[]) {
+            return Some(Err(WatchError::Gone));
+        }
+        if let Some(found) = self.known.settle(Instant::now())
+            && let Some(done) = self.hold(found)
+        {
+            return Some(Ok(done));
+        }
+        let held = self.held.as_ref()?;
+        if Instant::now() < self.known.complete(held) {
+            return None;
+        }
+        if self.gone(&[]) {
+            self.held = None;
+            return Some(Err(WatchError::Gone));
+        }
+        self.held.take().map(|held| Ok(held.changes))
+    }
+
+    fn on_batch(&mut self, sent: Instant, events: Vec<DebouncedEvent>) -> Option<Report> {
+        // The watches stay on the folder wherever it went, or on nothing, and their events
+        // name paths that are not the project's any more. The held set goes too, since
+        // nothing in it can be read where it was.
+        if self.gone(&events) {
+            self.held = None;
+            return Some(Err(WatchError::Gone));
+        }
+        // The system dropped events, which notify says with an event of its own that names
+        // no path and makes no change, so the folder has to be looked through again.
+        let rescan = events
+            .iter()
+            .filter(|event| event.need_rescan())
+            .map(|event| event.time)
+            .max();
+        // Only events that can make a change count, so that reading a file bridges no
+        // pause, and a batch that made none, such as in a folder the filter leaves out, keeps
+        // no set open. The events that were dropped made changes, though.
+        let times = events
+            .iter()
+            .filter(|event| can_change(&event.kind) || event.need_rescan())
+            .map(|event| event.time);
+        let (Some(mut first), Some(last)) = (times.clone().min(), times.max()) else {
+            return None;
+        };
+        let mut arrived: Vec<PathBuf> = events.iter().filter_map(arrived_at).collect();
+        let mut changes = self.known.handle(events);
+        if let Some(noticed) = rescan {
+            // The dropped events came after the set held now began, or with this batch when
+            // none is held, so the files written since then count as changed, which can list
+            // a file of the held set again in the next. Events wait in the system's queue
+            // until notify reads them, longest when it overflows or is busy, so a dropped
+            // write can be older still, and a debounce more allows for some of that.
+            let start = self
+                .held
+                .as_ref()
+                .map_or(first, |held| held.first.min(first));
+            let since = start.checked_sub(self.debounce).unwrap_or(start);
+            let found = self.rescan(since, noticed);
+            if found.is_empty() {
+                // Nothing the watcher reports changed, as when the dropped events were reads,
+                // which notify's opening every folder to watch it at the start can be.
+                tracing::info!("the system dropped events, and none of them made a change");
+            } else {
+                self.pending.insert(0, MISSED.to_string());
+            }
+            // What the dropped events wrote counts as written while they were held, as for
+            // a create, so that a copy the walk found still running keeps its set open.
+            arrived.extend(
+                found
+                    .iter()
+                    .filter(|change| !matches!(change, Change::Deleted(_)))
+                    .map(|change| self.root.join(change.path())),
+            );
+            extend_set(&mut changes, found);
+        }
+        // The debouncer handed this batch on after every event that could settle these
+        // doubts, and they go with the batches that raised them.
+        if let Some(found) = self.known.settle(sent) {
+            extend_set(&mut changes, found.changes);
+            first = first.min(found.first);
+        }
+        if changes.is_empty() {
+            return None;
+        }
+        let last = arrived
+            .iter()
+            .filter_map(|path| self.known.written_while_held(path, sent))
+            .fold(last, Instant::max);
+        let batch = Held::new(changes, first, last, Instant::now() + self.debounce / LOOKS);
+        self.hold(batch).map(Ok)
     }
 
     /// Adds `batch` to the held set, or holds it instead and gives back the set it ends.
@@ -397,8 +400,8 @@ mod tests {
     use std::process::Command;
     use std::time::SystemTime;
 
+    use notify_debouncer_full::notify::RecursiveMode;
     use notify_debouncer_full::notify::event::RenameMode;
-    use notify_debouncer_full::notify::{self, RecursiveMode};
 
     use super::fixtures::{CARGO_TAG, DEBOUNCE, write};
     use super::set::LONGEST_SET;
@@ -417,7 +420,7 @@ mod tests {
     async fn drain(watcher: &mut FolderWatcher) -> Vec<Change> {
         let mut changes = Vec::new();
         let mut wait = FIRST_BATCH;
-        while let Ok(Some(batch)) = tokio::time::timeout(wait, watcher.next()).await {
+        while let Ok(batch) = tokio::time::timeout(wait, watcher.next()).await {
             changes.extend(batch.expect("watching failed"));
             wait = QUIET;
         }
@@ -726,10 +729,7 @@ mod tests {
         go(&root);
 
         let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
-        assert!(
-            matches!(next, Ok(Some(Err(WatchError::Gone)))),
-            "{way}: {next:?}"
-        );
+        assert!(matches!(next, Ok(Err(WatchError::Gone))), "{way}: {next:?}");
     }
 
     #[tokio::test]
@@ -785,7 +785,36 @@ mod tests {
         fs::write(root.join("results.csv"), "someone else's").unwrap();
 
         let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
-        assert!(matches!(next, Ok(Some(Err(WatchError::Gone)))), "{next:?}");
+        assert!(matches!(next, Ok(Err(WatchError::Gone))), "{next:?}");
+    }
+
+    #[tokio::test]
+    async fn drops_the_set_it_holds_once_the_project_folder_goes_without_an_event() {
+        let debounce = Duration::from_millis(400);
+        let parent = tempfile::tempdir().unwrap();
+        let lab = parent.path().join("lab");
+        let root = lab.join("project");
+        fs::create_dir_all(&root).unwrap();
+        let mut watcher = FolderWatcher::new(&root, debounce).unwrap();
+        // So that no event comes from the file system but the one sent here.
+        let (batches, events) = mpsc::unbounded_channel();
+        watcher.events = events;
+
+        write(&root, "results.csv", "a");
+        let create = notify::Event::new(EventKind::Create(notify::event::CreateKind::File))
+            .add_path(root.join("results.csv"));
+        let batch = vec![DebouncedEvent::new(create, Instant::now())];
+        batches.send((Instant::now(), Ok(batch))).unwrap();
+        // Long enough that the set is held, and not yet complete, when the folder moves.
+        assert!(
+            tokio::time::timeout(debounce, watcher.next())
+                .await
+                .is_err()
+        );
+        fs::rename(&lab, parent.path().join("moved")).unwrap();
+
+        let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
+        assert!(matches!(next, Ok(Err(WatchError::Gone))), "{next:?}");
     }
 
     #[cfg(unix)]
@@ -805,7 +834,7 @@ mod tests {
         let next = tokio::time::timeout(QUIET, watcher.next()).await;
         fs::set_permissions(&lab, fs::Permissions::from_mode(0o755)).unwrap();
 
-        assert!(!matches!(next, Ok(Some(Err(WatchError::Gone)))), "{next:?}");
+        assert!(!matches!(next, Ok(Err(WatchError::Gone))), "{next:?}");
     }
 
     /// The watcher keeps a sender of its own, so that it can start the debouncer again, and the
@@ -851,7 +880,7 @@ mod tests {
 
         let mut next = async || {
             let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
-            next.expect("nothing in time").unwrap()
+            next.expect("nothing in time")
         };
         let warning = next().await;
         assert!(
@@ -914,7 +943,7 @@ mod tests {
         batches.send((Instant::now(), Ok(batch))).unwrap();
 
         let mut sets = Vec::new();
-        while let Ok(Some(next)) = tokio::time::timeout(debounce * 10, watcher.next()).await {
+        while let Ok(next) = tokio::time::timeout(debounce * 10, watcher.next()).await {
             match next {
                 Ok(set) => sets.push((set, writer.is_finished())),
                 Err(WatchError::Failed(errors)) => assert_eq!(errors, [MISSED]),
@@ -954,7 +983,7 @@ mod tests {
         let mut reported = Vec::new();
         for _ in 0..3 {
             let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
-            reported.push(next.expect("nothing in time").unwrap());
+            reported.push(next.expect("nothing in time"));
         }
         fs::set_permissions(&raw, fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -1010,7 +1039,7 @@ mod tests {
 
         let mut next = async || {
             let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
-            next.expect("nothing in time").unwrap()
+            next.expect("nothing in time")
         };
         assert_eq!(
             next().await.unwrap(),
@@ -1126,7 +1155,7 @@ mod tests {
         };
 
         let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
-        let Ok(Some(Err(WatchError::Failed(errors)))) = next else {
+        let Ok(Err(WatchError::Failed(errors))) = next else {
             panic!("{next:?}");
         };
         assert_eq!(
@@ -1180,7 +1209,7 @@ mod tests {
 
         let set = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
         assert_eq!(
-            set.unwrap().unwrap().unwrap(),
+            set.unwrap().unwrap(),
             names
                 .iter()
                 .map(|name| Change::Created(PathBuf::from(name)))
@@ -1222,9 +1251,7 @@ mod tests {
         writer.join().unwrap();
 
         assert_eq!(
-            set.expect("no set while the folder kept changing")
-                .unwrap()
-                .unwrap(),
+            set.expect("no set while the folder kept changing").unwrap(),
             [Change::Changed(PathBuf::from("run.log"))]
         );
         assert!(waited >= debounce * LONGEST_SET, "{waited:?}");
@@ -1261,7 +1288,7 @@ mod tests {
         });
         // Long enough for the set to come a few debounces after the writes, and a second one.
         let mut sets = Vec::new();
-        while let Ok(Some(set)) = tokio::time::timeout(debounce * 10, watcher.next()).await {
+        while let Ok(set) = tokio::time::timeout(debounce * 10, watcher.next()).await {
             sets.push(set.unwrap());
         }
         writer.join().unwrap();
@@ -1293,7 +1320,7 @@ mod tests {
         });
         let mut sets = Vec::new();
         // Long enough for the set to come a few debounces after the writes, and a second one.
-        while let Ok(Some(set)) = tokio::time::timeout(debounce * 10, watcher.next()).await {
+        while let Ok(set) = tokio::time::timeout(debounce * 10, watcher.next()).await {
             sets.push(set.unwrap());
         }
         writer.join().unwrap();
@@ -1330,10 +1357,7 @@ mod tests {
         let first = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
         let second = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
         assert_eq!(
-            [
-                first.unwrap().unwrap().unwrap(),
-                second.unwrap().unwrap().unwrap()
-            ],
+            [first.unwrap().unwrap(), second.unwrap().unwrap()],
             [
                 [Change::Created(PathBuf::from("results.csv"))],
                 [Change::Changed(PathBuf::from("results.csv"))],
@@ -1356,7 +1380,7 @@ mod tests {
         let set = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
 
         assert_eq!(
-            set.unwrap().unwrap().unwrap(),
+            set.unwrap().unwrap(),
             [Change::Created(PathBuf::from("results.csv"))]
         );
         assert!(started.elapsed() < DEBOUNCE * 10, "{:?}", started.elapsed());
@@ -1370,7 +1394,7 @@ mod tests {
     ) -> Vec<Vec<Change>> {
         let writer = std::thread::spawn(write);
         let mut sets = Vec::new();
-        while let Ok(Some(set)) = tokio::time::timeout(wait, watcher.next()).await {
+        while let Ok(set) = tokio::time::timeout(wait, watcher.next()).await {
             sets.push(set.unwrap());
         }
         writer.join().unwrap();
@@ -1586,7 +1610,7 @@ mod tests {
             }
         });
         let mut sets = Vec::new();
-        while let Ok(Some(set)) = tokio::time::timeout(debounce * 10, watcher.next()).await {
+        while let Ok(set) = tokio::time::timeout(debounce * 10, watcher.next()).await {
             sets.push(set.unwrap());
         }
         writer.join().unwrap();
@@ -1718,7 +1742,7 @@ mod tests {
         });
         let mut sets = Vec::new();
         // Long enough for the set to come after ten debounces of writes, and a second one.
-        while let Ok(Some(set)) = tokio::time::timeout(debounce * 20, watcher.next()).await {
+        while let Ok(set) = tokio::time::timeout(debounce * 20, watcher.next()).await {
             sets.push(set.unwrap());
         }
         writer.join().unwrap();
@@ -1927,7 +1951,7 @@ mod tests {
 
         let path = PathBuf::from;
         assert_eq!(
-            watcher.next().await.unwrap().unwrap(),
+            watcher.next().await.unwrap(),
             [
                 Change::Renamed {
                     from: path("draft.csv"),
@@ -1974,7 +1998,7 @@ mod tests {
         }
 
         assert_eq!(
-            watcher.next().await.unwrap().unwrap(),
+            watcher.next().await.unwrap(),
             [
                 Change::Created(PathBuf::from("results.csv")),
                 Change::Renamed {
@@ -2015,11 +2039,11 @@ mod tests {
         }
 
         assert_eq!(
-            watcher.next().await.unwrap().unwrap(),
+            watcher.next().await.unwrap(),
             ["a.csv", "b.csv"].map(|name| Change::Changed(PathBuf::from(name)))
         );
         assert_eq!(
-            watcher.next().await.unwrap().unwrap(),
+            watcher.next().await.unwrap(),
             [Change::Changed(PathBuf::from("c.csv"))]
         );
     }
@@ -2054,7 +2078,7 @@ mod tests {
         }
 
         assert_eq!(
-            watcher.next().await.unwrap().unwrap(),
+            watcher.next().await.unwrap(),
             [
                 Change::Created(PathBuf::from("results.csv")),
                 Change::Changed(PathBuf::from("notes.txt")),

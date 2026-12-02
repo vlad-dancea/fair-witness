@@ -1,5 +1,3 @@
-//! Starts the system's folder watch and says why one failed.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -9,7 +7,6 @@ use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt};
 use tokio::sync::mpsc::UnboundedSender;
 
-/// What the debouncer sends: each batch of events, with when it handed the batch on.
 pub(super) type Batch = (Instant, DebounceEventResult);
 
 /// A debouncer that watches `root` and sends each batch to `sender` with when it handed it on.
