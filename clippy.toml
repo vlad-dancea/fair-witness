@@ -1,3 +1,5 @@
+allow-print-in-tests = true
+
 disallowed-methods = [
   { path = "std::env::current_dir", reason = "only commands/mod.rs reads the working directory. Take the Project it finds instead" },
 ]
