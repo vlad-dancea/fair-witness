@@ -77,8 +77,6 @@ struct Call {
     result: Option<String>,
 }
 
-/// A logical line of text, wrapped to the pane when drawn, with the rows after the first indented
-/// under the text, past its key.
 struct BodyLine {
     line: Line<'static>,
     indent: usize,
@@ -93,7 +91,6 @@ impl BodyLine {
         }
     }
 
-    /// `key` in bold, then a colon and `text`.
     fn keyed(key: &str, text: impl Into<String>) -> Self {
         Self::headed(format!("{key}: "), Style::new().bold(), text)
     }

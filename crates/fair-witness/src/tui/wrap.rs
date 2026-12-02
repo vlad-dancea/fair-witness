@@ -5,7 +5,7 @@ use unicode_width::UnicodeWidthChar;
 /// Wraps `line` to `width` columns at spaces where it can, mid-word where it must, keeping each
 /// span's style. Rows after the first start `indent` columns in, or half the width if that is
 /// less, so that the text under it still has room.
-pub fn wrap(line: &Line<'static>, width: usize, indent: usize) -> Vec<Line<'static>> {
+pub(super) fn wrap(line: &Line<'static>, width: usize, indent: usize) -> Vec<Line<'static>> {
     let indent = indent.min(width / 2);
     let chars: Vec<(char, Style)> = line
         .spans
@@ -16,11 +16,9 @@ pub fn wrap(line: &Line<'static>, width: usize, indent: usize) -> Vec<Line<'stat
     let mut row = Row::new(0);
     let mut rest = chars.as_slice();
     while !rest.is_empty() {
-        // A word comes with the spaces before it.
         let spaces = rest.iter().take_while(|(c, _)| *c == ' ').count();
         let end = spaces + rest[spaces..].iter().take_while(|(c, _)| *c != ' ').count();
         if end == spaces {
-            // Only spaces are left, and a row does not end in spaces.
             break;
         }
         let (mut word, after) = rest.split_at(end);
@@ -73,7 +71,6 @@ impl Row {
         self.has_text |= !c.is_whitespace();
     }
 
-    /// The row without the spaces at its end.
     fn into_line(mut self) -> Line<'static> {
         while let Some(last) = self.spans.last_mut() {
             let kept = last.content.trim_end().len();

@@ -10,7 +10,6 @@ use super::app::{TICK, next_attempt};
 use super::wrap::wrap;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-/// Leads a verdict, pointing from the changes above it to the result.
 const RESULT_ARROW: &str = " ↳ ";
 /// An explicit green: terminal themes often remap the ANSI one.
 const IN_LINE_GREEN: Color = Color::Rgb(0x6c, 0xc6, 0x44);
@@ -18,13 +17,9 @@ const IN_LINE_GREEN: Color = Color::Rgb(0x6c, 0xc6, 0x44);
 /// drawing.
 const MAX_LINES: usize = 1_000;
 
-/// A line in the changes pane.
 enum ChangesLine {
-    /// Something that belongs to no change set, such as a warning.
     Note(Line<'static>),
-    /// A changed file, with the number of its change set at the right edge.
     Change { line: Line<'static>, set: usize },
-    /// What the review of a set came to, which wraps under the text after its arrow.
     Verdict { line: Line<'static>, set: usize },
 }
 
@@ -62,25 +57,22 @@ impl ChangesLine {
     }
 }
 
-/// The change set under review, and since when.
 struct Review {
     set: usize,
     since: Instant,
 }
 
-/// The rows of the pane at `width`, and the row each line starts at, kept until a line is added
-/// or dropped.
 struct Rendered {
     width: usize,
     rows: Vec<Line<'static>>,
+    /// The row each line starts at, then the number of rows.
     starts: Vec<usize>,
 }
 
 /// The pane that lists the changed files by change set, each set followed by what its review came
 /// to.
-pub struct ChangesPane {
+pub(super) struct ChangesPane {
     lines: Vec<ChangesLine>,
-    /// Whether the oldest lines were dropped.
     dropped: bool,
     rendered: Option<Rendered>,
     reviewing: Option<Review>,
@@ -89,7 +81,7 @@ pub struct ChangesPane {
 }
 
 impl ChangesPane {
-    pub fn new(comes_back: bool) -> Self {
+    pub(super) fn new(comes_back: bool) -> Self {
         Self {
             lines: Vec::new(),
             dropped: false,
@@ -99,24 +91,23 @@ impl ChangesPane {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.lines.is_empty()
     }
 
-    /// Adds a line that belongs to no change set.
-    pub fn note(&mut self, line: impl Into<Line<'static>>) {
+    pub(super) fn note(&mut self, line: impl Into<Line<'static>>) {
         self.push(ChangesLine::Note(line.into()));
     }
 
     /// Ends the review in progress, since watching stopped, and says why.
-    pub fn stop(&mut self, why: String) {
+    pub(super) fn stop(&mut self, why: String) {
         self.reviewing = None;
         self.note(why.red());
     }
 
     /// Shows what `event` says about the changes and their reviews, and leaves the rest to the
     /// header and the debug pane.
-    pub fn apply(&mut self, event: Event) {
+    pub(super) fn apply(&mut self, event: Event) {
         match event {
             Event::Changes {
                 set,
@@ -233,7 +224,7 @@ impl ChangesPane {
     }
 
     /// The rows of the pane at `width`, with a spinner under the set being reviewed.
-    pub fn rows(&mut self, width: usize) -> Vec<Line<'static>> {
+    pub(super) fn rows(&mut self, width: usize) -> Vec<Line<'static>> {
         if self.rendered.as_ref().is_none_or(|r| r.width != width) {
             let mut rows = Vec::new();
             if self.dropped {
@@ -298,7 +289,6 @@ mod tests {
             .collect()
     }
 
-    /// The rows of `pane` at `width`, with the spinner's frame and seconds left out.
     fn rows(pane: &mut ChangesPane, width: usize) -> Vec<String> {
         pane.rows(width)
             .iter()

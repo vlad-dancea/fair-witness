@@ -23,7 +23,7 @@ use crate::model_settings::ModelSettings;
 
 /// How often the screen redraws when nothing happens, so that the spinner turns and the model
 /// list shows once it loads.
-pub const TICK: Duration = Duration::from_millis(100);
+pub(super) const TICK: Duration = Duration::from_millis(100);
 /// From this width on, the debug pane sits beside the changes, not below.
 const SIDE_BY_SIDE_WIDTH: u16 = 140;
 
@@ -276,7 +276,6 @@ impl Screen {
         }
     }
 
-    /// Says in the header and in the changes pane why watching stopped.
     fn stop(&mut self, why: String) {
         self.stopped = true;
         self.changes.stop(why);
