@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::model::ModelChoice;
-use crate::net::same_url;
+use crate::net::{WebUrl, same_url};
 use crate::state::FolderState;
 
 pub const DIR_NAME: &str = ".fair-witness";
@@ -121,15 +121,15 @@ impl DamapLogin {
 /// An API key, with the API it is for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiKey {
-    pub url: String,
+    pub url: WebUrl,
     #[serde(rename = "api_key")]
     pub key: String,
 }
 
 impl ApiKey {
     /// The key, if it is for the API at `url`.
-    pub fn for_api(&self, url: &str) -> Option<&str> {
-        same_url(&self.url, url).then_some(&self.key)
+    pub fn for_api(&self, url: &WebUrl) -> Option<&str> {
+        (self.url == *url).then_some(&self.key)
     }
 }
 
@@ -140,11 +140,33 @@ struct SavedCredentials {
     damap: Option<DamapLogin>,
     #[serde(default)]
     ai: Option<ApiKey>,
-    /// Saved without the server it is for by earlier versions.
-    #[serde(default)]
-    refresh_token: Option<String>,
-    #[serde(default)]
-    api_key: Option<String>,
+    #[serde(default, rename = "refresh_token")]
+    legacy_refresh_token: Option<String>,
+    #[serde(default, rename = "api_key")]
+    legacy_api_key: Option<String>,
+}
+
+fn migrate_legacy_secrets(saved: SavedCredentials, config: Option<Config>) -> Credentials {
+    let mut credentials = Credentials {
+        damap: saved.damap,
+        ai: saved.ai,
+    };
+    if let (None, Some(refresh_token), Some(config)) =
+        (&credentials.damap, saved.legacy_refresh_token, &config)
+    {
+        credentials.damap = Some(DamapLogin {
+            url: config.damap.frontend_url.clone(),
+            login_server: None,
+            refresh_token,
+        });
+    }
+    let api = config
+        .and_then(|config| config.ai)
+        .and_then(|ai| WebUrl::parse(&ai.url).ok());
+    if let (None, Some(key), Some(url)) = (&credentials.ai, saved.legacy_api_key, api) {
+        credentials.ai = Some(ApiKey { url, key });
+    }
+    credentials
 }
 
 /// A copy of a DMP with where it came from, since DAMAP's maDMP holds neither.
@@ -214,32 +236,13 @@ impl Project {
         let Some(saved) = read_toml::<SavedCredentials>(&self.dir().join(CREDENTIALS_FILE))? else {
             return Ok(Credentials::default());
         };
-        let mut credentials = Credentials {
-            damap: saved.damap,
-            ai: saved.ai,
-        };
-        if saved.refresh_token.is_none() && saved.api_key.is_none() {
-            return Ok(credentials);
-        }
-        // Earlier versions saved the secrets for the servers in config.toml. Saved with them
-        // once, they stay with them when config.toml changes later.
-        let config = self.config()?;
-        if let (None, Some(refresh_token), Some(config)) =
-            (&credentials.damap, saved.refresh_token, &config)
-        {
-            credentials.damap = Some(DamapLogin {
-                url: config.damap.frontend_url.clone(),
-                login_server: None,
-                refresh_token,
+        if saved.legacy_refresh_token.is_none() && saved.legacy_api_key.is_none() {
+            return Ok(Credentials {
+                damap: saved.damap,
+                ai: saved.ai,
             });
         }
-        if let (None, Some(key), Some(ai)) = (
-            &credentials.ai,
-            saved.api_key,
-            config.and_then(|config| config.ai),
-        ) {
-            credentials.ai = Some(ApiKey { url: ai.url, key });
-        }
+        let credentials = migrate_legacy_secrets(saved, self.config()?);
         self.save_credentials(&credentials)?;
         Ok(credentials)
     }
@@ -767,7 +770,7 @@ mod tests {
                 refresh_token: "refresh".to_string(),
             }),
             ai: Some(ApiKey {
-                url: "https://api.example.org/v1".to_string(),
+                url: WebUrl::parse("https://api.example.org/v1").unwrap(),
                 key: "sk-test".to_string(),
             }),
         }
@@ -817,11 +820,32 @@ mod tests {
             ]
         );
         assert_eq!(
-            [
-                key.for_api("API.example.org/v1/"),
-                key.for_api("https://api.example.org/v2"),
-            ],
+            ["API.example.org/v1/", "https://api.example.org/v2"]
+                .map(|url| key.for_api(&WebUrl::parse(url).unwrap())),
             [Some("sk-test"), None]
+        );
+    }
+
+    #[test]
+    fn refuses_an_api_key_saved_for_what_is_not_a_web_address() {
+        let root = tempfile::tempdir().unwrap();
+        let project = Project::new(root.path().to_path_buf());
+        project.create().unwrap();
+        let path = root.path().join(DIR_NAME).join(CREDENTIALS_FILE);
+        fs::write(
+            &path,
+            "[ai]\nurl = \"ftp://api.example.org\"\napi_key = \"sk-test\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            format!("{:#}", project.credentials().unwrap_err()),
+            format!(
+                "{} is not valid: TOML parse error at line 2, column 7\n  |\n2 | url = \
+                 \"ftp://api.example.org\"\n  |       ^^^^^^^^^^^^^^^^^^^^^^^\nftp://api.example.org \
+                 is not a web address like https://example.org\n",
+                path.display()
+            )
         );
     }
 

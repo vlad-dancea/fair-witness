@@ -14,7 +14,7 @@ use tokio::time::Instant;
 
 use crate::dmp::{Dmp, DmpSource, DmpVersion, kept_warning};
 use crate::project::{self, Project};
-use crate::review::{self, Refused, Step, Trace, Verdict, spoken};
+use crate::review::{self, Input, Refused, Reviewer, Trace, Verdict, spoken};
 use crate::state::{FolderState, StateKeeper};
 use crate::watcher::{self, Change, Filter, FolderWatcher, WatchError};
 
@@ -146,7 +146,7 @@ pub struct Session {
 
 struct ReviewSettings {
     dmp: Dmp,
-    steps: Vec<Arc<dyn Step>>,
+    reviewer: Arc<dyn Reviewer>,
 }
 
 impl Session {
@@ -169,10 +169,10 @@ impl Session {
         Self { debounce, ..self }
     }
 
-    /// Reviews each change set against `dmp`, running `steps` in order until one decides.
-    pub fn reviewing(self, dmp: Dmp, steps: Vec<Arc<dyn Step>>) -> Self {
+    /// Reviews each change set against `dmp` with `reviewer`.
+    pub fn reviewing(self, dmp: Dmp, reviewer: Arc<dyn Reviewer>) -> Self {
         Self {
-            review: Some(ReviewSettings { dmp, steps }),
+            review: Some(ReviewSettings { dmp, reviewer }),
             ..self
         }
     }
@@ -360,16 +360,14 @@ impl Session {
         let trace = |trace| events.send(Event::Trace { set, trace });
         trace(Trace::DmpVersion(dmp.version.clone()));
         let root = self.project.root();
-        review::run_steps(
-            &settings.steps,
+        let input = Input {
             root,
             filter,
-            &dmp.text,
-            &undecided.changes,
-            undecided.since_last_run,
-            &trace,
-        )
-        .await
+            dmp: &dmp.text,
+            changes: &undecided.changes,
+            since_last_run: undecided.since_last_run,
+        };
+        settings.reviewer.review(&input, &trace).await
     }
 }
 
@@ -694,11 +692,11 @@ mod tests {
     use super::*;
     use crate::dmp::{DamapDmp, DmpFuture, DmpOrigin};
     use crate::model::{Effort, ModelChoice};
-    use crate::project::{AiConfig, Credentials, DamapLogin};
-    use crate::review::{Input, ModelStep, StepFuture, StepOutcome};
+    use crate::project::{Credentials, DamapLogin};
+    use crate::review::{ModelReviewer, ReviewFuture};
     use crate::testing::{
-        Download, Reply, empty_dmp, fake_damap, fake_model, held, no_answer, too_many_requests,
-        tool_call,
+        Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer,
+        too_many_requests, tool_call,
     };
 
     /// Long enough for the watcher to wait out its debounce and the review to finish.
@@ -738,15 +736,12 @@ mod tests {
         }
     }
 
-    fn reviewer(endpoint: String) -> Arc<dyn Step> {
-        let config = AiConfig {
-            url: endpoint,
-            choice: ModelChoice {
-                model: "test".to_string(),
-                effort: Effort::default(),
-            },
+    fn reviewer(endpoint: String) -> Arc<dyn Reviewer> {
+        let choice = ModelChoice {
+            model: "test".to_string(),
+            effort: Effort::default(),
         };
-        Arc::new(ModelStep::new(&config, None).unwrap())
+        Arc::new(ModelReviewer::new(&api(&endpoint, None), choice).unwrap())
     }
 
     fn describe(event: &Event) -> String {
@@ -841,12 +836,16 @@ mod tests {
         );
     }
 
-    /// A step with a bug that makes it panic.
+    /// A reviewer with a bug that makes it panic.
     struct Panics;
 
-    impl Step for Panics {
-        fn decide<'a>(&'a self, _: &'a Input<'a>, _: &'a (dyn Fn(Trace) + Sync)) -> StepFuture<'a> {
-            Box::pin(async { panic!("a step of the review panicked, as this test wants") })
+    impl Reviewer for Panics {
+        fn review<'a>(
+            &'a self,
+            _: &'a Input<'a>,
+            _: &'a (dyn Fn(Trace) + Sync),
+        ) -> ReviewFuture<'a> {
+            Box::pin(async { panic!("the reviewer panicked, as this test wants") })
         }
     }
 
@@ -855,7 +854,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut events = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![Arc::new(Panics)])
+            .reviewing(empty_dmp(), Arc::new(Panics))
             .start()
             .unwrap();
 
@@ -879,11 +878,15 @@ mod tests {
         );
     }
 
-    /// A step that never decides, as a slow model.
+    /// A reviewer that never decides, as a slow model.
     struct Stalls;
 
-    impl Step for Stalls {
-        fn decide<'a>(&'a self, _: &'a Input<'a>, _: &'a (dyn Fn(Trace) + Sync)) -> StepFuture<'a> {
+    impl Reviewer for Stalls {
+        fn review<'a>(
+            &'a self,
+            _: &'a Input<'a>,
+            _: &'a (dyn Fn(Trace) + Sync),
+        ) -> ReviewFuture<'a> {
             Box::pin(std::future::pending())
         }
     }
@@ -895,7 +898,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let mut events = Session::new(Project::new(root.clone()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![Arc::new(Stalls)])
+            .reviewing(empty_dmp(), Arc::new(Stalls))
             .start()
             .unwrap();
 
@@ -941,7 +944,7 @@ mod tests {
         ]);
         let mut events = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![reviewer(endpoint)])
+            .reviewing(empty_dmp(), reviewer(endpoint))
             .start()
             .unwrap();
         let results = root.path().join("results.csv");
@@ -1019,7 +1022,7 @@ mod tests {
         let log = project.run_log().unwrap().events;
         let mut events = Session::new(project)
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![reviewer(endpoint)])
+            .reviewing(empty_dmp(), reviewer(endpoint))
             .logging_to(log.clone())
             .start()
             .unwrap();
@@ -1102,22 +1105,19 @@ mod tests {
             )
             .into(),
         ]);
-        let reviewer = ModelStep::with_timeouts(
-            &AiConfig {
-                url: endpoint,
-                choice: ModelChoice {
-                    model: "test".to_string(),
-                    effort: Effort::default(),
-                },
+        let reviewer = ModelReviewer::with_timeouts(
+            &api(&endpoint, None),
+            ModelChoice {
+                model: "test".to_string(),
+                effort: Effort::default(),
             },
-            None,
             Duration::from_secs(1),
             Duration::from_secs(2),
         )
         .unwrap();
         let mut events = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![Arc::new(reviewer)])
+            .reviewing(empty_dmp(), Arc::new(reviewer))
             .start()
             .unwrap();
 
@@ -1184,7 +1184,7 @@ mod tests {
         ]);
         let mut events = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![reviewer(endpoint)])
+            .reviewing(empty_dmp(), reviewer(endpoint))
             .start()
             .unwrap();
 
@@ -1240,7 +1240,7 @@ mod tests {
         ]);
         let mut events = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![reviewer(endpoint)])
+            .reviewing(empty_dmp(), reviewer(endpoint))
             .start()
             .unwrap();
         let results = root.path().join("results.csv");
@@ -1289,7 +1289,7 @@ mod tests {
         ]);
         let mut events = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![reviewer(endpoint)])
+            .reviewing(empty_dmp(), reviewer(endpoint))
             .start()
             .unwrap();
         let results = root.path().join("results.csv");
@@ -1344,7 +1344,7 @@ mod tests {
         );
     }
 
-    /// A step that gives `answers` in turn and then fails, and notes when it was asked about what.
+    /// A reviewer that gives `answers` in turn and then fails, and notes when it was asked about what.
     struct Scripted {
         answers: Mutex<VecDeque<Result<Verdict>>>,
         asked: Mutex<Vec<(Instant, Vec<Change>)>>,
@@ -1377,21 +1377,18 @@ mod tests {
         }
     }
 
-    impl Step for Scripted {
-        fn decide<'a>(
+    impl Reviewer for Scripted {
+        fn review<'a>(
             &'a self,
             input: &'a Input<'a>,
             _: &'a (dyn Fn(Trace) + Sync),
-        ) -> StepFuture<'a> {
+        ) -> ReviewFuture<'a> {
             self.asked
                 .lock()
                 .unwrap()
                 .push((Instant::now(), input.changes.to_vec()));
             let answer = self.answers.lock().unwrap().pop_front();
-            Box::pin(async {
-                let verdict = answer.unwrap_or_else(|| Err(anyhow::anyhow!("the API is down")))?;
-                Ok(StepOutcome::Decided(verdict))
-            })
+            Box::pin(async { answer.unwrap_or_else(|| Err(anyhow::anyhow!("the API is down"))) })
         }
     }
 
@@ -1430,12 +1427,12 @@ mod tests {
     }
 
     impl Reviews {
-        fn new(step: Arc<Scripted>) -> Self {
+        fn new(scripted: Arc<Scripted>) -> Self {
             let root = tempfile::tempdir().unwrap();
             let (sender, reported) = mpsc::unbounded_channel();
             Self {
                 session: Session::new(Project::new(root.path().to_path_buf()))
-                    .reviewing(empty_dmp(), vec![step]),
+                    .reviewing(empty_dmp(), scripted),
                 filter: Filter::new(root.path()).unwrap(),
                 events: Events::new(sender, None),
                 reported,
@@ -1480,8 +1477,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn stops_after_five_more_attempts_at_the_set_waits() {
-        let step = Scripted::new([]);
-        let mut reviews = Reviews::new(step.clone());
+        let scripted = Scripted::new([]);
+        let mut reviews = Reviews::new(scripted.clone());
         let (queue, queued) = mpsc::unbounded_channel();
         queue.send(created(1, "a.csv")).unwrap();
         // Also when no more sets can come, as after watching ended without an error.
@@ -1494,7 +1491,7 @@ mod tests {
 
         let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
         assert_eq!(
-            step.since_first(),
+            scripted.since_first(),
             [
                 minutes(0),
                 minutes(1),
@@ -1519,8 +1516,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn makes_the_waiting_sets_due_at_once_oldest_first_with_any_verdict() {
-        let step = Scripted::new([down(), down(), fine(), fine(), fine()]);
-        let mut reviews = Reviews::new(step.clone());
+        let scripted = Scripted::new([down(), down(), fine(), fine(), fine()]);
+        let mut reviews = Reviews::new(scripted.clone());
         let (queue, queued) = mpsc::unbounded_channel();
         for (set, path) in [(1, "a.csv"), (2, "b.csv"), (3, "c.csv")] {
             queue.send(created(set, path)).unwrap();
@@ -1528,8 +1525,11 @@ mod tests {
 
         reviews.run(queued, tokio::time::sleep(DAY)).await;
 
-        assert_eq!(step.paths(), ["a.csv", "b.csv", "c.csv", "a.csv", "b.csv"]);
-        assert_eq!(step.since_first(), [Duration::ZERO; 5]);
+        assert_eq!(
+            scripted.paths(),
+            ["a.csv", "b.csv", "c.csv", "a.csv", "b.csv"]
+        );
+        assert_eq!(scripted.since_first(), [Duration::ZERO; 5]);
         assert_eq!(
             reviews.failures(),
             [(1, 1, Some(60_000)), (2, 1, Some(60_000))]
@@ -1538,8 +1538,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn holds_up_no_newer_set_while_a_failed_one_waits() {
-        let step = Scripted::new([down(), fine(), fine()]);
-        let reviews = Reviews::new(step.clone());
+        let scripted = Scripted::new([down(), fine(), fine()]);
+        let reviews = Reviews::new(scripted.clone());
         let (queue, queued) = mpsc::unbounded_channel();
         queue.send(created(1, "a.csv")).unwrap();
 
@@ -1552,9 +1552,9 @@ mod tests {
             })
             .await;
 
-        assert_eq!(step.paths(), ["a.csv", "b.csv", "a.csv"]);
+        assert_eq!(scripted.paths(), ["a.csv", "b.csv", "a.csv"]);
         assert_eq!(
-            step.since_first(),
+            scripted.since_first(),
             [
                 Duration::ZERO,
                 Duration::from_secs(1),
@@ -1565,9 +1565,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn sends_a_refused_set_again_only_when_a_model_is_chosen() {
-        let step = Scripted::new([refused(), fine(), fine()]);
+        let scripted = Scripted::new([refused(), fine(), fine()]);
         let another_model = Arc::new(Notify::new());
-        let mut reviews = Reviews::new(step.clone());
+        let mut reviews = Reviews::new(scripted.clone());
         reviews.session = reviews.session.trying_again_on(another_model.clone());
         let (queue, queued) = mpsc::unbounded_channel();
         queue.send(created(1, "a.csv")).unwrap();
@@ -1576,11 +1576,11 @@ mod tests {
         reviews
             .run(queued, async {
                 tokio::time::sleep(DAY).await;
-                paths.lock().unwrap().push(step.paths());
+                paths.lock().unwrap().push(scripted.paths());
                 // A verdict from the same model does not lift it either.
                 queue.send(created(2, "b.csv")).unwrap();
                 tokio::time::sleep(DAY).await;
-                paths.lock().unwrap().push(step.paths());
+                paths.lock().unwrap().push(scripted.paths());
                 another_model.notify_one();
                 tokio::time::sleep(DAY).await;
             })
@@ -1590,43 +1590,43 @@ mod tests {
             paths.into_inner().unwrap(),
             [vec!["a.csv"], vec!["a.csv", "b.csv"]]
         );
-        assert_eq!(step.paths(), ["a.csv", "b.csv", "a.csv"]);
+        assert_eq!(scripted.paths(), ["a.csv", "b.csv", "a.csv"]);
         assert_eq!(reviews.failures(), [(1, 1, None)]);
     }
 
-    /// `step`, during whose call number `call` a model is chosen.
+    /// `scripted`, during whose call number `call` a model is chosen.
     struct ModelChosenDuring {
-        step: Arc<Scripted>,
+        scripted: Arc<Scripted>,
         call: usize,
         another_model: Arc<Notify>,
     }
 
-    impl Step for ModelChosenDuring {
-        fn decide<'a>(
+    impl Reviewer for ModelChosenDuring {
+        fn review<'a>(
             &'a self,
             input: &'a Input<'a>,
             trace: &'a (dyn Fn(Trace) + Sync),
-        ) -> StepFuture<'a> {
-            if self.step.asked.lock().unwrap().len() + 1 == self.call {
+        ) -> ReviewFuture<'a> {
+            if self.scripted.asked.lock().unwrap().len() + 1 == self.call {
                 self.another_model.notify_one();
             }
-            self.step.decide(input, trace)
+            self.scripted.review(input, trace)
         }
     }
 
     #[tokio::test(start_paused = true)]
     async fn sends_a_set_again_only_once_for_a_model_chosen_during_another_review() {
-        let step = Scripted::new([down(), down(), down(), refused(), refused()]);
+        let scripted = Scripted::new([down(), down(), down(), refused(), refused()]);
         let another_model = Arc::new(Notify::new());
         let chooses = ModelChosenDuring {
-            step: step.clone(),
+            scripted: scripted.clone(),
             call: 3,
             another_model: another_model.clone(),
         };
-        let mut reviews = Reviews::new(step.clone());
+        let mut reviews = Reviews::new(scripted.clone());
         reviews.session = reviews
             .session
-            .reviewing(empty_dmp(), vec![Arc::new(chooses)])
+            .reviewing(empty_dmp(), Arc::new(chooses))
             .trying_again_on(another_model);
         let (queue, queued) = mpsc::unbounded_channel();
         queue.send(created(1, "a.csv")).unwrap();
@@ -1636,7 +1636,10 @@ mod tests {
 
         // A minute on, both sets are due, and the model is chosen during the first set's attempt.
         // Each then goes once under it and is refused, which nothing is left to lift.
-        assert_eq!(step.paths(), ["a.csv", "b.csv", "a.csv", "a.csv", "b.csv"]);
+        assert_eq!(
+            scripted.paths(),
+            ["a.csv", "b.csv", "a.csv", "a.csv", "b.csv"]
+        );
         assert_eq!(
             reviews.failures(),
             [
@@ -1651,9 +1654,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn gives_a_set_that_ran_out_of_attempts_its_waits_again_with_another_model() {
-        let step = Scripted::new([]);
+        let scripted = Scripted::new([]);
         let another_model = Arc::new(Notify::new());
-        let mut reviews = Reviews::new(step.clone());
+        let mut reviews = Reviews::new(scripted.clone());
         reviews.session = reviews.session.trying_again_on(another_model.clone());
         let (queue, queued) = mpsc::unbounded_channel();
         queue.send(created(1, "a.csv")).unwrap();
@@ -1669,7 +1672,7 @@ mod tests {
         // Attempts count on, so that a reader sees how many there were, and the waits start over.
         assert_eq!(reviews.failures()[6..], [(1, 7, Some(60_000))]);
         assert_eq!(
-            step.since_first()[6],
+            scripted.since_first()[6],
             DAY,
             "goes again as soon as the model is chosen"
         );
@@ -1683,17 +1686,17 @@ mod tests {
         (root, project)
     }
 
-    /// A session of `project` that keeps its state, with `steps` to review if there are any.
+    /// A session of `project` that keeps its state, with `reviewer` to review if there is one.
     fn keeping_session(
         project: &Project,
-        steps: Vec<Arc<dyn Step>>,
+        reviewer: Option<Arc<dyn Reviewer>>,
     ) -> (Arc<StateKeeper>, UnboundedReceiver<Record>) {
         let state = Arc::new(StateKeeper::new(project.clone()));
         let mut session = Session::new(project.clone())
             .debounce(Duration::from_millis(50))
             .keeping_state(state.clone());
-        if !steps.is_empty() {
-            session = session.reviewing(empty_dmp(), steps);
+        if let Some(reviewer) = reviewer {
+            session = session.reviewing(empty_dmp(), reviewer);
         }
         (state, session.start().unwrap())
     }
@@ -1706,7 +1709,7 @@ mod tests {
 
     /// Runs a session long enough to save its first state, with nothing to report, and stops it.
     async fn first_run(project: &Project) {
-        let (state, events) = keeping_session(project, Vec::new());
+        let (state, events) = keeping_session(project, None);
         tokio::time::timeout(PATIENCE, async {
             while !matches!(project.folder_state(), Ok(Some(_))) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1730,7 +1733,7 @@ mod tests {
         fs::write(root.join("edited.csv"), "edited").unwrap();
         fs::remove_file(root.join("deleted.csv")).unwrap();
         let (endpoint, server) = fake_model(vec![in_line("All as planned.")]);
-        let (state, mut events) = keeping_session(&project, vec![reviewer(endpoint)]);
+        let (state, mut events) = keeping_session(&project, Some(reviewer(endpoint)));
         let seen = until(
             &mut events,
             "#1 verdict: contradicts false (None): All as planned.",
@@ -1762,7 +1765,7 @@ mod tests {
         );
 
         // Nothing changed since, so the next change is the first thing to report.
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         fs::write(root.join("later.csv"), "new").unwrap();
         until(&mut events, r#"#1 changes [Created("later.csv")]"#).await;
         stop(&state, events);
@@ -1774,7 +1777,7 @@ mod tests {
         let root = root.path();
         fs::write(root.join("there-before.csv"), "old").unwrap();
 
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         fs::write(root.join("first.csv"), "new").unwrap();
         // There is no earlier state to differ from, so the first thing to report is this.
         until(&mut events, r#"#1 changes [Created("first.csv")]"#).await;
@@ -1788,7 +1791,7 @@ mod tests {
         .expect("the state did not move");
         stop(&state, events);
 
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         fs::write(root.join("second.csv"), "new").unwrap();
         until(&mut events, r#"#1 changes [Created("second.csv")]"#).await;
         stop(&state, events);
@@ -1800,14 +1803,12 @@ mod tests {
         let root = root.path();
         first_run(&project).await;
 
-        let (state, mut events) =
-            keeping_session(&project, vec![Scripted::new([refused()]) as Arc<dyn Step>]);
+        let (state, mut events) = keeping_session(&project, Some(Scripted::new([refused()])));
         fs::write(root.join("a.csv"), "a").unwrap();
         until_decided(&mut events).await;
         stop(&state, events);
 
-        let (state, mut events) =
-            keeping_session(&project, vec![Scripted::new([fine()]) as Arc<dyn Step>]);
+        let (state, mut events) = keeping_session(&project, Some(Scripted::new([fine()])));
         let seen = until(&mut events, "#1 verdict: contradicts false (None): Fine.").await;
         stop(&state, events);
 
@@ -1816,7 +1817,7 @@ mod tests {
             r#"#1 changes since the last run [Created("a.csv")]"#
         );
         // Decided now, so that the next start has nothing left to report.
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         fs::write(root.join("later.csv"), "new").unwrap();
         until(&mut events, r#"#1 changes [Created("later.csv")]"#).await;
         stop(&state, events);
@@ -1828,14 +1829,14 @@ mod tests {
         let root = root.path();
         first_run(&project).await;
 
-        let (state, mut events) = keeping_session(&project, vec![Arc::new(Stalls)]);
+        let (state, mut events) = keeping_session(&project, Some(Arc::new(Stalls)));
         fs::write(root.join("under-review.csv"), "a").unwrap();
         until(&mut events, "#1 reviewing").await;
         fs::write(root.join("queued.csv"), "b").unwrap();
         until(&mut events, r#"#2 changes [Created("queued.csv")]"#).await;
         stop(&state, events);
 
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         until(
             &mut events,
             r#"#1 changes since the last run [Created("queued.csv"), Created("under-review.csv")]"#,
@@ -1852,7 +1853,7 @@ mod tests {
 
         let (release, released) = std::sync::mpsc::channel();
         let (endpoint, _server) = fake_model(vec![held(in_line("Results, as planned."), released)]);
-        let (state, mut events) = keeping_session(&project, vec![reviewer(endpoint)]);
+        let (state, mut events) = keeping_session(&project, Some(reviewer(endpoint)));
         let results = root.join("results.csv");
         fs::write(&results, "a").unwrap();
         until(&mut events, "#1 request 1").await;
@@ -1865,7 +1866,7 @@ mod tests {
         .await;
         stop(&state, events);
 
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         until(
             &mut events,
             r#"#1 changes since the last run [Changed("results.csv")]"#,
@@ -1881,15 +1882,15 @@ mod tests {
         first_run(&project).await;
 
         let results = root.join("results.csv");
-        let step = Scripted::new([down(), fine()]);
-        let (state, mut events) = keeping_session(&project, vec![step as Arc<dyn Step>]);
+        let scripted = Scripted::new([down(), fine()]);
+        let (state, mut events) = keeping_session(&project, Some(scripted));
         fs::write(&results, "a").unwrap();
         until_decided(&mut events).await;
         fs::write(&results, "b").unwrap();
         until(&mut events, "#1 settled by #2").await;
         stop(&state, events);
 
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         fs::write(root.join("later.csv"), "new").unwrap();
         until(&mut events, r#"#1 changes [Created("later.csv")]"#).await;
         stop(&state, events);
@@ -1902,7 +1903,7 @@ mod tests {
         fs::write(root.join(".fair-witness/state.json"), "not json").unwrap();
         fs::write(root.join("there-before.csv"), "old").unwrap();
 
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         let warned = tokio::time::timeout(PATIENCE, events.recv())
             .await
             .unwrap()
@@ -1933,7 +1934,7 @@ mod tests {
         first_run(&project).await;
         let saved = fs::read(root.join(".fair-witness/state.json")).unwrap();
 
-        let (state, mut events) = keeping_session(&project, Vec::new());
+        let (state, mut events) = keeping_session(&project, None);
         fs::write(root.join("a.csv"), "a").unwrap();
         until(&mut events, r#"#1 changes [Created("a.csv")]"#).await;
         fs::rename(&root, parent.path().join("moved")).unwrap();
@@ -1998,20 +1999,20 @@ mod tests {
         Dmp::from_madmp(&json!({ "plan": text }), DmpOrigin::Downloaded, status).unwrap()
     }
 
-    /// A step that decides each set is fine and notes the DMP it was given.
+    /// A reviewer that decides each set is fine and notes the DMP it was given.
     #[derive(Default)]
     struct NotesDmp {
         given: Mutex<Vec<String>>,
     }
 
-    impl Step for NotesDmp {
-        fn decide<'a>(
+    impl Reviewer for NotesDmp {
+        fn review<'a>(
             &'a self,
             input: &'a Input<'a>,
             _: &'a (dyn Fn(Trace) + Sync),
-        ) -> StepFuture<'a> {
+        ) -> ReviewFuture<'a> {
             self.given.lock().unwrap().push(input.dmp.to_string());
-            Box::pin(async { Ok(StepOutcome::Decided(fine()?)) })
+            Box::pin(async { fine() })
         }
     }
 
@@ -2023,9 +2024,9 @@ mod tests {
         sets: usize,
     ) -> (Vec<String>, Vec<Record>) {
         let root = tempfile::tempdir().unwrap();
-        let step = Arc::new(NotesDmp::default());
+        let scripted = Arc::new(NotesDmp::default());
         let session = Session::new(Project::new(root.path().to_path_buf()))
-            .reviewing(first, vec![step.clone()])
+            .reviewing(first, scripted.clone())
             .following(source);
         let filter = Filter::new(root.path()).unwrap();
         let (sender, mut reported) = mpsc::unbounded_channel();
@@ -2042,7 +2043,7 @@ mod tests {
         while let Ok(record) = reported.try_recv() {
             records.push(record);
         }
-        let given = step.given.lock().unwrap().clone();
+        let given = scripted.given.lock().unwrap().clone();
         (given, records)
     }
 
@@ -2170,7 +2171,7 @@ mod tests {
         .unwrap();
         let mut events = Session::new(project.clone())
             .debounce(Duration::from_millis(50))
-            .reviewing(first.clone(), vec![reviewer(endpoint)])
+            .reviewing(first.clone(), reviewer(endpoint))
             .following(Arc::new(DamapDmp::new(project, damap.url.clone(), 3)))
             .start()
             .unwrap();

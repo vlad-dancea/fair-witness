@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use crossterm::event::{self as terminal, EventStream, KeyCode, KeyEvent, KeyModifiers};
-use fair_witness_core::dmp::Dmp;
 use fair_witness_core::model::ModelChoice;
 use fair_witness_core::review::spoken;
 use fair_witness_core::session::{Event, Record};
@@ -20,6 +19,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::debug_pane::DebugPane;
 use super::model_panel::{ModelPanel, PanelOutcome};
+use crate::commands::Reviewing;
 use crate::settings::ModelSettings;
 
 const TICK: Duration = Duration::from_millis(100);
@@ -179,19 +179,25 @@ pub struct Screen {
 impl Screen {
     pub fn new(
         root: &Path,
-        dmp: Option<&Dmp>,
+        reviewing: Option<Reviewing>,
         status: Vec<String>,
-        settings: Option<ModelSettings>,
         comes_back: bool,
     ) -> Self {
+        let (dmp, settings) = match reviewing {
+            Some(Reviewing { dmp, settings }) => {
+                let header = DmpHeader {
+                    status: dmp.status,
+                    hash: dmp.version.hash,
+                    changed: None,
+                    warning: dmp.warning,
+                };
+                (Some(header), Some(settings))
+            }
+            None => (None, None),
+        };
         Self {
             root: root.to_path_buf(),
-            dmp: dmp.map(|dmp| DmpHeader {
-                status: dmp.status.clone(),
-                hash: dmp.version.hash.clone(),
-                changed: None,
-                warning: dmp.warning.clone(),
-            }),
+            dmp,
             status,
             changes: Vec::new(),
             dropped: false,
@@ -561,7 +567,7 @@ impl Screen {
             header_lines.push(Line::from(vec![
                 "Using ".into(),
                 choice.to_string().bold(),
-                format!(" from {}.", settings.url).into(),
+                format!(" from {}.", settings.api.url()).into(),
             ]));
         }
         let header_text = Paragraph::new(header_lines).wrap(Wrap { trim: false });
@@ -722,9 +728,10 @@ fn change_line(listed: &Listed) -> Line<'static> {
 mod tests {
     use std::sync::Arc;
 
-    use fair_witness_core::dmp::{DmpOrigin, DmpVersion};
-    use fair_witness_core::project::{AiConfig, Project};
-    use fair_witness_core::review::{ModelStep, Trace, Verdict};
+    use fair_witness_core::dmp::{Dmp, DmpOrigin, DmpVersion};
+    use fair_witness_core::project::Project;
+    use fair_witness_core::review::{ModelReviewer, Trace, Verdict};
+    use fair_witness_core::testing::api;
     use fair_witness_core::watcher::Change;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -734,22 +741,20 @@ mod tests {
 
     fn screen() -> Screen {
         let root = Path::new("/home/researcher/sleep-study");
-        let ai = AiConfig {
-            url: "http://localhost:11434/v1".to_string(),
-            choice: ModelChoice {
-                model: "qwen3:8b".to_string(),
-                effort: "medium".parse().unwrap(),
-            },
+        let api = api("http://localhost:11434/v1", None);
+        let choice = ModelChoice {
+            model: "qwen3:8b".to_string(),
+            effort: "medium".parse().unwrap(),
         };
         let settings = ModelSettings {
             project: Project::new(root.to_path_buf()),
-            reviewer: Arc::new(ModelStep::new(&ai, None).unwrap()),
-            url: ai.url,
-            api_key: None,
+            reviewer: Arc::new(ModelReviewer::new(&api, choice).unwrap()),
+            api,
         };
         let status = "Comparing changes with project #7 - Sleep and screen time.".to_string();
         let dmp = Dmp::from_madmp(&json!({}), DmpOrigin::Downloaded, status).unwrap();
-        Screen::new(root, Some(&dmp), Vec::new(), Some(settings), true)
+        let reviewing = Reviewing { dmp, settings };
+        Screen::new(root, Some(reviewing), Vec::new(), true)
     }
 
     /// Three change sets: one in line with the DMP, one that contradicts it after the model
