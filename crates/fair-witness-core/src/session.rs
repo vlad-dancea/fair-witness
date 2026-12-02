@@ -237,15 +237,17 @@ impl Session {
             .map(project::append_private)
             .transpose()?;
         let (sender, received) = mpsc::unbounded_channel();
-        let events = Arc::new(Events::new(sender, log).keeping(self.state.clone()));
+        let events = Arc::new(Events::new(sender, log));
         let (queue, queued) = mpsc::unbounded_channel();
+        let state = self.state.clone();
         let reviews = tokio::spawn({
             let events = events.clone();
+            let state = state.clone();
             async move {
                 tokio::select! {
                     () = self.review_queued(queued, &filter, &events) => {}
                     () = events.sender.closed() => {}
-                    () = events.save_state_when_due() => {}
+                    () = save_state_when_due(state, &events) => {}
                 }
             }
         });
@@ -254,14 +256,14 @@ impl Session {
         // which may be gone by the time the review ends.
         tokio::spawn(async move {
             let stopped = tokio::select! {
-                stopped = watch(watcher, first_look, &events, &queue) => stopped,
+                stopped = watch(watcher, first_look, state.clone(), &events, &queue) => stopped,
                 () = events.sender.closed() => None,
                 // The reviews are gone only after a panic, and then the session ends at once
                 // rather than look as if it still reviewed.
                 () = queue.closed() => None,
             };
             if let Some(error) = stopped {
-                if let Some(state) = &events.state {
+                if let Some(state) = &state {
                     state.stop_saving();
                 }
                 // No review can read the folder any more, and why watching stopped comes last.
@@ -286,7 +288,7 @@ impl Session {
         let Some(settings) = &self.review else {
             // With no review to wait for, the state moves as soon as a set is reported.
             while let Some((set, undecided)) = queued.recv().await {
-                if let Some(state) = &events.state {
+                if let Some(state) = &self.state {
                     state.before_review(set, &undecided.changes, filter).await;
                     state.decided(set);
                 }
@@ -333,6 +335,9 @@ impl Session {
                 .await
             {
                 Ok(verdict) => {
+                    if let Some(state) = &self.state {
+                        state.decided(set);
+                    }
                     events.send(Event::Verdict { set, verdict });
                     failed.settle(set, &undecided.changes, events);
                 }
@@ -350,7 +355,7 @@ impl Session {
         filter: &Filter,
         events: &Events,
     ) -> Result<Verdict> {
-        if let Some(state) = &events.state {
+        if let Some(state) = &self.state {
             state.before_review(set, &undecided.changes, filter).await;
         }
         events.send(Event::Reviewing { set });
@@ -513,19 +518,31 @@ impl FailedSets {
     }
 }
 
+/// Saves the state now and then, and says when that fails. It never ends.
+async fn save_state_when_due(state: Option<Arc<StateKeeper>>, events: &Events) {
+    match state {
+        Some(state) => {
+            let report = |error| events.send(Event::StateProblem { error });
+            state.save_when_due(report).await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
 /// Numbers each change set the watcher ends, reports it and queues it for review, and gives
 /// the error that stopped watching, if one did.
 async fn watch(
     mut watcher: FolderWatcher,
     first_look: Option<FolderState>,
+    state: Option<Arc<StateKeeper>>,
     events: &Events,
     queue: &UnboundedSender<(usize, Undecided)>,
 ) -> Option<String> {
     let mut set = 0;
-    if let (Some(state), Some(first_look)) = (&events.state, first_look) {
+    if let (Some(state), Some(first_look)) = (state, first_look) {
         // In the background, since the session is up by now, and a large state on a slow drive
         // takes a while to read. Later changes wait as events, so that nothing falls in between.
-        let (state, filter, root_id) = (state.clone(), watcher.filter().clone(), watcher.root_id());
+        let (filter, root_id) = (watcher.filter().clone(), watcher.root_id());
         let started =
             tokio::task::spawn_blocking(move || state.start(first_look, &filter, root_id)).await;
         let started = started.unwrap_or_default();
@@ -582,7 +599,6 @@ struct Events {
     log: Mutex<Option<File>>,
     last_setup: Mutex<Option<Trace>>,
     last_model: Mutex<Option<Trace>>,
-    state: Option<Arc<StateKeeper>>,
 }
 
 impl Events {
@@ -592,32 +608,12 @@ impl Events {
             log: Mutex::new(log),
             last_setup: Mutex::new(None),
             last_model: Mutex::new(None),
-            state: None,
-        }
-    }
-
-    /// Moves `state` past each set that an event says is decided.
-    fn keeping(self, state: Option<Arc<StateKeeper>>) -> Self {
-        Self { state, ..self }
-    }
-
-    /// Saves the state now and then, and says when that fails. It never ends.
-    async fn save_state_when_due(&self) {
-        match &self.state {
-            Some(state) => {
-                let report = |error| self.send(Event::StateProblem { error });
-                state.clone().save_when_due(report).await;
-            }
-            None => std::future::pending().await,
         }
     }
 
     fn send(&self, event: Event) {
         if self.repeats(&event) {
             return;
-        }
-        if let (Some(state), Some(set)) = (&self.state, event.decided_set()) {
-            state.decided(set);
         }
         let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         // Taken under the lock, so that the events of the watcher and of a review, which send
