@@ -64,7 +64,7 @@ mod tests {
 
     use fair_witness_core::model::{Effort, ModelChoice};
     use fair_witness_core::project::{AiConfig, Project};
-    use fair_witness_core::review::{ModelStep, Trace};
+    use fair_witness_core::review::{ModelReviewer, Trace};
     use fair_witness_core::session::Session;
     use fair_witness_core::testing::{empty_dmp, failure, fake_model};
 
@@ -85,7 +85,7 @@ mod tests {
                 effort: Effort::default(),
             },
         };
-        let reviewer = ModelStep::new(&ai, Some("sk-test".to_string())).unwrap();
+        let reviewer = ModelReviewer::new(&ai, Some("sk-test".to_string())).unwrap();
         let mut records = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
             .reviewing(empty_dmp(), Arc::new(reviewer))

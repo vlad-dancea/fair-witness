@@ -694,7 +694,7 @@ mod tests {
     use crate::dmp::{DamapDmp, DmpFuture, DmpOrigin};
     use crate::model::{Effort, ModelChoice};
     use crate::project::{AiConfig, Credentials, DamapLogin};
-    use crate::review::{ModelStep, ReviewFuture};
+    use crate::review::{ModelReviewer, ReviewFuture};
     use crate::testing::{
         Download, Reply, empty_dmp, fake_damap, fake_model, held, no_answer, too_many_requests,
         tool_call,
@@ -745,7 +745,7 @@ mod tests {
                 effort: Effort::default(),
             },
         };
-        Arc::new(ModelStep::new(&config, None).unwrap())
+        Arc::new(ModelReviewer::new(&config, None).unwrap())
     }
 
     fn describe(event: &Event) -> String {
@@ -1109,7 +1109,7 @@ mod tests {
             )
             .into(),
         ]);
-        let reviewer = ModelStep::with_timeouts(
+        let reviewer = ModelReviewer::with_timeouts(
             &AiConfig {
                 url: endpoint,
                 choice: ModelChoice {

@@ -10,7 +10,7 @@ use fair_witness_core::dmp::{DamapDmp, Dmp, DmpSource, FileDmp};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{api_key_unencrypted, in_the_clear, web_url};
 use fair_witness_core::project::{AiConfig, Config, NOT_SET_UP, Project};
-use fair_witness_core::review::{ChoiceCheck, ModelStep};
+use fair_witness_core::review::{ChoiceCheck, ModelReviewer};
 use fair_witness_core::session::{Event, RETRY_WAITS, Record, Session};
 use fair_witness_core::state::StateKeeper;
 use fair_witness_core::watcher::DEBOUNCE;
@@ -198,7 +198,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     };
     match (source, ai) {
         (Some(source), Some(ai)) => {
-            let reviewer = Arc::new(ModelStep::new(&ai.config, ai.api_key.clone())?);
+            let reviewer = Arc::new(ModelReviewer::new(&ai.config, ai.api_key.clone())?);
             // Before the DMP, so that a refusal comes before any DAMAP login.
             let unchecked = if args.skip_model_check {
                 None
@@ -273,7 +273,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
 /// Asks the API once whether it takes the model and effort, so that a choice it refuses stops
 /// `run` at once instead of failing every review. When the check cannot tell, `run` still starts,
 /// with the warning it gives back.
-async fn check_model(reviewer: &ModelStep, url: &str) -> Result<Option<String>> {
+async fn check_model(reviewer: &ModelReviewer, url: &str) -> Result<Option<String>> {
     let choice = reviewer.choice();
     let described = choice.to_string();
     match reviewer.try_choice(&choice).await {

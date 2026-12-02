@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::dmp::DmpVersion;
 use crate::model::ModelChoice;
 
-pub use agent::{ChoiceCheck, ModelStep, spoken};
+pub use agent::{ChoiceCheck, ModelReviewer, spoken};
 pub use prompt::first_message;
 pub use provider::list_models;
 pub(crate) use provider::retry_after;
@@ -53,7 +53,7 @@ pub enum Trace {
         turn: usize,
         retry: usize,
         wait_ms: u64,
-        /// What the API answered, as `ModelStep::reportable` leaves it.
+        /// What the API answered, as `ModelReviewer::reportable` leaves it.
         body: String,
     },
     /// Request `turn` failed in another way that may go away, so it goes again after `wait_ms`,
@@ -62,7 +62,7 @@ pub enum Trace {
         turn: usize,
         retry: usize,
         wait_ms: u64,
-        /// What the API answered or why it did not, in one line as `ModelStep::reportable`
+        /// What the API answered or why it did not, in one line as `ModelReviewer::reportable`
         /// leaves it.
         why: String,
     },
@@ -71,7 +71,7 @@ pub enum Trace {
     /// carry from the start.
     EffortNotAllowed {
         turn: usize,
-        /// What the API answered, as `ModelStep::reportable` leaves it.
+        /// What the API answered, as `ModelReviewer::reportable` leaves it.
         body: String,
     },
     Reply {
@@ -99,7 +99,7 @@ pub enum Trace {
         #[serde(default, skip_serializing_if = "is_false")]
         failed: bool,
     },
-    /// Why a request or the whole review failed, in one line as `ModelStep::reportable` leaves
+    /// Why a request or the whole review failed, in one line as `ModelReviewer::reportable` leaves
     /// it. A request whose reply could not be read goes again after it.
     Failed(String),
 }

@@ -51,7 +51,7 @@ const CHECK_MESSAGE: &str = "Nothing changed. This request only checks that the 
 /// gateway may answer with a whole web page.
 const MAX_ANSWER: usize = 1_000;
 
-pub struct ModelStep {
+pub struct ModelReviewer {
     client: Client,
     choice: Mutex<ModelChoice>,
     choice_changed: Arc<Notify>,
@@ -79,7 +79,7 @@ pub enum ChoiceCheck {
     Unknown(String),
 }
 
-impl ModelStep {
+impl ModelReviewer {
     pub fn new(config: &AiConfig, api_key: Option<String>) -> Result<Self> {
         Self::with_timeouts(config, api_key, REQUEST_TIMEOUT, REVIEW_TIMEOUT)
     }
@@ -398,7 +398,7 @@ impl ModelStep {
     }
 }
 
-impl Reviewer for ModelStep {
+impl Reviewer for ModelReviewer {
     fn review<'a>(
         &'a self,
         input: &'a Input<'a>,
@@ -528,8 +528,8 @@ mod tests {
         }
     }
 
-    fn reviewer(url: String) -> ModelStep {
-        ModelStep::new(
+    fn reviewer(url: String) -> ModelReviewer {
+        ModelReviewer::new(
             &AiConfig {
                 url,
                 choice: ModelChoice {
@@ -639,7 +639,7 @@ mod tests {
         let mut bodies = Vec::new();
         for effort in ["default", "ultra"] {
             let (url, server) = fake_model(vec![verdict()]);
-            let reviewer = ModelStep::new(
+            let reviewer = ModelReviewer::new(
                 &AiConfig {
                     url,
                     choice: ModelChoice {
@@ -674,7 +674,7 @@ mod tests {
     async fn sends_newer_gpt_models_only_the_fields_any_compatible_api_takes() {
         let root = tempfile::tempdir().unwrap();
         let (url, server) = fake_model(vec![verdict()]);
-        let reviewer = ModelStep::new(
+        let reviewer = ModelReviewer::new(
             &AiConfig {
                 url,
                 choice: ModelChoice {
@@ -896,8 +896,8 @@ mod tests {
     }
 
     /// A reviewer that gives up on a request after `request` and on a review after `review`.
-    fn timed_reviewer(url: String, request: Duration, review: Duration) -> ModelStep {
-        ModelStep::with_timeouts(
+    fn timed_reviewer(url: String, request: Duration, review: Duration) -> ModelReviewer {
+        ModelReviewer::with_timeouts(
             &AiConfig {
                 url,
                 choice: ModelChoice {
@@ -1135,7 +1135,7 @@ mod tests {
         let (endpoint, server) = fake_model(redirects);
         let endless = reviewer(endpoint);
         // No key can go in a header with a line break, so the request is never sent.
-        let unsendable = ModelStep::new(
+        let unsendable = ModelReviewer::new(
             &AiConfig {
                 url: "http://127.0.0.1:9/v1".to_string(),
                 choice: ModelChoice {

@@ -4,7 +4,7 @@ use dialoguer::{FuzzySelect, Input, Password};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{api_key_unencrypted, in_the_clear, web_url};
 use fair_witness_core::project::{AiConfig, ApiKey, Project};
-use fair_witness_core::review::{self, ChoiceCheck, ModelStep};
+use fair_witness_core::review::{self, ChoiceCheck, ModelReviewer};
 
 const DEFAULT_URL: &str = "https://aqueduct.ai.datalab.tuwien.ac.at/v1";
 
@@ -85,7 +85,7 @@ pub async fn setup(
     let (ai, line) = loop {
         let (ai, line) = chosen(previous.clone(), url.clone(), model.clone());
         let described = ai.choice.to_string();
-        match ModelStep::new(&ai, api_key.clone())?
+        match ModelReviewer::new(&ai, api_key.clone())?
             .try_choice(&ai.choice)
             .await
         {
