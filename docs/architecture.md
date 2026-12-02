@@ -61,10 +61,9 @@ flowchart LR
 
 `fair-witness replay` opens a `Replay` in [`commands/replay.rs`](../crates/fair-witness/src/commands/replay.rs) and calls `Replay::start` in [`session/replay.rs`](../crates/fair-witness-core/src/session/replay.rs). It has no watcher, no queue and no state. `Replay::open` has `History::open` in [`history.rs`](../crates/fair-witness-core/src/history.rs) run the git binary to clone the repository into a temporary folder and to list the first-parent commits. `Replay::start` spawns a task that takes the commits in order and, for each one:
 
-1. `History::step` makes the work folder hold the commit and turns its diff against the first parent into `Change` values.
-2. The `Filter` drops the paths that `run` also skips. A commit with nothing left gets no set.
-3. The task sends `Event::Changes` with the commit's id and the next set number.
-4. `ReviewLoop::decide` reviews the set to its end, with the waits that `Retries` allows, and sends the verdict. The task checks out the next commit only after that, since a review reads the folder.
+1. `History::step` makes the work folder hold the commit and turns its diff against the first parent into `Change` values. It drops the paths that `Filter` skips. `Filter` reads a folder's `CACHEDIR.TAG` from the disk, so `step` judges what the commit deletes before the checkout, while the folder still holds it, and the rest after.
+2. A commit with nothing left gets no set. Otherwise the task sends `Event::Changes` with the commit's id and the next set number.
+3. `ReviewLoop::decide` reviews the set to its end, with the waits that `Retries` allows, and sends the verdict. The task checks out the next commit only after that, since a review reads the folder.
 
 `ReviewLoop::run` cannot do this. It reviews newer sets while an older failed set waits, and a newer verdict settles older failed sets. Both assume a folder that only moves forward. `decide` shares `review_set` and `Retries` with it, and never uses `FailedSets`, so no failed set is left behind. The binary prints the events with `headless::print_replay`, and the receiver closing after the last set means the replay is done. The task drops the `History` before the events end, and `Replaying::stopped` lets the binary wait for that when a stop comes, so no signal leaves a clone behind.
 

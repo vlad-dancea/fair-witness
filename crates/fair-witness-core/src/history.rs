@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use anyhow::{Context, Result, anyhow, bail};
 use tempfile::TempDir;
 
-use crate::watcher::Change;
+use crate::watcher::{Change, Filter};
 
 /// What git reads as an empty file.
 #[cfg(windows)]
@@ -57,7 +57,8 @@ pub struct Range {
 }
 
 /// A git repository's first-parent history, cloned into a temporary folder of its own, with a
-/// folder that the commits are checked out in.
+/// folder that the commits are checked out in and the rules for which of their paths a review may
+/// see.
 pub(crate) struct History {
     /// Removes the folder that holds `git` and `work` when the history is dropped.
     _temp: TempDir,
@@ -66,6 +67,9 @@ pub(crate) struct History {
     /// Where a commit is checked out. It has no `.git`, so a model that reads it cannot read the
     /// history or the commits to come.
     work: PathBuf,
+    /// The rules that `run` applies, read before the first commit is checked out, so that no
+    /// commit can change which of its own paths a review may read.
+    filter: Filter,
     /// Oldest first.
     commits: Vec<Commit>,
 }
@@ -77,7 +81,7 @@ struct Commit {
     parent: Option<String>,
 }
 
-/// What a commit changed, in the folder that holds the commit.
+/// What a commit changed that a review may see, in the folder that holds the commit.
 pub(crate) struct Step {
     pub(crate) commit: String,
     pub(crate) changes: Vec<Change>,
@@ -90,6 +94,7 @@ impl History {
         let temp = tempfile::tempdir().context("could not make a folder for the history")?;
         let work = temp.path().join("work");
         std::fs::create_dir(&work).context("could not make a folder for the history")?;
+        let filter = Filter::new(&work)?;
         let clone = temp.path().join("git");
         let mut command = git();
         command
@@ -116,6 +121,7 @@ impl History {
             _temp: temp,
             git: clone,
             work,
+            filter,
             commits,
         })
     }
@@ -129,27 +135,80 @@ impl History {
         self.commits.len()
     }
 
+    /// The rules for which paths of `root` a review may see.
+    pub(crate) fn filter(&self) -> &Filter {
+        &self.filter
+    }
+
     /// Makes `root` hold commit number `at`, which is counted from 0 in the order of the history,
     /// and nothing else that git put there before, and lists the changes of the commit against its
-    /// first parent, or against nothing for a root commit, in git's order and before any filter.
+    /// first parent, or against nothing for a root commit, in git's order and without what the
+    /// filter skips.
     pub(crate) fn step(&self, at: usize) -> Result<Step> {
         let commit = &self.commits[at];
-        self.check_out(commit)?;
+        // The folder holds the commit before this one, which is its first parent, except at the
+        // start of a range that begins inside the history.
+        if at == 0
+            && let Some(parent) = &commit.parent
+        {
+            self.check_out(parent)?;
+        }
+        let changes = self.changes(commit)?;
+        // What a commit deletes or moves away is judged while the folder still holds it. The
+        // filter reads a folder's `CACHEDIR.TAG` from the disk, and the checkout takes it away
+        // with the folder, which would make the files of a deleted cache look like research data.
+        let leaves_skipped: Vec<bool> = changes
+            .iter()
+            .map(|change| match change {
+                Change::Deleted(path) | Change::Renamed { from: path, .. } => self.skips(path),
+                Change::Created(_) | Change::Changed(_) => false,
+            })
+            .collect();
+        self.check_out(&commit.id)?;
+        let changes = changes
+            .into_iter()
+            .zip(leaves_skipped)
+            .filter_map(|(change, leaves_skipped)| self.visible(change, leaves_skipped))
+            .collect();
         Ok(Step {
             commit: commit.id.clone(),
-            changes: self.changes(commit)?,
+            changes,
         })
     }
 
-    fn check_out(&self, commit: &Commit) -> Result<()> {
+    fn skips(&self, path: &Path) -> bool {
+        self.filter.skips_relative(path, false)
+    }
+
+    /// The change as a review sees it, which is nothing for a path that the filter skips and a
+    /// creation or a deletion for a rename into or out of one. `leaves_skipped` says whether the
+    /// path that the change deletes or moves away was skipped before the commit, which is judged
+    /// by the folder as it was then, and the path that it creates, changes or moves to is judged
+    /// by the folder now.
+    fn visible(&self, change: Change, leaves_skipped: bool) -> Option<Change> {
+        match change {
+            Change::Deleted(_) => (!leaves_skipped).then_some(change),
+            Change::Renamed { from, to } => match (leaves_skipped, self.skips(&to)) {
+                (false, false) => Some(Change::Renamed { from, to }),
+                (true, false) => Some(Change::Created(to)),
+                (false, true) => Some(Change::Deleted(from)),
+                (true, true) => None,
+            },
+            Change::Created(_) | Change::Changed(_) => {
+                (!self.skips(change.path())).then_some(change)
+            }
+        }
+    }
+
+    fn check_out(&self, id: &str) -> Result<()> {
         let mut checkout = git_in(&self.git);
         checkout
             .arg("--work-tree")
             .arg(&self.work)
             .args(["checkout", "--quiet", "--force", "--detach"])
-            .arg(&commit.id)
+            .arg(id)
             .arg("--");
-        run(&format!("check out commit {}", short(&commit.id)), checkout)?;
+        run(&format!("check out commit {}", short(id)), checkout)?;
         Ok(())
     }
 

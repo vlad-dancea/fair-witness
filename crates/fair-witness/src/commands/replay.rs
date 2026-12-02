@@ -121,7 +121,7 @@ fn start(
     let noun = if commits == 1 { "commit" } else { "commits" };
     Ok(Start {
         heading: format!("Replaying {commits} {noun} of {source}"),
-        replaying: replay.start()?,
+        replaying: replay.start(),
         dmp,
         status,
     })

@@ -129,7 +129,7 @@ Before the events, stderr says `Replaying 12 commits of ~/research/my-project`, 
 - Git finds renames, and counts a file as renamed when at least half of its content matches. Git looks for renames with changed content only in a commit that deletes and creates fewer than about 1,000 files each. A larger commit shows those renames as deletions and creations. It still shows renames of unchanged files as renames.
 - A set names files and never folders. A live set can name a new folder, such as `data`, but a replayed set names the files in it.
 - A commit gets no set, and no number, when none of its changes is one that `run` would report. That holds for an empty commit and for a commit that only changes ignored files, such as `.venv/`. Sets are numbered from 1 in order.
-- A rename into or out of what is ignored is a creation or a deletion, as in a live set. `replay` ignores what [`run` ignores by default](configuration.md#what-is-ignored), including `.fair-witness/`, and reads no `.fair-witness/ignore` from the repository.
+- `replay` ignores what [`run` ignores by default](configuration.md#what-is-ignored), including `.fair-witness/` and folders tagged as caches, and reads no `.fair-witness/ignore` from the repository. A rename into or out of what is ignored is a creation or a deletion, as in a live set. The files of the commit decide what it creates or changes, and the files of the commit before decide what it deletes, so a commit that deletes a cache reports no deletions.
 - A submodule is not a file of the folder, so no set names it.
 - A symlink and a binary file are files like any other.
 - Git LFS files appear as the pointer files that git stores, since `replay` reads no LFS setup.

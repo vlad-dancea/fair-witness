@@ -5,6 +5,7 @@ use super::*;
 use crate::review::{Input, ReviewFuture, Trace};
 use crate::session::fixtures::{Scripted, describe, down, fine, refused};
 use crate::testing::{GitRepo, empty_dmp};
+use crate::watcher::Change;
 
 /// A reviewer that notes what the folder holds when it is asked, and otherwise answers as
 /// `Scripted` does.
@@ -71,7 +72,7 @@ async fn reported(replay: Replay) -> Vec<Event> {
     let Replaying {
         mut records,
         stopped,
-    } = replay.start().unwrap();
+    } = replay.start();
     let mut events = Vec::new();
     while let Some(record) = records.recv().await {
         if !matches!(record.event, Event::Trace { .. }) {
@@ -251,10 +252,7 @@ async fn stops_in_the_middle_of_a_review_and_removes_its_folder_when_nothing_rea
     let Replaying {
         mut records,
         stopped,
-    } = replay
-        .reviewing(empty_dmp(), Arc::new(Hangs))
-        .start()
-        .unwrap();
+    } = replay.reviewing(empty_dmp(), Arc::new(Hangs)).start();
     let first = records.recv().await.unwrap();
     assert!(matches!(first.event, Event::Changes { set: 1, .. }));
     assert!(root.exists());

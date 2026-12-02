@@ -23,7 +23,7 @@ fn renamed(from: &str, to: &str) -> Change {
 }
 
 /// A repository with every kind of commit a replay meets, and the id of each commit on its
-/// first-parent line, oldest first, with the changes it made.
+/// first-parent line, oldest first, with the changes it made that a review may see.
 struct Studied {
     repo: GitRepo,
     line: Vec<(String, Vec<Change>)>,
@@ -46,11 +46,11 @@ fn studied() -> Studied {
     repo.write("notes.txt", "notes\n");
     repo.write(".gitignore", "*.log\n");
     repo.write(".venv/lib.py", "x = 1\n");
+    // The venv is left out, as `run` leaves it out.
     studied.commit(
         "Add the data",
         vec![
             created(".gitignore"),
-            created(".venv/lib.py"),
             created("data/a.csv"),
             created("notes.txt"),
         ],
@@ -71,10 +71,7 @@ fn studied() -> Studied {
     studied.commit("Delete a file", vec![deleted("notes.txt")]);
 
     studied.repo.git(["mv", "data/c.csv", ".venv/c.csv"]);
-    studied.commit(
-        "Move a file into the venv",
-        vec![renamed("data/c.csv", ".venv/c.csv")],
-    );
+    studied.commit("Move a file into the venv", vec![deleted("data/c.csv")]);
 
     let repo = &studied.repo;
     repo.git(["checkout", "--quiet", "-b", "side"]);
@@ -235,4 +232,51 @@ fn writes_nothing_into_the_repository_it_replays() {
     );
     assert_eq!(repo.git(["worktree", "list"]).lines().count(), 1);
     assert_eq!(repo.git(["status", "--porcelain"]), "");
+}
+
+/// What marks a folder as a cache, as the Cache Directory Tagging Specification has it.
+const CACHE_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# A cache.\n";
+
+#[test]
+fn skips_what_a_commit_deletes_from_a_cache_as_the_cache_was_before_it() {
+    let repo = GitRepo::new();
+    let mut line = Vec::new();
+    repo.write("data/a.csv", "id\n");
+    repo.write("cache/CACHEDIR.TAG", CACHE_TAG);
+    repo.write("cache/part.bin", "part");
+    repo.write("cache/other.bin", "other");
+    line.push((
+        repo.commit("Add data and a cache"),
+        vec![created("data/a.csv")],
+    ));
+
+    repo.git(["mv", "cache/part.bin", "data/part.bin"]);
+    line.push((
+        repo.commit("Move a file out of the cache"),
+        vec![created("data/part.bin")],
+    ));
+
+    repo.write("scratch/CACHEDIR.TAG", CACHE_TAG);
+    repo.write("scratch/tmp.bin", "tmp");
+    line.push((repo.commit("Add another cache"), Vec::new()));
+
+    fs::remove_dir_all(repo.path().join("scratch")).unwrap();
+    line.push((repo.commit("Delete the other cache"), Vec::new()));
+
+    // The cache is no cache any more once its tag is gone, but its files went with it.
+    repo.git(["mv", "cache/other.bin", "data/other.bin"]);
+    fs::remove_file(repo.path().join("cache/CACHEDIR.TAG")).unwrap();
+    line.push((
+        repo.commit("Move the last file out and delete the tag"),
+        vec![created("data/other.bin")],
+    ));
+
+    assert_eq!(replayed(&repo, &Range::default()), line);
+    // The first commit of a range is measured against its parent, which then is not checked out
+    // yet, so that its folder has to be, to tell that it held a cache.
+    let range = Range {
+        from: Some(line[2].0.clone()),
+        to: Some(line[3].0.clone()),
+    };
+    assert_eq!(replayed(&repo, &range), line[3..4]);
 }
