@@ -480,51 +480,69 @@ mod tests {
                 failure("503 Service Unavailable", "The model is loading."),
             )
         };
-        let cases: Vec<(Vec<Reply>, &str, &str)> = vec![
-            (
-                (0..=MAX_RETRIES).map(|_| limited()).collect(),
-                "the model test still answered 429 Too Many Requests after 10 retries",
-                "429 Too Many Requests",
-            ),
-            (
-                (0..=MAX_RETRIES).map(|_| unavailable()).collect(),
-                "the model test still answered 503 Service Unavailable after 10 retries",
-                "503 Service Unavailable",
-            ),
-            (
-                (0..MAX_RETRIES)
+        struct Case {
+            replies: Vec<Reply>,
+            error: &'static str,
+            last: &'static str,
+            /// Whether retry `n` follows a 429, which traces it as `RateLimited`.
+            rate_limited: fn(usize) -> bool,
+        }
+        let cases = vec![
+            Case {
+                replies: (0..=MAX_RETRIES).map(|_| limited()).collect(),
+                error: "the model test still answered 429 Too Many Requests after 10 retries",
+                last: "429 Too Many Requests",
+                rate_limited: |_| true,
+            },
+            Case {
+                replies: (0..=MAX_RETRIES).map(|_| unavailable()).collect(),
+                error: "the model test still answered 503 Service Unavailable after 10 retries",
+                last: "503 Service Unavailable",
+                rate_limited: |_| false,
+            },
+            Case {
+                replies: (0..MAX_RETRIES)
                     .map(|_| unavailable())
                     .chain([hang_up()])
                     .collect(),
-                "the model test still failed after 10 retries",
-                "could not reach the API",
-            ),
-            (
-                (0..=MAX_RETRIES)
+                error: "the model test still failed after 10 retries",
+                last: "could not reach the API",
+                rate_limited: |_| false,
+            },
+            Case {
+                replies: (0..=MAX_RETRIES)
                     .map(|i| if i % 2 == 0 { limited() } else { unavailable() })
                     .collect(),
-                "the model test still answered 429 Too Many Requests after 10 retries",
-                "429 Too Many Requests",
-            ),
+                error: "the model test still answered 429 Too Many Requests after 10 retries",
+                last: "429 Too Many Requests",
+                rate_limited: |retry| retry % 2 == 1,
+            },
         ];
 
-        for (replies, expected, last) in cases {
+        for Case {
+            replies,
+            error,
+            last,
+            rate_limited,
+        } in cases
+        {
             let (endpoint, server) = fake_model(replies);
             let (reviewed, traces) = traced(&reviewer(endpoint), root.path(), "{}", &[]).await;
 
-            assert_eq!(reviewed.unwrap_err().to_string(), expected);
+            assert_eq!(reviewed.unwrap_err().to_string(), error);
             assert_eq!(server.join().unwrap().len(), MAX_RETRIES + 1);
-            let retries: Vec<(usize, u64)> = traces
+            let retries: Vec<(usize, u64, bool)> = traces
                 .iter()
                 .filter_map(|trace| match trace {
-                    Trace::RateLimited { retry, wait_ms, .. }
-                    | Trace::Retrying { retry, wait_ms, .. } => Some((*retry, *wait_ms)),
+                    Trace::RateLimited { retry, wait_ms, .. } => Some((*retry, *wait_ms, true)),
+                    Trace::Retrying { retry, wait_ms, .. } => Some((*retry, *wait_ms, false)),
                     _ => None,
                 })
                 .collect();
-            let expected_retries: Vec<(usize, u64)> =
-                (1..=MAX_RETRIES).map(|retry| (retry, 0)).collect();
-            assert_eq!(retries, expected_retries, "{expected}");
+            let expected_retries: Vec<(usize, u64, bool)> = (1..=MAX_RETRIES)
+                .map(|retry| (retry, 0, rate_limited(retry)))
+                .collect();
+            assert_eq!(retries, expected_retries, "{error}");
             assert!(
                 matches!(traces.last(), Some(Trace::Failed(why)) if why.contains(last)),
                 "{traces:?}"
@@ -622,21 +640,48 @@ mod tests {
     #[tokio::test]
     async fn gives_up_on_a_review_that_runs_out_of_time_while_waiting() {
         let root = tempfile::tempdir().unwrap();
-        let waiting = |reply| {
+        let waiting = |reply, retried: fn(&Trace) -> bool| {
             let (url, server) = fake_model(vec![reply]);
-            (url, Some(server))
+            (url, Some(server), retried)
         };
         let cases = [
-            waiting(too_many_requests(Some("2"), "Rate limit exceeded.")),
-            waiting(asking_to_wait(
-                "2",
-                failure("503 Service Unavailable", "The model is loading."),
-            )),
+            waiting(
+                too_many_requests(Some("2"), "Rate limit exceeded."),
+                |trace| {
+                    matches!(
+                        trace,
+                        Trace::RateLimited {
+                            retry: 1,
+                            wait_ms: 2000,
+                            ..
+                        }
+                    )
+                },
+            ),
+            waiting(
+                asking_to_wait(
+                    "2",
+                    failure("503 Service Unavailable", "The model is loading."),
+                ),
+                |trace| {
+                    matches!(
+                        trace,
+                        Trace::Retrying {
+                            retry: 1,
+                            wait_ms: 2000,
+                            ..
+                        }
+                    )
+                },
+            ),
             // No fake server gets a port this low, as one could get a port that was just free.
-            ("http://127.0.0.1:1/v1".to_string(), None),
+            ("http://127.0.0.1:1/v1".to_string(), None, |trace| {
+                matches!(trace, Trace::Retrying { retry: 1, wait_ms: 2000, why, .. }
+                    if why.starts_with("could not reach the API: "))
+            }),
         ];
 
-        for (url, server) in cases {
+        for (url, server, retried) in cases {
             let reviewer = timed_reviewer(url, REQUEST_TIMEOUT, Duration::from_secs(1));
             let asked = Instant::now();
             let (reviewed, traces) = traced(&reviewer, root.path(), "{}", &[]).await;
@@ -649,22 +694,7 @@ mod tests {
                 asked.elapsed()
             );
             assert!(
-                matches!(
-                    traces.as_slice(),
-                    [
-                        ..,
-                        Trace::Retrying {
-                            retry: 1,
-                            wait_ms: 2000,
-                            ..
-                        } | Trace::RateLimited {
-                            retry: 1,
-                            wait_ms: 2000,
-                            ..
-                        },
-                        Trace::Failed(_)
-                    ]
-                ),
+                matches!(traces.as_slice(), [.., last_retry, Trace::Failed(_)] if retried(last_retry)),
                 "{traces:?}"
             );
             assert_eq!(traces.last(), Some(&Trace::Failed(e.to_string())));
