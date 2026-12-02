@@ -808,6 +808,19 @@ mod tests {
         assert!(!matches!(next, Ok(Some(Err(WatchError::Gone)))), "{next:?}");
     }
 
+    /// The watcher keeps a sender of its own, so that it can start the debouncer again, and the
+    /// channel stays open when the debouncer stops.
+    #[tokio::test]
+    async fn keeps_waiting_for_events_once_its_debouncer_has_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let mut watcher = watch(root.path());
+        watcher.debouncer = None;
+
+        let next = tokio::time::timeout(QUIET, watcher.next()).await;
+
+        assert!(next.is_err(), "{next:?}");
+    }
+
     #[tokio::test]
     async fn looks_through_the_folder_again_when_the_system_dropped_events() {
         let root = tempfile::tempdir().unwrap();
