@@ -8,7 +8,7 @@ mise run dev -- setup   # run fair-witness from source
 mise run format         # format the sources
 mise run test           # run the tests
 mise run scenarios      # run the scripted researcher sessions in scenarios/edge-cases/ and scenarios/realistic/
-mise run check          # everything CI checks: formatting, clippy, the core's dependencies, tests, scenarios
+mise run check          # everything CI checks: formatting, clippy, the core's dependencies, tests, documentation links, scenarios, release.yml matches dist
 ```
 
 ## The crates
