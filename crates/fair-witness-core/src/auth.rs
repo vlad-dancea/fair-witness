@@ -7,7 +7,7 @@ use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::net::{self, in_the_clear, may_go_away, retry_after};
+use crate::net::{self, SecretUrl, may_go_away, retry_after};
 
 /// How logging in to DAMAP tells the person in front of the screen how it goes.
 pub trait Notices: Sync {
@@ -146,14 +146,18 @@ fn unencrypted(url: &str) -> String {
     )
 }
 
+fn for_login(url: &str) -> Result<SecretUrl<String>> {
+    SecretUrl::named(url).map_err(|_| anyhow!(unencrypted(url)))
+}
+
 /// Posts `form` to `endpoint` of the login server, and fails when it could not be reached.
 async fn post(
     http: &Client,
-    endpoint: &str,
+    endpoint: &SecretUrl<String>,
     form: &[(&str, &str)],
 ) -> Result<Result<Response, Refusal>> {
     let response = http
-        .post(endpoint)
+        .post(endpoint.as_str())
         .form(form)
         .send()
         .await
@@ -200,8 +204,8 @@ pub struct Oidc {
     token_http: Client,
     client_id: String,
     scope: String,
-    token_endpoint: String,
-    device_endpoint: Option<String>,
+    token_endpoint: SecretUrl<String>,
+    device_endpoint: Option<SecretUrl<String>>,
     revocation_endpoint: Option<String>,
 }
 
@@ -209,14 +213,12 @@ impl Oidc {
     pub async fn discover(issuer: &str, client_id: &str, scope: &str) -> Result<Self> {
         // The issuer is asked where to log in, so an answer read and changed along the way could
         // send the login anywhere.
-        if in_the_clear(issuer) {
-            bail!(unencrypted(issuer));
-        }
+        let issuer_url = for_login(issuer)?;
         let url = format!(
             "{}/.well-known/openid-configuration",
             issuer.trim_end_matches('/')
         );
-        let discovery: Discovery = net::client(issuer, TIMEOUT)?
+        let discovery: Discovery = net::client(&issuer_url, TIMEOUT)?
             .get(&url)
             .send()
             .await
@@ -225,24 +227,19 @@ impl Oidc {
             .json()
             .await
             .with_context(|| format!("unexpected OpenID configuration at {url}"))?;
-        let endpoints = [
-            Some(&discovery.token_endpoint),
-            discovery.device_authorization_endpoint.as_ref(),
-        ];
-        if let Some(endpoint) = endpoints
-            .into_iter()
-            .flatten()
-            .find(|url| in_the_clear(url))
-        {
-            bail!(unencrypted(endpoint));
-        }
+        let token_endpoint = for_login(&discovery.token_endpoint)?;
+        let device_endpoint = discovery
+            .device_authorization_endpoint
+            .as_deref()
+            .map(for_login)
+            .transpose()?;
         Ok(Self {
             issuer: issuer.to_string(),
-            token_http: net::client(&discovery.token_endpoint, TIMEOUT)?,
+            token_http: net::client(&token_endpoint, TIMEOUT)?,
             client_id: client_id.to_string(),
             scope: scope.to_string(),
-            token_endpoint: discovery.token_endpoint,
-            device_endpoint: discovery.device_authorization_endpoint,
+            token_endpoint,
+            device_endpoint,
             revocation_endpoint: discovery.revocation_endpoint,
         })
     }
@@ -274,9 +271,7 @@ impl Oidc {
             bail!("the login server names no endpoint to end a session at");
         };
         // Checked here rather than in `discover`, so that it stops only logging out.
-        if in_the_clear(endpoint) {
-            bail!(unencrypted(endpoint));
-        }
+        let endpoint = for_login(endpoint)?;
         let form = [
             ("client_id", self.client_id.as_str()),
             ("token", refresh_token),
@@ -284,7 +279,7 @@ impl Oidc {
         ];
         // The login server answers 200 also for a token that has already expired, so any success
         // means the session is over.
-        match post(&net::client(endpoint, TIMEOUT)?, endpoint, &form).await? {
+        match post(&net::client(&endpoint, TIMEOUT)?, &endpoint, &form).await? {
             Ok(_) => Ok(()),
             Err(e) => bail!("{e}"),
         }
@@ -311,14 +306,14 @@ impl Oidc {
 
     async fn start_device_flow(
         &self,
-        endpoint: &str,
+        endpoint: &SecretUrl<String>,
     ) -> Result<Result<DeviceAuthorization, Refusal>> {
         let form = [
             ("client_id", self.client_id.as_str()),
             ("scope", self.scope.as_str()),
         ];
         match post(&net::client(endpoint, TIMEOUT)?, endpoint, &form).await? {
-            Ok(response) => Ok(Ok(read(endpoint, response).await?)),
+            Ok(response) => Ok(Ok(read(endpoint.as_str(), response).await?)),
             Err(refusal) => Ok(Err(refusal)),
         }
     }
@@ -333,10 +328,8 @@ impl Oidc {
             .as_deref()
             .unwrap_or(&authorization.verification_uri);
         // The browser would ask for the password there.
-        if in_the_clear(link) {
-            bail!(unencrypted(link));
-        }
-        prompts.confirm_code(link, &authorization.user_code);
+        let link = for_login(link)?;
+        prompts.confirm_code(link.as_str(), &authorization.user_code);
 
         let deadline = Instant::now() + Duration::from_secs(authorization.expires_in);
         let mut interval = Duration::from_secs(authorization.interval.unwrap_or(5));
@@ -412,7 +405,7 @@ impl Oidc {
             "the login server answered a token request"
         );
         match answer {
-            Ok(response) => Ok(Ok(read(&self.token_endpoint, response).await?)),
+            Ok(response) => Ok(Ok(read(self.token_endpoint.as_str(), response).await?)),
             Err(refusal) => Ok(Err(refusal)),
         }
     }
@@ -533,13 +526,14 @@ mod tests {
 
     /// The login server at `url`, with all its endpoints there.
     fn login_server(url: &str) -> Oidc {
+        let endpoint = |path: &str| SecretUrl::named(&format!("{url}/{path}")).unwrap();
         Oidc {
             issuer: url.to_string(),
-            token_http: net::client(url, TIMEOUT).unwrap(),
+            token_http: net::client(&endpoint("token"), TIMEOUT).unwrap(),
             client_id: "damap".to_string(),
             scope: "openid".to_string(),
-            token_endpoint: format!("{url}/token"),
-            device_endpoint: Some(format!("{url}/device")),
+            token_endpoint: endpoint("token"),
+            device_endpoint: Some(endpoint("device")),
             revocation_endpoint: Some(format!("{url}/revoke")),
         }
     }

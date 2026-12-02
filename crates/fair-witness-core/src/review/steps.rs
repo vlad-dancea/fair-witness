@@ -90,9 +90,8 @@ mod tests {
 
     use super::*;
     use crate::model::{Effort, ModelChoice};
-    use crate::project::AiConfig;
     use crate::review::ModelStep;
-    use crate::testing::{Reply, fake_model, tool_call};
+    use crate::testing::{Reply, api, fake_model, tool_call};
 
     /// A step that gives the same outcome for every change set.
     struct Fixed(fn() -> StepOutcome);
@@ -104,14 +103,11 @@ mod tests {
     }
 
     fn model(url: String) -> Arc<dyn Step> {
-        let config = AiConfig {
-            url,
-            choice: ModelChoice {
-                model: "test".to_string(),
-                effort: Effort::default(),
-            },
+        let choice = ModelChoice {
+            model: "test".to_string(),
+            effort: Effort::default(),
         };
-        Arc::new(ModelStep::new(&config, None).unwrap())
+        Arc::new(ModelStep::new(&api(&url, None), choice).unwrap())
     }
 
     fn verdict() -> Verdict {
