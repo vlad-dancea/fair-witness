@@ -1,12 +1,13 @@
 //! The model that `run` and `replay` check changes with: its flags, the API and key they name and
 //! the check that the API takes the model.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{InTheClear, WebUrl, api_key_unencrypted};
-use fair_witness_core::project::{AiConfig, Config, Project};
+use fair_witness_core::project::{AiConfig, ApiKey};
 use fair_witness_core::review::{Api, ChoiceCheck, ModelReviewer};
 use fair_witness_core::session::RETRY_WAITS;
 
@@ -74,10 +75,34 @@ pub(super) struct Ai {
     pub(super) key_not_sent: Option<String>,
 }
 
-/// Asks the API once whether it takes the model and effort, so that a choice it refuses stops
-/// `run` or `replay` at once instead of failing every review. When the check cannot tell, the
+/// The reviewer for the model that `ai` chose, once the API has said that it takes the model and
+/// effort, unless `skip_check`, and the lines to tell the user when the check could not tell.
+/// A choice that the API refuses stops `run` or `replay` at once instead of failing every review.
+pub(super) async fn model_reviewer(
+    ai: &Ai,
+    skip_check: bool,
+) -> Result<(Arc<ModelReviewer>, Vec<String>)> {
+    let reviewer = Arc::new(ModelReviewer::new(&ai.api, ai.config.choice.clone())?);
+    if skip_check {
+        return Ok((reviewer, Vec::new()));
+    }
+    let warning = check_model(&reviewer, &ai.config.url).await.map_err(|e| {
+        // Why the saved API key is not sent, if it is not, is why an API that needs one refuses.
+        let why = ai.key_not_sent.as_ref().map(|line| format!("\n{line}"));
+        anyhow!("{e:#}{}", why.unwrap_or_default())
+    })?;
+    // The screen draws each header line as one, and these errors can span several.
+    let lines = warning
+        .iter()
+        .flat_map(|warning| warning.lines())
+        .map(str::to_string)
+        .collect();
+    Ok((reviewer, lines))
+}
+
+/// Asks the API once whether it takes the model and effort. When the check cannot tell, the
 /// command still starts, with the warning it gives back.
-pub(super) async fn check_model(reviewer: &ModelReviewer, url: &str) -> Result<Option<String>> {
+async fn check_model(reviewer: &ModelReviewer, url: &str) -> Result<Option<String>> {
     let choice = reviewer.choice();
     let described = choice.to_string();
     match reviewer.try_choice(&choice).await {
@@ -98,13 +123,13 @@ pub(super) async fn check_model(reviewer: &ModelReviewer, url: &str) -> Result<O
 }
 
 /// The model to check with and its API key, from the flags and, for a command with a project, what
-/// `setup` saved.
+/// `setup` saved. `saved_key` reads the saved key and is called only once an API is chosen, since
+/// reading the credentials of an earlier version rewrites them.
 pub(super) fn ai(
-    project: Option<&Project>,
-    config: Option<&Config>,
+    saved: Option<&AiConfig>,
+    saved_key: impl FnOnce() -> Result<Option<ApiKey>>,
     args: &AiArgs,
 ) -> Result<Option<Ai>> {
-    let saved = config.and_then(|config| config.ai.as_ref());
     let url = match &args.ai_url {
         Some(url) => WebUrl::parse(url)?,
         None => match saved {
@@ -128,11 +153,7 @@ pub(super) fn ai(
             .unwrap_or_default(),
     };
     let mut key_not_sent = None;
-    let saved_key = match project {
-        Some(project) => project.credentials()?.ai,
-        None => None,
-    };
-    let api_key = match (&args.api_key, saved_key) {
+    let api_key = match (&args.api_key, saved_key()?) {
         (Some(key), _) => Some(key.clone()),
         (None, Some(saved)) => match saved.for_api(&url) {
             Some(key) => Some(key.to_string()),
@@ -174,7 +195,7 @@ pub(super) fn ai(
 
 #[cfg(test)]
 mod tests {
-    use fair_witness_core::project::{ApiKey, Credentials, DamapConfig};
+    use fair_witness_core::project::{Credentials, Project};
 
     use super::*;
 
@@ -191,23 +212,15 @@ mod tests {
 
     #[test]
     fn takes_the_effort_from_the_flag_before_the_saved_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let project = Project::new(dir.path().to_path_buf());
-        let config = Config {
-            damap: DamapConfig {
-                frontend_url: "https://damap.example.org".to_string(),
-                dmp_id: None,
+        let saved = AiConfig {
+            url: "https://api.example.org/v1".to_string(),
+            choice: ModelChoice {
+                model: "small".to_string(),
+                effort: "low".parse().unwrap(),
             },
-            ai: Some(AiConfig {
-                url: "https://api.example.org/v1".to_string(),
-                choice: ModelChoice {
-                    model: "small".to_string(),
-                    effort: "low".parse().unwrap(),
-                },
-            }),
         };
         let effort = |args: AiArgs| {
-            let ai = ai(Some(&project), Some(&config), &args).unwrap().unwrap();
+            let ai = ai(Some(&saved), || Ok(None), &args).unwrap().unwrap();
             ai.config.choice.effort.name().to_string()
         };
 
@@ -238,24 +251,20 @@ mod tests {
             })
             .unwrap();
         let found = |saved: &str, given: &str| {
-            let config = Config {
-                damap: DamapConfig {
-                    frontend_url: "https://damap.example.org".to_string(),
-                    dmp_id: None,
+            let config = AiConfig {
+                url: saved.to_string(),
+                choice: ModelChoice {
+                    model: "small".to_string(),
+                    effort: "low".parse().unwrap(),
                 },
-                ai: Some(AiConfig {
-                    url: saved.to_string(),
-                    choice: ModelChoice {
-                        model: "small".to_string(),
-                        effort: "low".parse().unwrap(),
-                    },
-                }),
             };
             let args = AiArgs {
                 ai_url: Some(given.to_string()),
                 ..args(None, None)
             };
-            let ai = ai(Some(&project), Some(&config), &args).unwrap().unwrap();
+            let ai = ai(Some(&config), || Ok(project.credentials()?.ai), &args)
+                .unwrap()
+                .unwrap();
             (
                 ai.config.url,
                 ai.config.choice.model,

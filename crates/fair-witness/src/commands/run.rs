@@ -2,18 +2,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use fair_witness_core::damap::Login;
 use fair_witness_core::dmp::{DamapDmp, Dmp, DmpSource, FileDmp};
 use fair_witness_core::project::{Config, NOT_SET_UP, Project};
-use fair_witness_core::review::ModelReviewer;
 use fair_witness_core::session::{Record, Session};
 use fair_witness_core::state::StateKeeper;
 use fair_witness_core::watcher::DEBOUNCE;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::Failure;
-use super::ai::{Ai, AiArgs, ai, check_model};
+use super::ai::{Ai, AiArgs, ai, model_reviewer};
 use crate::headless::{self, Closing, ErrorOutput};
 use crate::model_settings::ModelSettings;
 use crate::prompts::TerminalPrompts;
@@ -84,7 +83,7 @@ struct Checking {
     reviewing: Reviewing,
     dmp_source: Arc<dyn DmpSource>,
     /// Why the API could not say whether it takes the model, if it could not.
-    unchecked: Option<String>,
+    unchecked: Vec<String>,
 }
 
 pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
@@ -129,7 +128,8 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     if config.is_none() && args.dmp_file.is_none() {
         bail!(NOT_SET_UP);
     }
-    let ai = ai(Some(&project), config.as_ref(), &args.ai)?;
+    let saved = config.as_ref().and_then(|config| config.ai.as_ref());
+    let ai = ai(saved, || Ok(project.credentials()?.ai), &args.ai)?;
 
     // A folder that never ran `setup` gets neither a log nor a saved state, since `run` writes
     // nothing into it.
@@ -216,18 +216,8 @@ async fn checking(
     ai: &Ai,
     args: &Args,
 ) -> Result<Checking> {
-    let reviewer = Arc::new(ModelReviewer::new(&ai.api, ai.config.choice.clone())?);
     // Before the DMP, so that a refusal comes before any DAMAP login.
-    let unchecked = if args.ai.skip_model_check {
-        None
-    } else {
-        check_model(&reviewer, &ai.config.url).await.map_err(|e| {
-            // Why the saved API key is not sent, if it is not, is why an API that needs one
-            // refuses.
-            let why = ai.key_not_sent.as_ref().map(|line| format!("\n{line}"));
-            anyhow!("{e:#}{}", why.unwrap_or_default())
-        })?
-    };
+    let (reviewer, unchecked) = model_reviewer(ai, args.ai.skip_model_check).await?;
     let (dmp, dmp_source): (Dmp, Arc<dyn DmpSource>) = match source {
         Source::File(file) => {
             let file = FileDmp::new(here, &file);
@@ -259,15 +249,8 @@ async fn checking(
 fn status(ai: Option<&Ai>, checking: Option<&Checking>) -> Vec<String> {
     let key_not_sent = ai.into_iter().filter_map(|ai| ai.key_not_sent.clone());
     match (ai, checking) {
-        // The screen draws each header line as one, and these errors can span several.
         (_, Some(checking)) => key_not_sent
-            .chain(
-                checking
-                    .unchecked
-                    .iter()
-                    .flat_map(|warning| warning.lines())
-                    .map(str::to_string),
-            )
+            .chain(checking.unchecked.iter().cloned())
             .collect(),
         (Some(_), None) => key_not_sent
             .chain([

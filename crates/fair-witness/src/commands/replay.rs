@@ -7,7 +7,7 @@ use fair_witness_core::review::ModelReviewer;
 use fair_witness_core::session::{Range, Replay, Replaying};
 
 use super::Failure;
-use super::ai::{Ai, AiArgs, ai, check_model};
+use super::ai::{AiArgs, ai, model_reviewer};
 use crate::headless::{self, Closing};
 
 #[derive(clap::Args)]
@@ -120,7 +120,7 @@ struct Checking {
 /// Checks that the API takes the model and reads the DMP, which a replay that checks changes
 /// needs, or gives `None` for a replay that lists the change sets only.
 async fn checking(here: &Path, args: &Args) -> Result<Option<Checking>> {
-    let Some(Ai { config, api, .. }) = ai(None, None, &args.ai)? else {
+    let Some(ai) = ai(None, || Ok(None), &args.ai)? else {
         if args.dmp_file.is_some() {
             bail!(
                 "--dmp-file needs a model to check with; pass --ai-url and --model, or leave out \
@@ -137,20 +137,11 @@ async fn checking(here: &Path, args: &Args) -> Result<Option<Checking>> {
     };
     let file = FileDmp::new(here, dmp_file);
     let dmp = file.read()?;
-    let reviewer = Arc::new(ModelReviewer::new(&api, config.choice)?);
-    let unchecked = if args.ai.skip_model_check {
-        None
-    } else {
-        check_model(&reviewer, &config.url).await?
-    };
+    let (reviewer, unchecked) = model_reviewer(&ai, args.ai.skip_model_check).await?;
     Ok(Some(Checking {
         dmp,
         file,
         reviewer,
-        unchecked: unchecked
-            .iter()
-            .flat_map(|warning| warning.lines())
-            .map(str::to_string)
-            .collect(),
+        unchecked,
     }))
 }
