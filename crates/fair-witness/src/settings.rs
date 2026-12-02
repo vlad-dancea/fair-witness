@@ -3,14 +3,13 @@ use std::sync::Arc;
 use anyhow::Result;
 use fair_witness_core::model::ModelChoice;
 use fair_witness_core::project::Project;
-use fair_witness_core::review::ModelStep;
+use fair_witness_core::review::{Api, ModelStep};
 
 /// The model `run` reviews with, which the model panel can change while it watches.
 pub struct ModelSettings {
     pub project: Project,
     pub reviewer: Arc<ModelStep>,
-    pub url: String,
-    pub api_key: Option<String>,
+    pub api: Api,
 }
 
 impl ModelSettings {
@@ -18,7 +17,8 @@ impl ModelSettings {
     /// can fail after the choice is in use.
     pub fn apply(&self, choice: ModelChoice) -> Result<()> {
         self.reviewer.set_choice(choice.clone());
-        self.project.save_model_choice(&self.url, &choice)
+        self.project
+            .save_model_choice(self.api.url().as_str(), &choice)
     }
 }
 
@@ -26,6 +26,7 @@ impl ModelSettings {
 mod tests {
     use fair_witness_core::model::Effort;
     use fair_witness_core::project::{AiConfig, Config, DamapConfig};
+    use fair_witness_core::testing::api;
 
     use super::*;
 
@@ -50,15 +51,11 @@ mod tests {
             })
             .unwrap();
         // As with --ai-url.
-        let other = AiConfig {
-            url: "http://localhost:11434/v1".to_string(),
-            choice: small,
-        };
+        let other = api("http://localhost:11434/v1", None);
         let settings = ModelSettings {
             project: project.clone(),
-            reviewer: Arc::new(ModelStep::new(&other, None).unwrap()),
-            url: other.url.clone(),
-            api_key: None,
+            reviewer: Arc::new(ModelStep::new(&other, small).unwrap()),
+            api: other,
         };
         let large = ModelChoice {
             model: "large".to_string(),
