@@ -3,21 +3,20 @@
 use std::fmt::Write;
 
 use crate::report::{Accuracy, Refused, RunOutcome, SetOutcome};
+use crate::run::Mode;
 
 /// Names the run of a scenario. `one_each` says that each scenario ran once.
-pub fn label(outcome: &RunOutcome, fake: bool, one_each: bool) -> String {
-    if fake && one_each {
-        outcome.name.clone()
-    } else if fake {
-        format!("{}, run {}", outcome.name, outcome.repeat)
-    } else {
-        format!(
+pub fn label(outcome: &RunOutcome, mode: Mode, one_each: bool) -> String {
+    match mode {
+        Mode::Fake if one_each => outcome.name.clone(),
+        Mode::Fake => format!("{}, run {}", outcome.name, outcome.repeat),
+        Mode::Real => format!(
             "{}, {} {}, run {}",
             outcome.name,
             outcome.model,
             outcome.effort.name(),
             outcome.repeat
-        )
+        ),
     }
 }
 
@@ -25,7 +24,7 @@ pub fn label(outcome: &RunOutcome, fake: bool, one_each: bool) -> String {
 pub fn passed(outcomes: &[RunOutcome], one_each: bool) -> String {
     let labels: Vec<String> = outcomes
         .iter()
-        .map(|outcome| label(outcome, true, one_each))
+        .map(|outcome| label(outcome, Mode::Fake, one_each))
         .collect();
     let width = labels
         .iter()
@@ -299,10 +298,10 @@ pub fn refused(refused: &[Refused]) -> String {
 }
 
 /// What went wrong in each run that did not go as expected.
-pub fn problems(outcomes: &[RunOutcome], fake: bool, one_each: bool) -> String {
+pub fn problems(outcomes: &[RunOutcome], mode: Mode, one_each: bool) -> String {
     let mut text = String::new();
     for outcome in outcomes.iter().filter(|outcome| !outcome.passed) {
-        let _ = writeln!(text, "\n{}:", label(outcome, fake, one_each));
+        let _ = writeln!(text, "\n{}:", label(outcome, mode, one_each));
         for problem in &outcome.problems {
             let _ = writeln!(text, "  {}", indent(problem));
         }
