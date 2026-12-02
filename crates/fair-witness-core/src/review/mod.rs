@@ -2,6 +2,7 @@ mod agent;
 mod prompt;
 mod provider;
 mod reviewer;
+pub mod secret;
 mod tools;
 
 use serde::{Deserialize, Serialize};
