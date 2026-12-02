@@ -16,8 +16,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::Failure;
 use crate::headless::{self, ErrorOutput};
-use crate::settings::ModelSettings;
-use crate::terminal::TerminalPrompts;
+use crate::model_settings::ModelSettings;
+use crate::prompts::TerminalPrompts;
 use crate::{diagnostics, tui};
 
 #[derive(clap::Args)]
