@@ -6,7 +6,9 @@ use jiff::tz::TimeZone;
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use serde_json::Value;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
+
+use super::wrap::wrap;
 
 /// Oldest entries go first once the pane holds this many, so a long session
 /// does not slow down drawing.
@@ -75,33 +77,35 @@ struct Call {
     result: Option<String>,
 }
 
-/// A logical line of text; wrapped to the pane when drawn, with continuation
-/// lines indented under the text, past `key`.
 struct BodyLine {
-    key: Option<String>,
-    key_style: Style,
-    text: String,
-    style: Style,
+    line: Line<'static>,
+    indent: usize,
 }
 
 impl BodyLine {
     fn new(text: impl Into<String>, style: Style) -> Self {
+        let text = text.into();
         Self {
-            key: None,
-            key_style: Style::new(),
-            text: text.into(),
-            style,
+            indent: indentation(&text),
+            line: Line::from(Span::styled(text, style)),
         }
     }
 
     fn keyed(key: &str, text: impl Into<String>) -> Self {
+        Self::headed(format!("{key}: "), Style::new().bold(), text)
+    }
+
+    fn headed(head: String, head_style: Style, text: impl Into<String>) -> Self {
+        let text = text.into();
         Self {
-            key: Some(format!("{key}: ")),
-            key_style: Style::new().bold(),
-            text: text.into(),
-            style: Style::new(),
+            indent: head.width() + indentation(&text),
+            line: Line::from(vec![Span::styled(head, head_style), Span::raw(text)]),
         }
     }
+}
+
+fn indentation(text: &str) -> usize {
+    text.len() - text.trim_start().len()
 }
 
 /// The debug pane: what each review sent to the AI and what came back.
@@ -474,12 +478,7 @@ fn render_call(call: &Call, width: usize, collapsed: bool, lines: &mut Vec<Line<
         },
         _ => None,
     };
-    let head = BodyLine {
-        key: Some(name),
-        key_style: name_style,
-        text: inline.clone().unwrap_or_default(),
-        style: Style::new(),
-    };
+    let head = BodyLine::headed(name, name_style, inline.clone().unwrap_or_default());
     push_body(lines, &indent, &[head], width);
     if inline.is_none() {
         let arguments = [Span::raw(INDENT), Span::raw("  ")];
@@ -528,16 +527,10 @@ fn verdict_box(verdict: &Verdict, width: usize, lines: &mut Vec<Line<'static>>) 
     }
     body.push(BodyLine::new(&verdict.explanation, Style::new()));
     for body_line in &body {
-        for (i, piece) in wrap(body_line, inner).into_iter().enumerate() {
-            let pad = inner.saturating_sub(piece.width());
+        for row in wrap(&body_line.line, inner, body_line.indent) {
+            let pad = inner.saturating_sub(row.width());
             let mut spans = vec![Span::raw(INDENT), Span::styled("│ ", border)];
-            match &body_line.key {
-                Some(key) if i == 0 => {
-                    spans.push(Span::styled(key.clone(), body_line.key_style));
-                    spans.push(Span::raw(piece[key.len()..].to_string()));
-                }
-                _ => spans.push(Span::raw(piece)),
-            }
+            spans.extend(row.spans);
             spans.push(Span::raw(" ".repeat(pad)));
             spans.push(Span::styled(" │", border));
             lines.push(Line::from(spans));
@@ -591,18 +584,9 @@ fn push_body(
     let prefix_width: usize = prefix.iter().map(Span::width).sum();
     let room = width.saturating_sub(prefix_width).max(10);
     for body_line in body {
-        for (i, piece) in wrap(body_line, room).into_iter().enumerate() {
+        for row in wrap(&body_line.line, room, body_line.indent) {
             let mut spans = prefix.to_vec();
-            match &body_line.key {
-                Some(key) if i == 0 && piece.starts_with(key.as_str()) => {
-                    spans.push(Span::styled(key.clone(), body_line.key_style));
-                    spans.push(Span::styled(
-                        piece[key.len()..].to_string(),
-                        body_line.style,
-                    ));
-                }
-                _ => spans.push(Span::styled(piece, body_line.style)),
-            }
+            spans.extend(row.spans);
             lines.push(Line::from(spans));
         }
     }
@@ -690,64 +674,6 @@ fn argument_lines(arguments: &Value) -> Vec<BodyLine> {
     lines
 }
 
-/// Wraps at spaces where it can, mid-word where it must; continuation lines
-/// are indented like the start of the text, after the key if there is one.
-fn wrap(line: &BodyLine, width: usize) -> Vec<String> {
-    let key = line.key.as_deref().unwrap_or_default();
-    let leading = line.text.len() - line.text.trim_start().len();
-    let mut wrapper = Wrapper {
-        width,
-        indent: (key.width() + leading).min(width / 2),
-        pieces: Vec::new(),
-        current: String::new(),
-        current_width: 0,
-    };
-    let mut word = String::new();
-    for c in key.chars().chain(line.text.chars()) {
-        if c == ' ' && !word.trim().is_empty() {
-            wrapper.push_word(&word);
-            word.clear();
-        }
-        word.push(c);
-    }
-    wrapper.push_word(&word);
-    wrapper.pieces.push(wrapper.current);
-    wrapper.pieces
-}
-
-struct Wrapper {
-    width: usize,
-    indent: usize,
-    pieces: Vec<String>,
-    current: String,
-    current_width: usize,
-}
-
-impl Wrapper {
-    /// `word` comes with the spaces before it, dropped if it starts a line.
-    fn push_word(&mut self, mut word: &str) {
-        let word_width: usize = word.chars().map(|c| c.width().unwrap_or(0)).sum();
-        if self.current_width + word_width > self.width && !self.current.trim().is_empty() {
-            self.break_line();
-            word = word.trim_start();
-        }
-        for c in word.chars() {
-            let c_width = c.width().unwrap_or(0);
-            if self.current_width + c_width > self.width && self.current_width > self.indent {
-                self.break_line();
-            }
-            self.current.push(c);
-            self.current_width += c_width;
-        }
-    }
-
-    fn break_line(&mut self) {
-        let done = std::mem::replace(&mut self.current, " ".repeat(self.indent));
-        self.pieces.push(done.trim_end().to_string());
-        self.current_width = self.indent;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -763,10 +689,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    fn wrapped(text: &str, width: usize) -> Vec<String> {
-        wrap(&BodyLine::new(text, Style::new()), width)
-    }
 
     fn texts(pane: &mut DebugPane, width: u16) -> Vec<String> {
         pane.lines(width)
@@ -1070,26 +992,5 @@ mod tests {
         live.toggle_collapsed();
         replayed.toggle_collapsed();
         assert_eq!(replayed.lines(100), live.lines(100));
-    }
-
-    #[test]
-    fn wraps_under_the_start_of_the_text() {
-        assert_eq!(
-            wrapped("  one two three four", 10),
-            ["  one two", "  three", "  four"]
-        );
-        let keyed = BodyLine::keyed("path", "a b c d e");
-        assert_eq!(wrap(&keyed, 14), ["path: a b c d", "      e"]);
-    }
-
-    #[test]
-    fn breaks_words_longer_than_a_line() {
-        assert_eq!(wrapped("abcdefghij", 4), ["abcd", "efgh", "ij"]);
-    }
-
-    #[test]
-    fn keeps_short_lines_and_blank_lines() {
-        assert_eq!(wrapped("short", 10), ["short"]);
-        assert_eq!(wrapped("", 10), [""]);
     }
 }

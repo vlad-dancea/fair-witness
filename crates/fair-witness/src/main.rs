@@ -1,10 +1,10 @@
 mod commands;
 mod diagnostics;
 mod headless;
+mod model_settings;
 mod notifications;
-mod settings;
+mod prompts;
 mod setup;
-mod terminal;
 mod tui;
 
 fn main() {
