@@ -18,7 +18,8 @@ lists by name live next to the code. Leave them alone and never commit them.
 - mise owns the Rust toolchain and the tasks. Use `mise run check`, `mise run test`,
   `mise run format` and `mise run dev -- <arguments>` at the repository root.
 - Run `mise run check` after changing the code, the tool pins or a workflow. It runs rustfmt,
-  clippy with every warning as an error, the tests and the scenarios. Name the changes that no
+  clippy with every warning as an error, the tests and the scenarios, then `check:names` for the
+  earlier project name and `check:commits` for the commit rules below. Name the changes that no
   check covers.
 - `fair-witness setup` asks questions and opens a browser to log in, and `fair-witness run` draws
   a full-screen terminal interface. Neither works without a terminal, so prove behavior with
