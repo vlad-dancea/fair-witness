@@ -186,6 +186,25 @@ fn never_touches_the_git_files_of_the_caller() {
 }
 
 #[test]
+fn names_the_environment_variables_that_chose_a_model_when_no_dmp_file_goes_with_it() {
+    let (repo, _) = three_commits();
+    let nowhere = tempfile::tempdir().unwrap();
+    let env = [
+        ("FAIR_WITNESS_AI_URL", "http://127.0.0.1:9/v1"),
+        ("FAIR_WITNESS_MODEL", "test"),
+    ];
+
+    let mut run = Run::replay(nowhere.path(), &[path(repo.path())], &env);
+
+    assert_eq!(run.exit_code(), Some(2));
+    assert_eq!(
+        run.stderr_until("error:").pop().unwrap(),
+        "error: a model needs a DMP to check against. Pass --dmp-file. To list the change sets \
+         only, leave out --ai-url and --model and unset FAIR_WITNESS_AI_URL and FAIR_WITNESS_MODEL"
+    );
+}
+
+#[test]
 fn exits_with_2_when_it_cannot_start() {
     let (repo, _) = three_commits();
     let (root, dmp_file) = unset_folder_with_a_dmp();
@@ -206,8 +225,9 @@ fn exits_with_2_when_it_cannot_start() {
         ),
         (
             &[repo_path, "--dmp-file", &dmp_file],
-            "error: --dmp-file needs a model to check with; pass --ai-url and --model, or leave \
-             out --dmp-file to list the change sets only"
+            "error: --dmp-file needs a model to check with. Pass --ai-url and --model, or set \
+             FAIR_WITNESS_AI_URL and FAIR_WITNESS_MODEL. To list the change sets only, leave out \
+             --dmp-file"
                 .to_string(),
         ),
         (
@@ -218,8 +238,9 @@ fn exits_with_2_when_it_cannot_start() {
                 "--model",
                 "test",
             ],
-            "error: a model needs a DMP to check against; pass --dmp-file, or leave out --ai-url \
-             and --model to list the change sets only"
+            "error: a model needs a DMP to check against. Pass --dmp-file. To list the change sets \
+             only, leave out --ai-url and --model and unset FAIR_WITNESS_AI_URL and \
+             FAIR_WITNESS_MODEL"
                 .to_string(),
         ),
     ];

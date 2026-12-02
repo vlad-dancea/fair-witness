@@ -123,16 +123,17 @@ async fn checking(here: &Path, args: &Args) -> Result<Option<Checking>> {
     let Some(ai) = ai(None, || Ok(None), &args.ai)? else {
         if args.dmp_file.is_some() {
             bail!(
-                "--dmp-file needs a model to check with; pass --ai-url and --model, or leave out \
-                 --dmp-file to list the change sets only"
+                "--dmp-file needs a model to check with. Pass --ai-url and --model, or set \
+                 FAIR_WITNESS_AI_URL and FAIR_WITNESS_MODEL. To list the change sets only, leave \
+                 out --dmp-file"
             );
         }
         return Ok(None);
     };
     let Some(dmp_file) = &args.dmp_file else {
         bail!(
-            "a model needs a DMP to check against; pass --dmp-file, or leave out --ai-url and \
-             --model to list the change sets only"
+            "a model needs a DMP to check against. Pass --dmp-file. To list the change sets only, \
+             leave out --ai-url and --model and unset FAIR_WITNESS_AI_URL and FAIR_WITNESS_MODEL"
         );
     };
     let file = FileDmp::new(here, dmp_file);
