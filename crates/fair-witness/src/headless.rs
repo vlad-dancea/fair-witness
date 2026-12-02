@@ -1,5 +1,5 @@
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -82,32 +82,23 @@ async fn write_events(
 ) -> Result<()> {
     // Writing on its own thread keeps a reader that stops reading from blocking the stop.
     let (lines, mut to_write) = mpsc::channel::<String>(WAITING_LINES);
-    // Since when the writer has lines to write, or none while it waits for one. A writer that
-    // does not run out of lines for `read_within` is stuck on a write or behind a reader too slow
-    // for the events, also when only a few wait. It marks the first line it takes after waiting,
-    // since lines can be waiting already when it starts.
-    let busy_since = Arc::new(Mutex::new(None));
+    let clock = Arc::new(WriterClock::default());
     let writer = tokio::task::spawn_blocking({
-        let busy_since = busy_since.clone();
+        let clock = clock.clone();
         move || {
-            let mut idle = true;
             loop {
                 let line = match to_write.try_recv() {
                     Ok(line) => line,
                     Err(TryRecvError::Disconnected) => break,
                     Err(TryRecvError::Empty) => {
-                        set(&busy_since, None);
-                        idle = true;
+                        clock.waiting();
                         let Some(line) = to_write.blocking_recv() else {
                             break;
                         };
                         line
                     }
                 };
-                if idle {
-                    set(&busy_since, Some(Instant::now()));
-                    idle = false;
-                }
+                clock.took_line();
                 out.write_all(line.as_bytes())?;
                 out.flush()?;
             }
@@ -125,7 +116,7 @@ async fn write_events(
                 written?.context("could not write to stdout")?;
                 bail!("stopped writing to stdout");
             }
-            behind = fallen_behind(&busy_since, read_within) => return Err(behind),
+            behind = clock.fallen_behind(read_within) => return Err(behind),
             record = records.recv() => {
                 let Some(record) = record else {
                     ended.get_or_insert_with(|| "stopped watching".to_string());
@@ -139,9 +130,8 @@ async fn write_events(
                 // A full queue holds back the session's events, which then pile up in its channel
                 // instead, so this waits only as long as the writer may stay behind.
                 tokio::select! {
-                    // When the writer has failed, the next turn of the loop reports why.
                     _ = lines.send(line) => {}
-                    behind = fallen_behind(&busy_since, read_within) => return Err(behind),
+                    behind = clock.fallen_behind(read_within) => return Err(behind),
                     () = &mut stopped => break,
                 }
             }
@@ -165,26 +155,40 @@ async fn write_events(
     }
 }
 
-fn set(busy_since: &Mutex<Option<Instant>>, since: Option<Instant>) {
-    *busy_since.lock().unwrap_or_else(PoisonError::into_inner) = since;
-}
+/// Since when the writer has had lines to write without running out, so that one stuck on a
+/// write or behind a reader too slow for the events is found out, also when only a few lines wait.
+#[derive(Default)]
+struct WriterClock(Mutex<Option<Instant>>);
 
-/// Resolves once the writer has had lines to write for `read_within` without running out, with
-/// the error that ends the run.
-async fn fallen_behind(
-    busy_since: &Mutex<Option<Instant>>,
-    read_within: Duration,
-) -> anyhow::Error {
-    loop {
-        let since = *busy_since.lock().unwrap_or_else(PoisonError::into_inner);
-        match since {
-            Some(since) if since.elapsed() >= read_within => {
-                return anyhow!(
-                    "stopped, since stdout was not read fast enough for {read_within:?}"
-                );
+impl WriterClock {
+    fn waiting(&self) {
+        *self.since() = None;
+    }
+
+    /// The first line after waiting starts the clock, since lines can be waiting already when the
+    /// writer starts.
+    fn took_line(&self) {
+        self.since().get_or_insert_with(Instant::now);
+    }
+
+    fn since(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Resolves once the writer has had lines to write for `read_within` without running out, with
+    /// the error that ends the run.
+    async fn fallen_behind(&self, read_within: Duration) -> anyhow::Error {
+        loop {
+            let since = *self.since();
+            match since {
+                Some(since) if since.elapsed() >= read_within => {
+                    return anyhow!(
+                        "stopped, since stdout was not read fast enough for {read_within:?}"
+                    );
+                }
+                Some(since) => tokio::time::sleep_until(since + read_within).await,
+                None => tokio::time::sleep(read_within).await,
             }
-            Some(since) => tokio::time::sleep_until(since + read_within).await,
-            None => tokio::time::sleep(read_within).await,
         }
     }
 }
