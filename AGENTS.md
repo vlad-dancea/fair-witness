@@ -124,7 +124,7 @@ lists by name live next to the code. Leave them alone and never commit them.
   their text and styles in `crates/fair-witness/src/tui/snapshots/`. After an intended change to
   what they show, run `INSTA_UPDATE=always mise run test`, read the diff of the `.snap` files
   and commit them with the change. CI never writes snapshots, so a stale one fails it.
-- When changing `damap/` or `auth.rs`, try the change against TU Wien's DAMAP at
+- When changing `damap/`, try the change against TU Wien's DAMAP at
   `https://damap.it.tuwien.ac.at`, the default URL, logged in as `user` with password `user`.
   Do not start a local DAMAP for it.
 - Update the user documentation in `docs/` when a command, option, environment variable or file

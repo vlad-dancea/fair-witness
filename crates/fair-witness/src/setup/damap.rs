@@ -1,6 +1,6 @@
 use anyhow::Result;
 use dialoguer::Input;
-use fair_witness_core::auth::Prompts;
+use fair_witness_core::damap::oidc::Prompts;
 use fair_witness_core::damap::{Damap, InstanceConfig, Login, log_in, reach};
 use fair_witness_core::net::{WebUrl, same_url};
 use fair_witness_core::project::{Config, DamapConfig, Project};
@@ -84,7 +84,7 @@ async fn ask_for_damap(previous: Option<String>) -> Result<(Damap, InstanceConfi
 mod tests {
     use std::fs;
 
-    use fair_witness_core::auth::Notices;
+    use fair_witness_core::damap::oidc::Notices;
     use fair_witness_core::model::{Effort, ModelChoice};
     use fair_witness_core::project::AiConfig;
     use fair_witness_core::testing::fake_model;

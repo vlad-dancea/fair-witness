@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
 
+use super::oidc::{Notices, Oidc, Prompts};
 use super::{Damap, InstanceConfig};
-use crate::auth::{Notices, Oidc, Prompts};
 use crate::net::WebUrl;
 use crate::project::{DamapLogin, Project};
 

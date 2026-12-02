@@ -1,6 +1,6 @@
 use anyhow::Result;
-use fair_witness_core::auth::Oidc;
 use fair_witness_core::damap::Damap;
+use fair_witness_core::damap::oidc::Oidc;
 use fair_witness_core::net::WebUrl;
 use fair_witness_core::project::{DamapLogin, Project};
 
