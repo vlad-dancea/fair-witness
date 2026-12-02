@@ -4,6 +4,8 @@
 
 #[cfg(test)]
 mod fixtures;
+mod interrupt;
+mod output;
 mod report;
 mod run;
 mod scenario;
@@ -11,14 +13,12 @@ mod tables;
 
 use std::collections::HashSet;
 use std::env;
-use std::fs;
-use std::io;
 use std::mem;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -28,11 +28,9 @@ use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{in_the_clear, web_url};
 use fair_witness_core::project::AiConfig;
 use fair_witness_core::secret::can_hide;
-use fair_witness_core::session::Record;
 use jiff::Timestamp;
-use serde::Serialize;
 
-use report::{Accuracy, Refused, RunOutcome};
+use output::{Debounces, Output, Results, Status};
 use run::{API_KEY, Mode, Model, Settings};
 use scenario::{Kind, Scenario};
 
@@ -43,11 +41,6 @@ const MOST_JOBS: usize = 8;
 const REPEATS: usize = 5;
 /// TU Wien's AI gateway, which `fair-witness setup` offers first too.
 const AQUEDUCT: &str = "https://aqueduct.ai.datalab.tuwien.ac.at/v1";
-
-/// How many runs that ended before a signal stopped the scripts are not saved yet, which the
-/// signal waits for.
-static UNSAVED: Mutex<usize> = Mutex::new(0);
-static SAVED: Condvar = Condvar::new();
 
 #[derive(Parser)]
 #[command(
@@ -139,43 +132,6 @@ struct Job<'a> {
     repeat: usize,
     /// Where its outcome goes among the others, which are by model, then scenario, then repeat.
     place: usize,
-}
-
-/// What a run of all the scenarios writes to `results.json`.
-#[derive(Serialize)]
-struct Results {
-    started: Timestamp,
-    status: Status,
-    /// The API of the real models.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ai_url: Option<String>,
-    repeats: usize,
-    debounce_ms: Debounces,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    accuracy: Vec<Accuracy>,
-    /// The models and efforts the API refused, which did not run.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    refused: Vec<Refused>,
-    /// The runs that have ended.
-    runs: Vec<RunOutcome>,
-}
-
-/// How far the runner got. A runner that crashed or was killed leaves `running` behind.
-#[derive(Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    Running,
-    /// A signal stopped the runner, so the runs that had not ended are missing.
-    Interrupted,
-    Finished,
-}
-
-/// How long fair-witness waited for the folder to be quiet in each kind of scenario.
-#[derive(Serialize)]
-#[serde(rename_all = "kebab-case")]
-struct Debounces {
-    edge_cases: u64,
-    realistic: u64,
 }
 
 fn main() -> ExitCode {
@@ -282,9 +238,9 @@ fn run() -> Result<bool> {
     }
     let output = Arc::new(Mutex::new(output));
     #[cfg(unix)]
-    save_on_signal(Arc::clone(&output))?;
+    interrupt::save_on_signal(Arc::clone(&output))?;
     let ran = run_all(&jobs, &settings, at_once, mode, &output);
-    if run::stopping() {
+    if interrupt::stopping() {
         // The signal ends the runner, with its exit code, once the runs that ended are saved.
         loop {
             thread::park();
@@ -326,48 +282,6 @@ fn run() -> Result<bool> {
         folder.display()
     );
     Ok(passed == outcomes.len() && refused.is_empty())
-}
-
-/// When the runner is stopped, stops the scripts that are running, since they run in process
-/// groups of their own, which Ctrl+C in the terminal does not reach, and marks the results of
-/// the runs that ended as interrupted.
-#[cfg(unix)]
-fn save_on_signal(output: Arc<Mutex<Output>>) -> Result<()> {
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-
-    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])
-        .context("could not listen for signals")?;
-    thread::spawn(move || {
-        if let Some(signal) = signals.forever().next() {
-            // Before anything waits for the output, so that a disk that stalls cannot keep the
-            // scripts running. The runs they were in are not saved, as `count_unsaved` says.
-            run::stop_scripts();
-            drop(
-                SAVED
-                    .wait_while(
-                        UNSAVED.lock().unwrap_or_else(PoisonError::into_inner),
-                        |unsaved| *unsaved > 0,
-                    )
-                    .unwrap_or_else(PoisonError::into_inner),
-            );
-            // Held until the exit, so that the runner does not mark its results finished.
-            let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
-            // Says nothing unless saving failed, and then waits at most a second for stderr,
-            // since a stderr that blocks would keep the runner from exiting.
-            if output.results.status == Status::Running
-                && let Err(e) = output.end(Status::Interrupted)
-            {
-                let (said, heard) = std::sync::mpsc::channel();
-                thread::spawn(move || {
-                    eprintln!("\nerror: {e:#}");
-                    let _ = said.send(());
-                });
-                let _ = heard.recv_timeout(Duration::from_secs(1));
-            }
-            std::process::exit(128 + signal);
-        }
-    });
-    Ok(())
 }
 
 /// fair-witness as cargo builds it, next to this binary.
@@ -525,7 +439,7 @@ fn run_all(
                         return;
                     };
                     let ran = run::run(job.scenario, job.model, settings);
-                    if !count_unsaved() {
+                    if !interrupt::run_ended() {
                         return;
                     }
                     let outcome = report::judge(job.scenario, job.model, job.repeat, &ran);
@@ -547,8 +461,7 @@ fn run_all(
                         outcome,
                         &ran.records,
                     );
-                    *UNSAVED.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-                    SAVED.notify_all();
+                    interrupt::run_saved();
                     if let Err(e) = saved {
                         next.store(jobs.len(), Ordering::Relaxed);
                         failed.lock().unwrap().get_or_insert(e);
@@ -569,102 +482,10 @@ fn run_all(
     }
 }
 
-/// Counts a run that has just ended as unsaved, unless a signal has stopped the scripts, which
-/// may have cut it short.
-fn count_unsaved() -> bool {
-    let mut unsaved = UNSAVED.lock().unwrap_or_else(PoisonError::into_inner);
-    if run::stopping() {
-        return false;
-    }
-    *unsaved += 1;
-    true
-}
-
-/// The folder of a run of the runner, whose `results.json` holds the runs that have ended at
-/// any time, so that an interrupted or crashed runner keeps them.
-struct Output {
-    folder: PathBuf,
-    results: Results,
-    /// The place of each run in `results.runs`, which keeps them in the order of their places.
-    places: Vec<usize>,
-}
-
-impl Output {
-    /// Creates a new folder in `output`, named after when the runner started, with
-    /// `results.json` in it.
-    fn create(output: &Path, results: Results) -> Result<Self> {
-        let name = results.started.strftime("%Y%m%dT%H%M%SZ").to_string();
-        let output = Self {
-            folder: new_folder(output, &name)?,
-            results,
-            places: Vec::new(),
-        };
-        output.write()?;
-        Ok(output)
-    }
-
-    /// Writes the events of the run at `place`, one per line as fair-witness printed them, to
-    /// the file its outcome names, and adds the outcome to `results.json`.
-    fn save(&mut self, place: usize, outcome: RunOutcome, records: &[Record]) -> Result<()> {
-        let mut lines = String::new();
-        for record in records {
-            lines.push_str(&serde_json::to_string(record)?);
-            lines.push('\n');
-        }
-        let path = self.folder.join(&outcome.events);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("could not create {}", parent.display()))?;
-        }
-        fs::write(&path, lines).with_context(|| format!("could not write {}", path.display()))?;
-        let index = self.places.partition_point(|before| *before < place);
-        self.places.insert(index, place);
-        self.results.runs.insert(index, outcome);
-        // Only real models have an API, and only they are measured.
-        if self.results.ai_url.is_some() {
-            self.results.accuracy = report::accuracy(&self.results.runs);
-        }
-        self.write()
-    }
-
-    fn end(&mut self, status: Status) -> Result<()> {
-        self.results.status = status;
-        self.write()
-    }
-
-    /// Replaces `results.json` in one step, so that a runner stopped while writing it leaves the
-    /// one before.
-    fn write(&self) -> Result<()> {
-        let path = self.folder.join("results.json");
-        let part = self.folder.join("results.json.part");
-        fs::write(&part, serde_json::to_string_pretty(&self.results)? + "\n")
-            .with_context(|| format!("could not write {}", part.display()))?;
-        fs::rename(&part, &path).with_context(|| format!("could not write {}", path.display()))
-    }
-}
-
-/// Creates the folder `name` in `output`, or `name-2` and so on when another run that started
-/// in the same second has it.
-fn new_folder(output: &Path, name: &str) -> Result<PathBuf> {
-    fs::create_dir_all(output).with_context(|| format!("could not create {}", output.display()))?;
-    for number in 1.. {
-        let folder = match number {
-            1 => output.join(name),
-            _ => output.join(format!("{name}-{number}")),
-        };
-        match fs::create_dir(&folder) {
-            Ok(()) => return Ok(folder),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => {
-                return Err(e).with_context(|| format!("could not create {}", folder.display()));
-            }
-        }
-    }
-    unreachable!("there is always a number left")
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     /// A folder of scenarios with an edge case and a realistic scenario of each name.

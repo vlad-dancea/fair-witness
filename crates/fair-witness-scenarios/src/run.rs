@@ -5,7 +5,6 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +17,7 @@ use fair_witness_core::session::{Event, Record};
 use fair_witness_core::testing::fake_model;
 use fair_witness_core::watcher;
 
+use crate::interrupt;
 use crate::report::Refused;
 use crate::scenario::{DMP, FILES, Kind, SCRIPT, Scenario};
 
@@ -42,9 +42,6 @@ pub const API_KEY: &str = "FAIR_WITNESS_API_KEY";
 const WAIT: &str = "::fair-witness-scenarios::wait_for_verdict::";
 /// Starts the line that gives the script's exit code once it has ended.
 const ENDED: &str = "::fair-witness-scenarios::ended::";
-
-/// The process groups of the scripts that are running, or none once the runner is stopping.
-static GROUPS: Mutex<Option<Vec<u32>>> = Mutex::new(Some(Vec::new()));
 
 /// How to run fair-witness for every scenario.
 pub struct Settings {
@@ -345,31 +342,6 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Stops every script that is running, with what it started, and any script that would start
-/// later, for a runner that is being stopped.
-pub fn stop_scripts() {
-    let groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner).take();
-    for group in groups.into_iter().flatten() {
-        kill_group(group);
-    }
-}
-
-/// Whether `stop_scripts` has run, so that a run that ends from here on may have been cut short.
-pub fn stopping() -> bool {
-    GROUPS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_none()
-}
-
-/// Kills the process group `group` and everything in it.
-fn kill_group(group: u32) {
-    let _ = Command::new("kill")
-        .args(["-s", "KILL", "--", &format!("-{group}")])
-        .stderr(Stdio::null())
-        .status();
-}
-
 /// A child process whose output is read line by line. It is killed when dropped, so a scenario
 /// that goes wrong leaves nothing running.
 struct Process {
@@ -407,22 +379,18 @@ impl Process {
     }
 
     /// Starts `command` in a process group of its own, so that `stop_group` stops what it starts
-    /// in the background too. Ctrl+C in the terminal does not reach the group, so `stop_scripts`
-    /// stops it instead.
+    /// in the background too. Ctrl+C in the terminal does not reach the group, so the `interrupt`
+    /// module stops it instead.
     fn start_group(name: &'static str, command: &mut Command) -> Result<Self> {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
-        // Held while starting, so that `stop_scripts` cannot miss the new group.
-        let mut groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(groups) = groups.as_mut() else {
-            bail!("the runner is stopping");
-        };
-        let mut process = Self::start(name, command, None)?;
-        // The leader's process id is the id of its group.
-        let group = process.child.id();
-        groups.push(group);
-        process.group = Some(group);
-        Ok(process)
+        interrupt::start_script(|| {
+            let mut process = Self::start(name, command, None)?;
+            // The leader's process id is the id of its group.
+            let group = process.child.id();
+            process.group = Some(group);
+            Ok((process, group))
+        })
     }
 
     /// Kills the process group, if the process leads one. It must not have been reaped yet.
@@ -430,12 +398,7 @@ impl Process {
         let Some(group) = self.group.take() else {
             return;
         };
-        // Killed while the lock is held, so that a `stop_scripts` in between cannot miss it.
-        let mut groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner);
-        kill_group(group);
-        if let Some(groups) = groups.as_mut() {
-            groups.retain(|running| *running != group);
-        }
+        interrupt::kill_script(group);
     }
 
     /// Waits for fair-witness to say that it watches the folder, which it does once its
