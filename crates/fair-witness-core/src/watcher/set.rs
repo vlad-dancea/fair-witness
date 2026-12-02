@@ -10,8 +10,16 @@ use super::Change;
 /// A folder that never stays quiet for the debounce, such as during a long copy, still gets a
 /// change set once its first change is this many debounces old.
 pub const LONGEST_SET: u32 = 30;
-/// How often per debounce the watcher looks at the files of a held set.
-pub const LOOKS: u32 = 4;
+/// How often per debounce the watcher polls the files of a held set for writes.
+pub const POLLS_PER_DEBOUNCE: u32 = 4;
+
+/// Changes found together, with when the first and the last of the events behind them happened.
+/// The watcher holds them with the set that they join or begin.
+pub struct Batch {
+    pub changes: Vec<Change>,
+    pub first: Instant,
+    pub last: Instant,
+}
 
 /// Changes held back until no more can join them, with when the first and the last of the
 /// events behind them happened.
@@ -19,8 +27,8 @@ pub struct Held {
     pub changes: Vec<Change>,
     pub first: Instant,
     last: Instant,
-    /// When the watcher looks at the set's files next.
-    pub next_look: Instant,
+    /// When the watcher polls the set's files next.
+    pub next_poll: Instant,
     /// The paths the set created, changed or renamed something to, under the names its later
     /// renames gave them, without what it deleted.
     paths: BTreeSet<PathBuf>,
@@ -29,16 +37,16 @@ pub struct Held {
 }
 
 impl Held {
-    pub fn new(changes: Vec<Change>, first: Instant, last: Instant, next_look: Instant) -> Self {
+    pub fn new(batch: Batch, next_poll: Instant) -> Self {
         let mut paths = BTreeSet::new();
-        for change in &changes {
+        for change in &batch.changes {
             follow(&mut paths, change);
         }
         Self {
-            changes,
-            first,
-            last,
-            next_look,
+            changes: batch.changes,
+            first: batch.first,
+            last: batch.last,
+            next_poll,
             paths,
             seen: HashMap::new(),
         }
@@ -50,7 +58,7 @@ impl Held {
         first <= self.last + debounce && first < self.first + debounce * LONGEST_SET
     }
 
-    pub fn add(&mut self, batch: Held) {
+    pub fn add(&mut self, batch: Batch) {
         // The debouncer drops a write after a create only while it still holds the create, so
         // a file written again comes in a later batch.
         for change in &batch.changes {
@@ -64,7 +72,7 @@ impl Held {
     /// it has now and also in a folder it holds, when that write came within a debounce of it.
     /// The debouncer holds back writes of one kind to a file until they pause, as a program
     /// that keeps the file open writes them, so a copy that is still running sends no events
-    /// and would otherwise seem quiet. The watcher looks only every `LOOKS`th of a debounce, and
+    /// and would otherwise seem quiet. The watcher polls only every `POLLS_PER_DEBOUNCE`th of a debounce, and
     /// a write that bridged the pause can be hidden behind a later one by then, so that much
     /// later still counts. Only files the watcher still knows count, so not those in a folder
     /// tagged as a cache since, and only when `Seen::written_since` says they were written.
@@ -90,14 +98,16 @@ impl Held {
         }
         written.sort();
         for written in written {
-            if written > self.last && written <= self.last + debounce + debounce / LOOKS {
+            if written > self.last
+                && written <= self.last + debounce + debounce / POLLS_PER_DEBOUNCE
+            {
                 self.last = written;
             }
         }
     }
 
     /// When the debouncer has handed on every event that could still join the set.
-    pub fn complete(&self, debounce: Duration) -> Instant {
+    pub fn completes_at(&self, debounce: Duration) -> Instant {
         let end = (self.last + debounce).min(self.first + debounce * LONGEST_SET);
         // It hands on an event once the event is a debounce old and checks for such events
         // every quarter debounce, so this leaves a quarter to spare for a late check.
@@ -213,8 +223,16 @@ impl Seen {
 mod tests {
     use super::*;
 
+    fn batch(changes: Vec<Change>, at: Instant) -> Batch {
+        Batch {
+            changes,
+            first: at,
+            last: at,
+        }
+    }
+
     #[test]
-    fn counts_a_write_that_a_later_one_hid_between_two_looks() {
+    fn counts_a_write_that_a_later_one_hid_between_two_polls() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
         let debounce = Duration::from_millis(400);
@@ -229,9 +247,9 @@ mod tests {
         }
         let mut held = names.map(|name| {
             let changes = vec![Change::Created(PathBuf::from(name))];
-            Held::new(changes, start, start, start)
+            Held::new(batch(changes, start), start)
         });
-        // The first look only learns how the files look.
+        // The first poll only learns how the files look.
         for held in &mut held {
             held.note_writes(root, &known, debounce);
         }
@@ -265,10 +283,10 @@ mod tests {
     fn follows_thousands_of_renames_quickly() {
         let start = Instant::now();
         let path = |name: String| PathBuf::from(name);
-        let mut held = Held::new(Vec::new(), start, start, start);
+        let mut held = Held::new(batch(Vec::new(), start), start);
         // As a script that renames 10,000 photos, a batch at a time.
-        for batch in (0..10_000).collect::<Vec<_>>().chunks(100) {
-            let changes = batch
+        for photos in (0..10_000).collect::<Vec<_>>().chunks(100) {
+            let changes = photos
                 .iter()
                 .flat_map(|i| {
                     [
@@ -280,7 +298,7 @@ mod tests {
                     ]
                 })
                 .collect();
-            held.add(Held::new(changes, start, start, start));
+            held.add(batch(changes, start));
         }
         held.note_writes(
             Path::new("/nonexistent"),

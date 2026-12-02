@@ -7,13 +7,14 @@ use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt};
 use tokio::sync::mpsc::UnboundedSender;
 
-pub(super) type Batch = (Instant, DebounceEventResult);
+/// What the debouncer hands on: the events of a batch, with when it handed them on.
+pub(super) type Delivery = (Instant, DebounceEventResult);
 
-/// A debouncer that watches `root` and sends each batch to `sender` with when it handed it on.
+/// A debouncer that watches `root` and sends each delivery to `sender`.
 pub(super) fn start(
     root: &Path,
     debounce: Duration,
-    sender: UnboundedSender<Batch>,
+    sender: UnboundedSender<Delivery>,
 ) -> notify::Result<Debouncer<RecommendedWatcher, RecommendedCache>> {
     // A link can lead to a share with more folders than the system lets a user watch, and what
     // changes there is not the project's, which `walk` and the model's tools also stay out of.
