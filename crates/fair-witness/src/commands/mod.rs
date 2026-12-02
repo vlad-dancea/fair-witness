@@ -49,18 +49,6 @@ Exit codes: 0 when stopped, 1 when it fails while watching, 2 when it cannot sta
     Run(run::Args),
     #[command(
         about = "Replay a git repository's history, one commit per change set, as JSON lines",
-        // Without `setup`, since a replay has no folder that was set up.
-        mut_arg("ai_url", |arg| {
-            arg.help("Base URL of an OpenAI-compatible API to check changes with")
-        }),
-        mut_arg("model", |arg| arg.help("The model to check changes with")),
-        mut_arg("effort", |arg| {
-            arg.help(
-                "How much the model reasons, by a name it takes such as low or xhigh. `default` \
-                 sends no effort, so the model uses its own, and `none` asks for no reasoning, \
-                 which some models ignore",
-            )
-        }),
         after_help = "\
 Each commit on the first-parent line becomes one change set, measured against its first parent \
 and numbered in order, and each event is printed as one line of JSON on stdout like `run \

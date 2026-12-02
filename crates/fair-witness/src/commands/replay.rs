@@ -8,10 +8,22 @@ use fair_witness_core::session::{Range, Replay, Replaying};
 use tokio::task::JoinError;
 
 use super::Failure;
-use super::ai::{AiArgs, ai, model_reviewer};
+use super::ai::{AiArgs, EFFORT_VALUES, ai, model_reviewer};
 use crate::headless::{self, Closing};
 
 #[derive(clap::Args)]
+#[command(
+    // Without `setup`, since a replay has no folder that was set up.
+    mut_arg("ai_url", |arg| {
+        arg.help("Base URL of an OpenAI-compatible API to check changes with")
+    }),
+    mut_arg("model", |arg| arg.help("The model to check changes with")),
+    mut_arg("effort", |arg| {
+        arg.help(format!(
+            "How much the model reasons, by a name it takes such as low or xhigh. {EFFORT_VALUES}"
+        ))
+    })
+)]
 pub(super) struct Args {
     #[arg(
         value_name = "REPO",

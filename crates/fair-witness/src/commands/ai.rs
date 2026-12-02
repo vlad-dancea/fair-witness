@@ -11,6 +11,10 @@ use fair_witness_core::project::{AiConfig, ApiKey};
 use fair_witness_core::review::{Api, ChoiceCheck, ModelReviewer};
 use fair_witness_core::session::RETRY_WAITS;
 
+/// What `--effort` takes besides a name, which `run` and `replay` word the same.
+pub(super) const EFFORT_VALUES: &str = "`default` sends no effort, so the model uses its own, and \
+    `none` asks for no reasoning, which some models ignore";
+
 /// The flags that choose the model and how its reviews go, which `run` and `replay` share.
 #[derive(clap::Args)]
 pub(super) struct AiArgs {
@@ -38,15 +42,16 @@ pub(super) struct AiArgs {
     #[arg(
         long,
         env = "FAIR_WITNESS_EFFORT",
-        help = "How much the model reasons, by a name it takes such as low or xhigh, instead of \
-                the saved effort. `default` sends no effort, so the model uses its own, and \
-                `none` asks for no reasoning, which some models ignore"
+        help = format!(
+            "How much the model reasons, by a name it takes such as low or xhigh, instead of the \
+             saved effort. {EFFORT_VALUES}"
+        )
     )]
     pub(super) effort: Option<Effort>,
     #[arg(
         long,
         hide = true,
-        help = "Do not check the model and effort before watching, for a caller that checked them \
+        help = "Do not check the model and effort before starting, for a caller that checked them \
                 already, such as the scenario runner"
     )]
     pub(super) skip_model_check: bool,
