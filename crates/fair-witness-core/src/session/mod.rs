@@ -2,30 +2,27 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use tokio::time::Instant;
 
-use crate::dmp::{Dmp, DmpSource, kept_warning};
+use crate::dmp::{Dmp, DmpSource};
 use crate::project::{self, Project};
-use crate::review::{Input, Reviewer, Trace, Verdict, spoken};
+use crate::review::Reviewer;
 use crate::state::{FolderState, StateKeeper};
-use crate::watcher::{self, Filter, FolderWatcher, WatchError};
+use crate::watcher::{self, Change, FolderWatcher, WatchError};
 
 mod event;
 #[cfg(test)]
 mod fixtures;
 mod retry;
+mod review_loop;
 
 use event::Events;
 pub use event::{Event, Record};
 pub use retry::RETRY_WAITS;
 use retry::{FailedSets, Undecided};
-
-/// How long asking for the DMP may hold up a review, for all its requests together, since each has
-/// a limit of 15 s of its own.
-const DMP_WITHIN: Duration = Duration::from_secs(20);
+use review_loop::{ReviewLoop, move_past_unreviewed};
 
 /// Watches a project folder and, given a DMP, reviews each change set against it.
 pub struct Session {
@@ -120,29 +117,53 @@ impl Session {
     /// drops the review in progress and the failed sets then. Where the state is kept, they come
     /// back at the next start, since it has not moved past them.
     pub fn start(self) -> Result<UnboundedReceiver<Record>> {
-        let mut watcher = FolderWatcher::new(self.project.root(), self.debounce)?;
+        let Self {
+            project,
+            debounce,
+            review,
+            dmp_source,
+            retry_waits,
+            another_model,
+            log,
+            state,
+        } = self;
+        let mut watcher = FolderWatcher::new(project.root(), debounce)?;
         // The rules the watcher read when it started, so that the model may read exactly what
         // the watcher reports.
         let filter = watcher.filter().clone();
         // Only a state has any use for it, and it can be large.
-        let first_look = self.state.is_some().then_some(watcher.take_first_look());
-        let log = self
-            .log
-            .as_deref()
-            .map(project::append_private)
-            .transpose()?;
+        let kept = state
+            .clone()
+            .map(|state| (state, watcher.take_first_look()));
+        let log = log.as_deref().map(project::append_private).transpose()?;
         let (sender, received) = mpsc::unbounded_channel();
         let events = Arc::new(Events::new(sender, log));
         let (queue, queued) = mpsc::unbounded_channel();
-        let state = self.state.clone();
+        let review_loop = review.map(|ReviewSettings { dmp, reviewer }| ReviewLoop {
+            reviewer,
+            dmp,
+            dmp_source,
+            root: project.root().to_path_buf(),
+            filter: filter.clone(),
+            events: events.clone(),
+            state: state.clone(),
+            failed: FailedSets::new(retry_waits),
+            another_model,
+        });
         let reviews = tokio::spawn({
             let events = events.clone();
             let state = state.clone();
             async move {
+                let reviewing = async {
+                    match review_loop {
+                        Some(mut review_loop) => review_loop.run(queued).await,
+                        None => move_past_unreviewed(queued, state.as_deref(), &filter).await,
+                    }
+                };
                 tokio::select! {
-                    () = self.review_queued(queued, &filter, &events) => {}
+                    () = reviewing => {}
                     () = events.sender.closed() => {}
-                    () = save_state_when_due(state, &events) => {}
+                    () = save_state_when_due(state.clone(), &events) => {}
                 }
             }
         });
@@ -151,7 +172,7 @@ impl Session {
         // which may be gone by the time the review ends.
         tokio::spawn(async move {
             let stopped = tokio::select! {
-                stopped = watch(watcher, first_look, state.clone(), &events, &queue) => stopped,
+                stopped = watch(watcher, kept, &events, &queue) => stopped,
                 () = events.sender.closed() => None,
                 // The reviews are gone only after a panic, and then the session ends at once
                 // rather than look as if it still reviewed.
@@ -168,138 +189,6 @@ impl Session {
             }
         });
         Ok(received)
-    }
-
-    // Reviews run one after another, so a review that newer changes make moot still finishes, and
-    // the sets that came meanwhile wait in `queued`. A failed set that is due goes first, the
-    // oldest of them, and until then it holds up nothing. A review stays limited by its timeout,
-    // so the sets in `queued` always get their turn.
-    async fn review_queued(
-        &self,
-        mut queued: UnboundedReceiver<(usize, Undecided)>,
-        filter: &Filter,
-        events: &Events,
-    ) {
-        let Some(settings) = &self.review else {
-            // With no review to wait for, the state moves as soon as a set is reported.
-            while let Some((set, undecided)) = queued.recv().await {
-                if let Some(state) = &self.state {
-                    state.before_review(set, &undecided.changes, filter).await;
-                    state.decided(set);
-                }
-            }
-            return;
-        };
-        let mut failed = FailedSets::new(self.retry_waits.clone());
-        let mut dmp = settings.dmp.clone();
-        let mut more_to_come = true;
-        loop {
-            // A model chosen during the last review counts before the next one starts, or a set
-            // that the new model refuses would go again for a choice it was already refused under.
-            tokio::select! {
-                biased;
-                () = self.another_model.notified() => failed.start_over(),
-                () = std::future::ready(()) => {}
-            }
-            let (set, undecided) = match failed.take_due(Instant::now()) {
-                Some(due) => due,
-                None => {
-                    let next_due = failed.next_due();
-                    if !more_to_come && next_due.is_none() {
-                        return;
-                    }
-                    tokio::select! {
-                        biased;
-                        () = self.another_model.notified() => {
-                            failed.start_over();
-                            continue;
-                        }
-                        () = sleep_until(next_due) => continue,
-                        next = queued.recv(), if more_to_come => match next {
-                            Some(next) => next,
-                            None => {
-                                more_to_come = false;
-                                continue;
-                            }
-                        },
-                    }
-                }
-            };
-            match self
-                .review_set(settings, &mut dmp, set, &undecided, filter, events)
-                .await
-            {
-                Ok(verdict) => {
-                    if let Some(state) = &self.state {
-                        state.decided(set);
-                    }
-                    events.send(Event::Verdict { set, verdict });
-                    failed.settle(set, &undecided.changes, events);
-                }
-                Err(e) => events.send(failed.add(set, undecided, &e)),
-            }
-        }
-    }
-
-    async fn review_set(
-        &self,
-        settings: &ReviewSettings,
-        dmp: &mut Dmp,
-        set: usize,
-        undecided: &Undecided,
-        filter: &Filter,
-        events: &Events,
-    ) -> Result<Verdict> {
-        if let Some(state) = &self.state {
-            state.before_review(set, &undecided.changes, filter).await;
-        }
-        events.send(Event::Reviewing { set });
-        if let Some(source) = &self.dmp_source {
-            bring_up_to_date(dmp, source.as_ref(), events).await;
-        }
-        let trace = |trace| events.send(Event::Trace { set, trace });
-        trace(Trace::DmpVersion(dmp.version.clone()));
-        let root = self.project.root();
-        let input = Input {
-            root,
-            filter,
-            dmp: &dmp.text,
-            changes: &undecided.changes,
-            since_last_run: undecided.since_last_run,
-        };
-        settings.reviewer.review(&input, &trace).await
-    }
-}
-
-/// Asks `source` for the DMP as it is now and reports what that changes for the reviews. When it
-/// gives none, `dmp` stands, since a DMP that cannot be fetched never fails a review.
-async fn bring_up_to_date(dmp: &mut Dmp, source: &dyn DmpSource, events: &Events) {
-    let fetched = tokio::time::timeout(DMP_WITHIN, source.fetch())
-        .await
-        .unwrap_or_else(|_| Err(anyhow!("no answer within {}", spoken(DMP_WITHIN))));
-    let next = fetched.unwrap_or_else(|e| {
-        let warning = kept_warning(dmp.version.origin, &e);
-        tracing::warn!("{warning}");
-        Dmp {
-            warning: Some(warning),
-            ..dmp.clone()
-        }
-    });
-    if next.version != dmp.version || next.status != dmp.status || next.warning != dmp.warning {
-        events.send(Event::DmpStatus {
-            status: next.status.clone(),
-            version: next.version.clone(),
-            warning: next.warning.clone(),
-        });
-    }
-    *dmp = next;
-}
-
-/// Resolves at `due`, and without one never.
-async fn sleep_until(due: Option<Instant>) {
-    match due {
-        Some(due) => tokio::time::sleep_until(due).await,
-        None => std::future::pending().await,
     }
 }
 
@@ -318,13 +207,12 @@ async fn save_state_when_due(state: Option<Arc<StateKeeper>>, events: &Events) {
 /// the error that stopped watching, if one did.
 async fn watch(
     mut watcher: FolderWatcher,
-    first_look: Option<FolderState>,
-    state: Option<Arc<StateKeeper>>,
+    kept: Option<(Arc<StateKeeper>, FolderState)>,
     events: &Events,
     queue: &UnboundedSender<(usize, Undecided)>,
 ) -> Option<String> {
     let mut set = 0;
-    if let (Some(state), Some(first_look)) = (state, first_look) {
+    if let Some((state, first_look)) = kept {
         // In the background, since the session is up by now, and a large state on a slow drive
         // takes a while to read. Later changes wait as events, so that nothing falls in between.
         let (filter, root_id) = (watcher.filter().clone(), watcher.root_id());
@@ -336,15 +224,7 @@ async fn watch(
         }
         if !started.changes.is_empty() {
             set += 1;
-            events.send(Event::Changes {
-                set,
-                changes: started.changes.clone(),
-                since_last_run: true,
-            });
-            if queue
-                .send((set, Undecided::new(started.changes, true)))
-                .is_err()
-            {
+            if !report_set(events, queue, set, started.changes, true) {
                 return None;
             }
         }
@@ -366,37 +246,52 @@ async fn watch(
             Err(WatchError::Stopped(error)) => return Some(error),
         };
         set += 1;
-        events.send(Event::Changes {
-            set,
-            changes: changes.clone(),
-            since_last_run: false,
-        });
-        if queue.send((set, Undecided::new(changes, false))).is_err() {
+        if !report_set(events, queue, set, changes, false) {
             return None;
         }
     }
 }
 
+/// Reports change set `set` and queues it for review, and gives false when no review is left to
+/// take it.
+fn report_set(
+    events: &Events,
+    queue: &UnboundedSender<(usize, Undecided)>,
+    set: usize,
+    changes: Vec<Change>,
+    since_last_run: bool,
+) -> bool {
+    events.send(Event::Changes {
+        set,
+        changes: changes.clone(),
+        since_last_run,
+    });
+    queue
+        .send((set, Undecided::new(changes, since_last_run)))
+        .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
     use std::fs;
     use std::path::Path;
-    use std::sync::Mutex;
+    use std::sync::Arc;
+    use std::time::Duration;
 
     use serde_json::json;
+    use tokio::sync::mpsc::UnboundedReceiver;
 
-    use super::fixtures::{describe, descriptions};
-    use super::*;
-    use crate::dmp::{DamapDmp, DmpFuture, DmpOrigin, DmpVersion};
+    use super::fixtures::{Scripted, describe, descriptions, down, fine, refused, statuses};
+    use super::{Event, Record, Session};
+    use crate::dmp::{DamapDmp, Dmp, DmpOrigin, DmpVersion};
     use crate::model::{Effort, ModelChoice};
-    use crate::project::{Credentials, DamapLogin};
-    use crate::review::{ModelReviewer, Refused, ReviewFuture};
+    use crate::project::{Credentials, DamapLogin, Project};
+    use crate::review::{Input, ModelReviewer, ReviewFuture, Reviewer, Trace};
+    use crate::state::StateKeeper;
     use crate::testing::{
         Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer,
         too_many_requests, tool_call,
     };
-    use crate::watcher::Change;
 
     /// Long enough for the watcher to wait out its debounce and the review to finish.
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -914,340 +809,6 @@ mod tests {
         assert!(!prompt.contains("results.csv"), "{prompt}");
     }
 
-    /// A reviewer that gives `answers` in turn and then fails, and notes when it was asked about what.
-    struct Scripted {
-        answers: Mutex<VecDeque<Result<Verdict>>>,
-        asked: Mutex<Vec<(Instant, Vec<Change>)>>,
-    }
-
-    impl Scripted {
-        fn new(answers: impl IntoIterator<Item = Result<Verdict>>) -> Arc<Self> {
-            Arc::new(Self {
-                answers: Mutex::new(answers.into_iter().collect()),
-                asked: Mutex::default(),
-            })
-        }
-
-        /// The paths it was asked about, in turn.
-        fn paths(&self) -> Vec<String> {
-            let asked = self.asked.lock().unwrap();
-            asked
-                .iter()
-                .map(|(_, changes)| changes[0].path().display().to_string())
-                .collect()
-        }
-
-        /// How long after the first time it was asked each later time was.
-        fn since_first(&self) -> Vec<Duration> {
-            let asked = self.asked.lock().unwrap();
-            asked
-                .iter()
-                .map(|(at, _)| at.duration_since(asked[0].0))
-                .collect()
-        }
-    }
-
-    impl Reviewer for Scripted {
-        fn review<'a>(
-            &'a self,
-            input: &'a Input<'a>,
-            _: &'a (dyn Fn(Trace) + Sync),
-        ) -> ReviewFuture<'a> {
-            self.asked
-                .lock()
-                .unwrap()
-                .push((Instant::now(), input.changes.to_vec()));
-            let answer = self.answers.lock().unwrap().pop_front();
-            Box::pin(async { answer.unwrap_or_else(|| Err(anyhow::anyhow!("the API is down"))) })
-        }
-    }
-
-    fn fine() -> Result<Verdict> {
-        Ok(Verdict {
-            contradicts: false,
-            dmp_field: None,
-            explanation: "Fine.".to_string(),
-        })
-    }
-
-    fn down() -> Result<Verdict> {
-        Err(anyhow::anyhow!("the API is down"))
-    }
-
-    fn refused() -> Result<Verdict> {
-        Err(anyhow::Error::new(Refused("the key expired".to_string())).context("the model failed"))
-    }
-
-    /// Change set `set`, which creates `path`.
-    fn created(set: usize, path: &str) -> (usize, Undecided) {
-        (
-            set,
-            Undecided::new(vec![Change::Created(path.into())], false),
-        )
-    }
-
-    /// What the reviews of a session report and what feeds them, without a watcher, so that a test
-    /// can run in paused time, where the waits take no time.
-    struct Reviews {
-        session: Session,
-        filter: Filter,
-        events: Events,
-        reported: UnboundedReceiver<Record>,
-        _root: tempfile::TempDir,
-    }
-
-    impl Reviews {
-        fn new(scripted: Arc<Scripted>) -> Self {
-            let root = tempfile::tempdir().unwrap();
-            let (sender, reported) = mpsc::unbounded_channel();
-            Self {
-                session: Session::new(Project::new(root.path().to_path_buf()))
-                    .reviewing(empty_dmp(), scripted),
-                filter: Filter::new(root.path()).unwrap(),
-                events: Events::new(sender, None),
-                reported,
-                _root: root,
-            }
-        }
-
-        /// Reviews what `queued` holds, with the channel still open while `meanwhile` runs, so that
-        /// only the waits can decide what goes next.
-        async fn run(
-            &self,
-            queued: UnboundedReceiver<(usize, Undecided)>,
-            meanwhile: impl Future<Output = ()>,
-        ) {
-            tokio::select! {
-                () = self.session.review_queued(queued, &self.filter, &self.events) => {
-                    panic!("the reviews ended while more could come");
-                }
-                () = meanwhile => {}
-            }
-        }
-
-        /// The attempts that failed so far, with the wait each announced.
-        fn failures(&mut self) -> Vec<(usize, usize, Option<u64>)> {
-            let mut failures = Vec::new();
-            while let Ok(record) = self.reported.try_recv() {
-                if let Event::ReviewFailed {
-                    set,
-                    attempt,
-                    retry_in_ms,
-                    ..
-                } = record.event
-                {
-                    failures.push((set, attempt, retry_in_ms));
-                }
-            }
-            failures
-        }
-    }
-
-    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-
-    #[tokio::test(start_paused = true)]
-    async fn stops_after_five_more_attempts_at_the_set_waits() {
-        let scripted = Scripted::new([]);
-        let mut reviews = Reviews::new(scripted.clone());
-        let (queue, queued) = mpsc::unbounded_channel();
-        queue.send(created(1, "a.csv")).unwrap();
-        // Also when no more sets can come, as after watching ended without an error.
-        drop(queue);
-
-        reviews
-            .session
-            .review_queued(queued, &reviews.filter, &reviews.events)
-            .await;
-
-        let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
-        assert_eq!(
-            scripted.since_first(),
-            [
-                minutes(0),
-                minutes(1),
-                minutes(3),
-                minutes(8),
-                minutes(23),
-                minutes(38)
-            ]
-        );
-        assert_eq!(
-            reviews.failures(),
-            [
-                (1, 1, Some(60_000)),
-                (1, 2, Some(120_000)),
-                (1, 3, Some(300_000)),
-                (1, 4, Some(900_000)),
-                (1, 5, Some(900_000)),
-                (1, 6, None),
-            ]
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn makes_the_waiting_sets_due_at_once_oldest_first_with_any_verdict() {
-        let scripted = Scripted::new([down(), down(), fine(), fine(), fine()]);
-        let mut reviews = Reviews::new(scripted.clone());
-        let (queue, queued) = mpsc::unbounded_channel();
-        for (set, path) in [(1, "a.csv"), (2, "b.csv"), (3, "c.csv")] {
-            queue.send(created(set, path)).unwrap();
-        }
-
-        reviews.run(queued, tokio::time::sleep(DAY)).await;
-
-        assert_eq!(
-            scripted.paths(),
-            ["a.csv", "b.csv", "c.csv", "a.csv", "b.csv"]
-        );
-        assert_eq!(scripted.since_first(), [Duration::ZERO; 5]);
-        assert_eq!(
-            reviews.failures(),
-            [(1, 1, Some(60_000)), (2, 1, Some(60_000))]
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn holds_up_no_newer_set_while_a_failed_one_waits() {
-        let scripted = Scripted::new([down(), fine(), fine()]);
-        let reviews = Reviews::new(scripted.clone());
-        let (queue, queued) = mpsc::unbounded_channel();
-        queue.send(created(1, "a.csv")).unwrap();
-
-        reviews
-            .run(queued, async {
-                // Well before the first wait ends.
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                queue.send(created(2, "b.csv")).unwrap();
-                tokio::time::sleep(DAY).await;
-            })
-            .await;
-
-        assert_eq!(scripted.paths(), ["a.csv", "b.csv", "a.csv"]);
-        assert_eq!(
-            scripted.since_first(),
-            [
-                Duration::ZERO,
-                Duration::from_secs(1),
-                Duration::from_secs(1)
-            ]
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn sends_a_refused_set_again_only_when_a_model_is_chosen() {
-        let scripted = Scripted::new([refused(), fine(), fine()]);
-        let another_model = Arc::new(Notify::new());
-        let mut reviews = Reviews::new(scripted.clone());
-        reviews.session = reviews.session.trying_again_on(another_model.clone());
-        let (queue, queued) = mpsc::unbounded_channel();
-        queue.send(created(1, "a.csv")).unwrap();
-
-        let paths = Mutex::new(Vec::new());
-        reviews
-            .run(queued, async {
-                tokio::time::sleep(DAY).await;
-                paths.lock().unwrap().push(scripted.paths());
-                // A verdict from the same model does not lift it either.
-                queue.send(created(2, "b.csv")).unwrap();
-                tokio::time::sleep(DAY).await;
-                paths.lock().unwrap().push(scripted.paths());
-                another_model.notify_one();
-                tokio::time::sleep(DAY).await;
-            })
-            .await;
-
-        assert_eq!(
-            paths.into_inner().unwrap(),
-            [vec!["a.csv"], vec!["a.csv", "b.csv"]]
-        );
-        assert_eq!(scripted.paths(), ["a.csv", "b.csv", "a.csv"]);
-        assert_eq!(reviews.failures(), [(1, 1, None)]);
-    }
-
-    /// `scripted`, during whose call number `call` a model is chosen.
-    struct ModelChosenDuring {
-        scripted: Arc<Scripted>,
-        call: usize,
-        another_model: Arc<Notify>,
-    }
-
-    impl Reviewer for ModelChosenDuring {
-        fn review<'a>(
-            &'a self,
-            input: &'a Input<'a>,
-            trace: &'a (dyn Fn(Trace) + Sync),
-        ) -> ReviewFuture<'a> {
-            if self.scripted.asked.lock().unwrap().len() + 1 == self.call {
-                self.another_model.notify_one();
-            }
-            self.scripted.review(input, trace)
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn sends_a_set_again_only_once_for_a_model_chosen_during_another_review() {
-        let scripted = Scripted::new([down(), down(), down(), refused(), refused()]);
-        let another_model = Arc::new(Notify::new());
-        let chooses = ModelChosenDuring {
-            scripted: scripted.clone(),
-            call: 3,
-            another_model: another_model.clone(),
-        };
-        let mut reviews = Reviews::new(scripted.clone());
-        reviews.session = reviews
-            .session
-            .reviewing(empty_dmp(), Arc::new(chooses))
-            .trying_again_on(another_model);
-        let (queue, queued) = mpsc::unbounded_channel();
-        queue.send(created(1, "a.csv")).unwrap();
-        queue.send(created(2, "b.csv")).unwrap();
-
-        reviews.run(queued, tokio::time::sleep(DAY)).await;
-
-        // A minute on, both sets are due, and the model is chosen during the first set's attempt.
-        // Each then goes once under it and is refused, which nothing is left to lift.
-        assert_eq!(
-            scripted.paths(),
-            ["a.csv", "b.csv", "a.csv", "a.csv", "b.csv"]
-        );
-        assert_eq!(
-            reviews.failures(),
-            [
-                (1, 1, Some(60_000)),
-                (2, 1, Some(60_000)),
-                (1, 2, Some(120_000)),
-                (1, 3, None),
-                (2, 2, None),
-            ]
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn gives_a_set_that_ran_out_of_attempts_its_waits_again_with_another_model() {
-        let scripted = Scripted::new([]);
-        let another_model = Arc::new(Notify::new());
-        let mut reviews = Reviews::new(scripted.clone());
-        reviews.session = reviews.session.trying_again_on(another_model.clone());
-        let (queue, queued) = mpsc::unbounded_channel();
-        queue.send(created(1, "a.csv")).unwrap();
-
-        reviews
-            .run(queued, async {
-                tokio::time::sleep(DAY).await;
-                another_model.notify_one();
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            })
-            .await;
-
-        // Attempts count on, so that a reader sees how many there were, and the waits start over.
-        assert_eq!(reviews.failures()[6..], [(1, 7, Some(60_000))]);
-        assert_eq!(
-            scripted.since_first()[6],
-            DAY,
-            "goes again as soon as the model is chosen"
-        );
-    }
-
     /// A folder that is set up, as a session that keeps its state needs.
     fn set_up_folder() -> (tempfile::TempDir, Project) {
         let root = tempfile::tempdir().unwrap();
@@ -1521,157 +1082,6 @@ mod tests {
         assert_eq!(
             fs::read(parent.path().join("moved/.fair-witness/state.json")).unwrap(),
             saved
-        );
-    }
-
-    /// A source that gives `answers` in turn, and then the last DMP it gave.
-    struct ScriptedDmp {
-        answers: Mutex<VecDeque<Result<Dmp>>>,
-    }
-
-    impl DmpSource for ScriptedDmp {
-        fn fetch(&self) -> DmpFuture<'_> {
-            let answer = self.answers.lock().unwrap().pop_front();
-            Box::pin(async { answer.unwrap_or_else(|| Ok(plan("the last"))) })
-        }
-    }
-
-    /// A DMP with the plan `text`.
-    fn plan(text: &str) -> Dmp {
-        let status = format!("Comparing changes with {text}.");
-        Dmp::from_madmp(&json!({ "plan": text }), DmpOrigin::Downloaded, status).unwrap()
-    }
-
-    /// A reviewer that decides each set is fine and notes the DMP it was given.
-    #[derive(Default)]
-    struct NotesDmp {
-        given: Mutex<Vec<String>>,
-    }
-
-    impl Reviewer for NotesDmp {
-        fn review<'a>(
-            &'a self,
-            input: &'a Input<'a>,
-            _: &'a (dyn Fn(Trace) + Sync),
-        ) -> ReviewFuture<'a> {
-            self.given.lock().unwrap().push(input.dmp.to_string());
-            Box::pin(async { fine() })
-        }
-    }
-
-    /// Reviews `sets` new change sets with `source` behind the DMP `first`, and gives back the
-    /// DMP each review was given and all that was reported, in paused time.
-    async fn review_with(
-        first: Dmp,
-        source: Arc<dyn DmpSource>,
-        sets: usize,
-    ) -> (Vec<String>, Vec<Record>) {
-        let root = tempfile::tempdir().unwrap();
-        let scripted = Arc::new(NotesDmp::default());
-        let session = Session::new(Project::new(root.path().to_path_buf()))
-            .reviewing(first, scripted.clone())
-            .following(source);
-        let filter = Filter::new(root.path()).unwrap();
-        let (sender, mut reported) = mpsc::unbounded_channel();
-        let events = Events::new(sender, None);
-        let (queue, queued) = mpsc::unbounded_channel();
-        for set in 1..=sets {
-            queue.send(created(set, "a.csv")).unwrap();
-        }
-        drop(queue);
-
-        session.review_queued(queued, &filter, &events).await;
-
-        let mut records = Vec::new();
-        while let Ok(record) = reported.try_recv() {
-            records.push(record);
-        }
-        let given = scripted.given.lock().unwrap().clone();
-        (given, records)
-    }
-
-    /// What `DmpStatus` events said, as `(status, warning)`.
-    fn statuses(records: &[Record]) -> Vec<(String, Option<String>)> {
-        records
-            .iter()
-            .filter_map(|record| match &record.event {
-                Event::DmpStatus {
-                    status, warning, ..
-                } => Some((status.clone(), warning.clone())),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn keeps_the_last_dmp_and_says_so_once_for_each_reason_until_it_works_again() {
-        let why = |reason: &str| Err(anyhow!("{reason}"));
-        let source = ScriptedDmp {
-            answers: Mutex::new(VecDeque::from([
-                why("DAMAP is down"),
-                why("DAMAP is down"),
-                why("the login expired"),
-                Ok(plan("one")),
-                Ok(plan("two")),
-            ])),
-        };
-
-        let (given, records) = review_with(plan("one"), Arc::new(source), 5).await;
-
-        let warning = |reason: &str| {
-            Some(format!(
-                "Warning: could not download the DMP, so changes are checked against the last \
-                 version downloaded: {reason}"
-            ))
-        };
-        assert_eq!(
-            given,
-            [
-                plan("one").text,
-                plan("one").text,
-                plan("one").text,
-                plan("one").text,
-                plan("two").text,
-            ]
-        );
-        assert_eq!(
-            statuses(&records),
-            [
-                (plan("one").status, warning("DAMAP is down")),
-                (plan("one").status, warning("the login expired")),
-                (plan("one").status, None),
-                (plan("two").status, None),
-            ]
-        );
-    }
-
-    /// A source that never answers, as a server that keeps taking requests without answering.
-    struct NeverAnswers;
-
-    impl DmpSource for NeverAnswers {
-        fn fetch(&self) -> DmpFuture<'_> {
-            Box::pin(std::future::pending())
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn gives_up_on_the_dmp_after_twenty_seconds_and_tries_again_at_the_next_review() {
-        let started = Instant::now();
-
-        let (given, records) = review_with(plan("one"), Arc::new(NeverAnswers), 2).await;
-
-        assert_eq!(given, [plan("one").text, plan("one").text]);
-        assert_eq!(started.elapsed(), DMP_WITHIN * 2);
-        assert_eq!(
-            statuses(&records),
-            [(
-                plan("one").status,
-                Some(
-                    "Warning: could not download the DMP, so changes are checked against the \
-                     last version downloaded: no answer within 20 s"
-                        .to_string()
-                )
-            )]
         );
     }
 
