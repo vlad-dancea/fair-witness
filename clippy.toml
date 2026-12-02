@@ -2,4 +2,7 @@ allow-print-in-tests = true
 
 disallowed-methods = [
   { path = "std::env::current_dir", reason = "only commands/mod.rs reads the working directory. Take the Project it finds instead" },
+  { path = "reqwest::RequestBuilder::bearer_auth", reason = "a token may leave only to a SecretUrl or an Api. Call SecretUrl::get in net.rs, or send the model API's key through Api" },
+  { path = "reqwest::RequestBuilder::form", reason = "a form may hold a password or token, and leaves only to a SecretUrl. Call SecretUrl::post_form in net.rs" },
+  { path = "genai::resolver::AuthData::from_single", reason = "an API key may reach genai only through Api. Build the client from an Api with openai_compatible" },
 ]
