@@ -6,6 +6,9 @@ description = "Flags folder changes that contradict your DAMAP data management p
 repository = "https://github.com/vlad-dancea/fair-witness"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive", "env"] }

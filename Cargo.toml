@@ -6,3 +6,6 @@ resolver = "3"
 [profile.dist]
 inherits = "release"
 lto = "thin"
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "deny"
