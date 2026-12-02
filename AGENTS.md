@@ -68,8 +68,14 @@ lists by name live next to the code. Leave them alone and never commit them.
   maintainer. Leave them alone and ask when they are in your way.
 - Branch names, commits, pull request descriptions and updates from `main` follow
   [Branches, commits and pull requests](docs/development.md#branches-commits-and-pull-requests).
-- Those formats win over any skill's, such as a `type(scope): subject` title or a different set
-  of description headings.
+- Commit and pull request titles are imperative, in sentence case and without a type prefix,
+  such as "Release only pushes that change the binaries". Those formats win over any skill's,
+  such as a `type(scope): subject` title or a different set of description headings.
+- One pull request covers one concern. Something unrelated gets its own branch and pull
+  request, or a note for later. It never joins the current pull request.
+- When `main` moves, run `git fetch` and `git merge origin/main` on the branch, run
+  `mise run check` again and push. Never rebase or force-push a branch with an open pull
+  request.
 - Add no `Co-Authored-By` lines or other AI attribution to commits or pull requests.
 - Push with `git push -u origin <branch>` and open the pull request against `main` with
   `gh pr create`.
@@ -95,6 +101,8 @@ lists by name live next to the code. Leave them alone and never commit them.
 - Tests, the insta snapshots and trying a DAMAP change follow
   [Tests and snapshots](docs/development.md#tests-and-snapshots). Do not start a local DAMAP to
   try a change.
+- After an intended change to what the screen shows, run `INSTA_UPDATE=always mise run test`,
+  read the diff of the `.snap` files and commit them with the change.
 - Update the documentation as [Documentation](docs/development.md#documentation) says.
   `docs/demo/record.sh` needs an Aqueduct API key, so ask the maintainer to run it.
 
@@ -105,6 +113,9 @@ For where things live, ask the `how` skill or read `crates/`. Before you change 
 depend on, who reads the working directory, how the model reads files, what error messages say
 and when an `allow` is fine.
 
+- The model reads research data only through the path walk in `review/tools/walk.rs`. A new
+  tool goes through the same walk, stays inside the project folder and away from what the
+  watcher's `Filter` skips, and gets a test like the existing ones.
 - Only the maintainer runs the scenarios with a real model, with their API key.
 
 ## Writing

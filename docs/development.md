@@ -60,7 +60,7 @@ After a change to the screen, record the picture in the README again with [`demo
 `main` changes only through pull requests. The "Protect main" ruleset merges a pull request by squash, once the `check` job passes, the branch contains the latest `main` and every review thread is resolved. [.github/rulesets/README.md](../.github/rulesets/README.md) describes the ruleset.
 
 - Name a branch `<kind>/<topic>` in lowercase kebab case, such as `docs/agents-guidelines` or `ci/release-only-binary-changes`. The kind is `feature`, `fix`, `ci`, `docs` or `chore`.
-- One pull request covers one concern. Put something unrelated that you find along the way on its own branch.
+- One pull request covers one concern. Something unrelated that you find along the way gets its own branch and pull request, or a note for later. It never joins the current pull request.
 - Keep commits small, and make each one pass `mise run check`. Write the title in the imperative, in sentence case and without a type prefix, such as "Release only pushes that change the binaries". The body explains why the change is needed.
 - Write the description by the template in `.github/pull_request_template.md`. The pull request title becomes the title of the squash commit, so write it like a commit title.
 - When `main` moves, merge it into the branch with `git fetch` and `git merge origin/main`, run `mise run check` again and push. Never rebase or force-push a branch with an open pull request. Review comments point at its commits, and the squash merge removes the merge commit anyway.
