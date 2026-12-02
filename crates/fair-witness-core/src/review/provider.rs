@@ -99,9 +99,10 @@ pub fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> {
     let endpoint = Endpoint::from_owned(net::under(url, "")?);
     let auth = match api.key.clone() {
         Some(key) => AuthData::from_single(key),
-        // genai's OpenAI adapter sends `Authorization: Bearer ` even without a key, which an API
-        // that takes none can refuse. The override sends the chat request to the URL genai would
-        // use, without that header, the only one the adapter sets.
+        // genai's OpenAI adapter fails without a key, and with an empty one it sends
+        // `Authorization: Bearer `, which an API that takes none can refuse. The override sends
+        // the chat request to the URL genai would use, without that header, the only one the
+        // adapter sets.
         None => AuthData::RequestOverride {
             url: net::under(url, "chat/completions")?,
             headers: Headers::default(),
