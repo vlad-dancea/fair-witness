@@ -1,8 +1,6 @@
 use anyhow::Result;
-use fair_witness_core::auth::Oidc;
-use fair_witness_core::damap::Damap;
-use fair_witness_core::net::WebUrl;
-use fair_witness_core::project::{DamapLogin, Project};
+use fair_witness_core::damap;
+use fair_witness_core::project::Project;
 
 pub async fn run(project: Option<&Project>) -> Result<()> {
     println!("{}", log_out(project).await?);
@@ -17,7 +15,7 @@ async fn log_out(project: Option<&Project>) -> Result<String> {
     let Some(login) = project.credentials()?.damap else {
         return Ok("Not logged in.".to_string());
     };
-    let ended = end_session(&login).await;
+    let ended = damap::log_out(&login).await;
     // Forgotten also when the login server cannot end it, so that logging out never depends on
     // the network. The file is read again, since `setup` may have saved an API key or another
     // login while DAMAP answered.
@@ -35,22 +33,13 @@ async fn log_out(project: Option<&Project>) -> Result<String> {
     })
 }
 
-/// Ends `login` at the login server of the DAMAP it was saved for, which `config.toml` may no
-/// longer name.
-async fn end_session(login: &DamapLogin) -> Result<()> {
-    let damap = Damap::new(&WebUrl::parse(&login.url)?)?;
-    let instance = damap.instance_config().await?;
-    let oidc = Oidc::discover(&instance.issuer, &instance.client_id, &instance.scope).await?;
-    oidc.revoke(login.refresh_token_for(damap.url(), oidc.issuer())?)
-        .await
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;
     use std::thread;
 
-    use fair_witness_core::project::{ApiKey, Config, Credentials, DamapConfig};
+    use fair_witness_core::net::WebUrl;
+    use fair_witness_core::project::{ApiKey, Config, Credentials, DamapConfig, DamapLogin};
     use fair_witness_core::testing::{Reply, Request, answer, fake_model};
     use serde_json::{Value, json};
     use tempfile::TempDir;
