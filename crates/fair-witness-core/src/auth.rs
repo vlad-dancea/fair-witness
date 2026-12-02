@@ -698,6 +698,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ends_the_login_at_once_on_a_conflict() {
+        let (url, server) = fake_model(vec![
+            answer(
+                "200 OK",
+                json!({
+                    "device_code": "secret",
+                    "user_code": "ABCD-EFGH",
+                    "verification_uri": "https://login.example.org/device",
+                    "expires_in": 60,
+                    "interval": 0,
+                }),
+            ),
+            answer("409 Conflict", json!({})),
+        ]);
+
+        let failed = login_server(&url).login(&Browser::default()).await;
+
+        assert_eq!(
+            failed.err().map(|e| format!("{e:#}")),
+            Some(format!("login failed: {url}/token answered 409 Conflict"))
+        );
+        assert_eq!(server.join().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
     async fn waits_as_long_as_a_rate_limiter_asks() {
         // Each wait outlasts the code, so no poll follows the refused one.
         for wait in ["120", "18446744073709551616"] {
