@@ -15,10 +15,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use tokio::sync::mpsc::UnboundedReceiver;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use super::debug_pane::DebugPane;
 use super::model_panel::{ModelPanel, PanelOutcome};
+use super::wrap::wrap;
 use crate::commands::Reviewing;
 use crate::model_settings::ModelSettings;
 
@@ -85,7 +86,7 @@ impl ChangesLine {
 
     fn render(&self, width: usize) -> Vec<Line<'static>> {
         if self.verdict {
-            return wrap_hanging(&self.line, width, RESULT_ARROW.width());
+            return wrap(&self.line, width, RESULT_ARROW.width());
         }
         let Some(set) = self.set else {
             return vec![self.line.clone()];
@@ -98,46 +99,6 @@ impl ChangesLine {
         line.push_span(tag.add_modifier(Modifier::DIM));
         vec![line]
     }
-}
-
-/// Wraps at spaces where it can, mid-word where it must, keeping each span's
-/// style; continuation rows start `indent` columns in.
-fn wrap_hanging(line: &Line<'static>, width: usize, indent: usize) -> Vec<Line<'static>> {
-    let indent = if indent < width / 2 { indent } else { 0 };
-    let mut rows = Vec::new();
-    let mut row: Vec<Span<'static>> = Vec::new();
-    let mut row_width = 0;
-    let mut break_row = |row: &mut Vec<Span<'static>>, row_width: &mut usize| {
-        if let Some(last) = row.last_mut() {
-            *last = Span::styled(last.content.trim_end().to_string(), last.style);
-        }
-        rows.push(Line::from(std::mem::replace(
-            row,
-            vec![Span::raw(" ".repeat(indent))],
-        )));
-        *row_width = indent;
-    };
-    for span in &line.spans {
-        for word in span.content.split_inclusive(' ') {
-            let visible = word.trim_end().width();
-            if row_width + visible > width && row_width > indent {
-                break_row(&mut row, &mut row_width);
-            }
-            for c in word.chars() {
-                let c_width = c.width().unwrap_or(0);
-                if c != ' ' && row_width + c_width > width && row_width > indent {
-                    break_row(&mut row, &mut row_width);
-                }
-                match row.last_mut() {
-                    Some(last) if last.style == span.style => last.content.to_mut().push(c),
-                    _ => row.push(Span::styled(c.to_string(), span.style)),
-                }
-                row_width += c_width;
-            }
-        }
-    }
-    break_row(&mut row, &mut row_width);
-    rows
 }
 
 /// What the header says about the DMP.

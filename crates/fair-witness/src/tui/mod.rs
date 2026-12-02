@@ -1,6 +1,7 @@
 pub mod app;
 pub mod debug_pane;
 pub mod model_panel;
+mod wrap;
 
 use anyhow::Result;
 use tokio::sync::mpsc;
