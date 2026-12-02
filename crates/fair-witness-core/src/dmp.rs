@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::auth::Notices;
+use crate::damap::Notices;
 use crate::damap::{self, Login};
 use crate::net::same_url;
 use crate::project::Project;

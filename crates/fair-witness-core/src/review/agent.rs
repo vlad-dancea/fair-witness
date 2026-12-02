@@ -16,10 +16,10 @@ use tokio::sync::Notify;
 use super::prompt::{self, SYSTEM_PROMPT};
 use super::provider::{Api, Failure, classify, message, openai_compatible, why_failed};
 use super::reviewer::{Input, ReviewFuture, Reviewer};
+use super::secret;
 use super::tools::Tools;
 use super::{Trace, Verdict};
 use crate::model::{Effort, ModelChoice};
-use crate::secret;
 
 const MAX_TURNS: usize = 12;
 /// How long the API may take to answer one request. A reply at a high effort from a busy API
