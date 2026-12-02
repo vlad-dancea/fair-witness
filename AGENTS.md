@@ -144,9 +144,10 @@ For where things live, ask the `how` skill or read `crates/`. These rules hold a
   `Project` it finds to the rest.
 - The model reads research data only through `review/tools.rs`, which keeps every path inside
   the project folder and away from what the watcher's `Filter` skips, such as `.fair-witness/`,
-  where the login and API key are stored. It follows a path one name at a time and opens only
-  folders and regular files, so that the checks hold for what it opens. A new tool goes through
-  the same walk, keeps both limits and gets a test like the existing ones.
+  where the login and API key are stored. `review/tools/walk.rs` follows a path one name at a
+  time and opens only folders and regular files, so that the checks hold for what it opens. A
+  new tool goes through the same walk, keeps both limits and gets a test like the existing
+  ones.
 - `testing.rs` in the core is a fake model that answers like an OpenAI-compatible API. Tests
   use it instead of a real model. Crates get it through the `testing` feature.
 - `fair-witness-scenarios` is a development tool that dist does not release. It runs each
