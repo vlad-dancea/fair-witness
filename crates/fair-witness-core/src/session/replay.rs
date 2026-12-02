@@ -12,7 +12,8 @@ use super::retry::Undecided;
 use super::review_loop::ReviewLoop;
 use super::reviews::Reviews;
 use crate::dmp::{Dmp, DmpSource};
-use crate::history::{Commit, History};
+pub use crate::history::Range;
+use crate::history::{History, Step};
 use crate::review::Reviewer;
 use crate::watcher::{Change, Filter};
 
@@ -23,12 +24,19 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// A replay that reports the change sets of `history` without reviewing them.
-    pub fn new(history: History) -> Self {
-        Self {
-            history,
+    /// Blocks while git clones `source`, a path or URL that `git clone` takes, and lists the
+    /// commits in `range`. The replay reports the change sets without reviewing them until
+    /// `reviewing` says how.
+    pub fn open(source: &str, range: &Range) -> Result<Self> {
+        Ok(Self {
+            history: History::open(source, range)?,
             reviews: Reviews::new(),
-        }
+        })
+    }
+
+    /// How many commits the replay goes through, which is the number of its change sets or more.
+    pub fn commit_count(&self) -> usize {
+        self.history.commit_count()
     }
 
     /// Reviews each change set against `dmp` with `reviewer`.
@@ -62,10 +70,11 @@ impl Replay {
         let history = Arc::new(history);
         // Read before the first commit is checked out, so that no commit can change which of its
         // own paths a review may read.
-        let filter = Filter::new(&history.root())?;
+        let filter = Filter::new(history.root())?;
         let (sender, received) = mpsc::unbounded_channel();
         let events = Arc::new(Events::new(sender, None));
-        let review_loop = reviews.into_loop(history.root(), filter.clone(), events.clone());
+        let review_loop =
+            reviews.into_loop(history.root().to_path_buf(), filter.clone(), events.clone());
         let stopped = tokio::spawn(async move {
             replay(&history, &filter, &events, review_loop).await;
             // The events end only once the folder is gone, so that whoever sees them end may exit.
@@ -100,14 +109,14 @@ async fn replay(
     mut review_loop: Option<ReviewLoop>,
 ) {
     let mut set = 0;
-    for commit in history.commits() {
+    for at in 0..history.commit_count() {
         // Checked here and not while git runs, so that nothing still uses the folder once this
         // returns.
         if events.sender.is_closed() {
             return;
         }
-        let changes = match look_at(history.clone(), commit.clone()).await {
-            Ok(changes) => changes,
+        let Step { commit, changes } = match look_at(history.clone(), at).await {
+            Ok(step) => step,
             Err(error) => {
                 events.send(Event::WatchStopped {
                     error: format!("{error:#}"),
@@ -128,7 +137,7 @@ async fn replay(
             set,
             changes: changes.clone(),
             since_last_run: false,
-            commit: Some(commit.id.clone()),
+            commit: Some(commit),
         });
         if let Some(review_loop) = &mut review_loop {
             tokio::select! {
@@ -139,14 +148,12 @@ async fn replay(
     }
 }
 
-/// Checks `commit` out and lists its changes, on a thread of its own since git takes a while.
-async fn look_at(history: Arc<History>, commit: Commit) -> Result<Vec<Change>> {
-    tokio::task::spawn_blocking(move || {
-        history.check_out(&commit)?;
-        history.changes(&commit)
-    })
-    .await
-    .map_err(|e| anyhow!("reading the history failed: {e}"))?
+/// Checks commit number `at` out and lists its changes, on a thread of its own since git takes a
+/// while.
+async fn look_at(history: Arc<History>, at: usize) -> Result<Step> {
+    tokio::task::spawn_blocking(move || history.step(at))
+        .await
+        .map_err(|e| anyhow!("reading the history failed: {e}"))?
 }
 
 /// The change as the watcher would report it, which is nothing for a path the filter skips and a

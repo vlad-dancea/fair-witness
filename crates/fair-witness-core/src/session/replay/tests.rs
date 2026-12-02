@@ -2,7 +2,6 @@ use std::fs;
 use std::sync::Mutex;
 
 use super::*;
-use crate::history::Range;
 use crate::review::{Input, ReviewFuture, Trace};
 use crate::session::fixtures::{Scripted, describe, down, fine, refused};
 use crate::testing::{GitRepo, empty_dmp};
@@ -63,8 +62,8 @@ fn history() -> (GitRepo, Vec<String>) {
     (repo, vec![first, second, third, fourth])
 }
 
-fn open(repo: &GitRepo) -> History {
-    History::open(repo.path().to_str().unwrap(), &Range::default()).unwrap()
+fn open(repo: &GitRepo) -> Replay {
+    Replay::open(repo.path().to_str().unwrap(), &Range::default()).unwrap()
 }
 
 /// What a replay reports, without the steps of the reviews, until it ends.
@@ -127,10 +126,10 @@ async fn reviews_each_commit_in_the_folder_of_the_commit_and_the_same_way_every_
     let mut runs = Vec::new();
     for _ in 0..2 {
         let reviewer = ReadsFolder::new(Scripted::new([fine(), fine(), fine(), fine()]));
-        let history = open(&repo);
-        let root = history.root();
+        let replay = open(&repo);
+        let root = replay.history.root().to_path_buf();
         // Without waits, a review that failed would end the test instead of holding it up.
-        let replay = Replay::new(history)
+        let replay = replay
             .reviewing(empty_dmp(), reviewer.clone())
             .retry_waits(Vec::new());
         runs.push((reported(replay).await, reviewer.read()));
@@ -153,7 +152,7 @@ async fn reviews_each_commit_in_the_folder_of_the_commit_and_the_same_way_every_
 async fn reports_the_sets_without_reviewing_them_when_nothing_reviews() {
     let (repo, commits) = history();
 
-    let events = reported(Replay::new(open(&repo))).await;
+    let events = reported(open(&repo)).await;
 
     let commit_of = |event: &Event| match event {
         Event::Changes { commit, .. } => commit.clone().unwrap(),
@@ -177,7 +176,7 @@ async fn tries_a_failed_review_again_in_place_and_goes_on_after_one_it_gives_up(
         fine(),
     ]);
     let reviewer = ReadsFolder::new(scripted);
-    let replay = Replay::new(open(&repo))
+    let replay = open(&repo)
         .reviewing(empty_dmp(), reviewer.clone())
         .retry_waits(vec![Duration::from_millis(1)]);
 
@@ -223,11 +222,11 @@ async fn tries_a_failed_review_again_in_place_and_goes_on_after_one_it_gives_up(
 #[tokio::test]
 async fn ends_with_why_when_a_commit_cannot_be_checked_out() {
     let (repo, _) = history();
-    let history = open(&repo);
+    let replay = open(&repo);
     // Git takes no work folder that is gone, as one that a person cleaned up would be.
-    fs::remove_dir_all(history.root()).unwrap();
+    fs::remove_dir_all(replay.history.root()).unwrap();
 
-    let events = reported(Replay::new(history)).await;
+    let events = reported(replay).await;
 
     let [Event::WatchStopped { error }] = &events[..] else {
         panic!("{events:?}");
@@ -247,12 +246,12 @@ impl Reviewer for Hangs {
 #[tokio::test]
 async fn stops_in_the_middle_of_a_review_and_removes_its_folder_when_nothing_reads_it() {
     let (repo, _) = history();
-    let history = open(&repo);
-    let root = history.root();
+    let replay = open(&repo);
+    let root = replay.history.root().to_path_buf();
     let Replaying {
         mut records,
         stopped,
-    } = Replay::new(history)
+    } = replay
         .reviewing(empty_dmp(), Arc::new(Hangs))
         .start()
         .unwrap();

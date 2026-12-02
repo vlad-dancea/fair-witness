@@ -58,29 +58,38 @@ pub struct Range {
 
 /// A git repository's first-parent history, cloned into a temporary folder of its own, with a
 /// folder that the commits are checked out in.
-pub struct History {
-    /// Holds `git`, the bare clone, and `work`, where a commit is checked out. The work folder has
-    /// no `.git`, so a model that reads it cannot read the history or the commits to come.
-    temp: TempDir,
+pub(crate) struct History {
+    /// Removes the folder that holds `git` and `work` when the history is dropped.
+    _temp: TempDir,
+    /// The bare clone.
+    git: PathBuf,
+    /// Where a commit is checked out. It has no `.git`, so a model that reads it cannot read the
+    /// history or the commits to come.
+    work: PathBuf,
     /// Oldest first.
     commits: Vec<Commit>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct Commit {
-    pub(crate) id: String,
+struct Commit {
+    id: String,
     /// The first parent, which the changes are measured against, so that a merge shows what it
     /// brought in. A root commit has none.
     parent: Option<String>,
 }
 
+/// What a commit changed, in the folder that holds the commit.
+pub(crate) struct Step {
+    pub(crate) commit: String,
+    pub(crate) changes: Vec<Change>,
+}
+
 impl History {
     /// Blocks while git clones `source`, a path or URL that `git clone` takes, and lists the
     /// commits in `range`.
-    pub fn open(source: &str, range: &Range) -> Result<Self> {
+    pub(crate) fn open(source: &str, range: &Range) -> Result<Self> {
         let temp = tempfile::tempdir().context("could not make a folder for the history")?;
-        std::fs::create_dir(temp.path().join("work"))
-            .context("could not make a folder for the history")?;
+        let work = temp.path().join("work");
+        std::fs::create_dir(&work).context("could not make a folder for the history")?;
         let clone = temp.path().join("git");
         let mut command = git();
         command
@@ -103,28 +112,40 @@ impl History {
         }
         let listed = run(&format!("list the commits of {source}"), list)?;
         let commits = parse_commits(&listed)?;
-        Ok(Self { temp, commits })
+        Ok(Self {
+            _temp: temp,
+            git: clone,
+            work,
+            commits,
+        })
     }
 
     /// The folder that each commit is checked out in, which is the project folder of its review.
-    pub(crate) fn root(&self) -> PathBuf {
-        self.temp.path().join("work")
+    pub(crate) fn root(&self) -> &Path {
+        &self.work
     }
 
-    pub fn commit_count(&self) -> usize {
+    pub(crate) fn commit_count(&self) -> usize {
         self.commits.len()
     }
 
-    pub(crate) fn commits(&self) -> &[Commit] {
-        &self.commits
+    /// Makes `root` hold commit number `at`, which is counted from 0 in the order of the history,
+    /// and nothing else that git put there before, and lists the changes of the commit against its
+    /// first parent, or against nothing for a root commit, in git's order and before any filter.
+    pub(crate) fn step(&self, at: usize) -> Result<Step> {
+        let commit = &self.commits[at];
+        self.check_out(commit)?;
+        Ok(Step {
+            commit: commit.id.clone(),
+            changes: self.changes(commit)?,
+        })
     }
 
-    /// Makes `root` hold `commit` and nothing else that git put there before.
-    pub(crate) fn check_out(&self, commit: &Commit) -> Result<()> {
-        let mut checkout = git_in(&self.temp.path().join("git"));
+    fn check_out(&self, commit: &Commit) -> Result<()> {
+        let mut checkout = git_in(&self.git);
         checkout
             .arg("--work-tree")
-            .arg(self.root())
+            .arg(&self.work)
             .args(["checkout", "--quiet", "--force", "--detach"])
             .arg(&commit.id)
             .arg("--");
@@ -132,10 +153,8 @@ impl History {
         Ok(())
     }
 
-    /// The changes of `commit` against its first parent, or against nothing for a root commit, in
-    /// git's order and before any filter.
-    pub(crate) fn changes(&self, commit: &Commit) -> Result<Vec<Change>> {
-        let mut diff = git_in(&self.temp.path().join("git"));
+    fn changes(&self, commit: &Commit) -> Result<Vec<Change>> {
+        let mut diff = git_in(&self.git);
         // Pinned, since the renames git finds depend on its limit and its settings.
         diff.args([
             "diff-tree",

@@ -3,9 +3,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use fair_witness_core::dmp::{Dmp, FileDmp};
-use fair_witness_core::history::{History, Range};
 use fair_witness_core::review::ModelReviewer;
-use fair_witness_core::session::{Replay, Replaying};
+use fair_witness_core::session::{Range, Replay, Replaying};
 
 use super::Failure;
 use super::ai::{Ai, AiArgs, ai, check_model};
@@ -63,21 +62,21 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     };
     let mut opening = tokio::task::spawn_blocking({
         let source = args.repo.clone();
-        move || History::open(&source, &range)
+        move || Replay::open(&source, &range)
     });
-    let history = tokio::select! {
-        history = &mut opening => history,
+    let replay = tokio::select! {
+        replay = &mut opening => replay,
         () = &mut stopped => {
             // Git goes on cloning on its thread, and only once it is done is its folder removed.
             let _ = opening.await;
             return Ok(());
         }
     };
-    let history = history
+    let replay = replay
         .context("cloning the repository failed")
-        .and_then(|history| history)
+        .and_then(|replay| replay)
         .map_err(Failure::NotStarted)?;
-    let start = start(history, &args.repo, checking, &args.ai).map_err(Failure::NotStarted)?;
+    let start = start(replay, &args.repo, checking, &args.ai).map_err(Failure::NotStarted)?;
     let Start {
         heading,
         replaying,
@@ -95,9 +94,13 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     printed.map_err(Failure::Failed)
 }
 
-fn start(history: History, source: &str, checking: Option<Checking>, ai: &AiArgs) -> Result<Start> {
-    let commits = history.commit_count();
-    let mut replay = Replay::new(history);
+fn start(
+    mut replay: Replay,
+    source: &str,
+    checking: Option<Checking>,
+    ai: &AiArgs,
+) -> Result<Start> {
+    let commits = replay.commit_count();
     let (dmp, status) = match checking {
         Some(Checking {
             dmp,

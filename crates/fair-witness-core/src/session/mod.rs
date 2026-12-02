@@ -22,7 +22,7 @@ mod reviews;
 
 use event::Events;
 pub use event::{Event, Record};
-pub use replay::{Replay, Replaying};
+pub use replay::{Range, Replay, Replaying};
 pub use retry::RETRY_WAITS;
 use retry::Undecided;
 use review_loop::{ReviewLoop, move_past_unreviewed};

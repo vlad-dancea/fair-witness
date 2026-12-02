@@ -122,12 +122,10 @@ fn studied() -> Studied {
 
 fn replayed(source: &GitRepo, range: &Range) -> Vec<(String, Vec<Change>)> {
     let history = History::open(source.path().to_str().unwrap(), range).unwrap();
-    history
-        .commits()
-        .iter()
-        .map(|commit| {
-            history.check_out(commit).unwrap();
-            (commit.id.clone(), history.changes(commit).unwrap())
+    (0..history.commit_count())
+        .map(|at| {
+            let Step { commit, changes } = history.step(at).unwrap();
+            (commit, changes)
         })
         .collect()
 }
@@ -165,21 +163,20 @@ fn replays_only_the_commits_after_from_up_to_and_including_to() {
 
 #[test]
 fn checks_out_each_commit_without_the_history_or_what_the_next_adds() {
-    let Studied { repo, line } = studied();
+    let Studied { repo, .. } = studied();
     let history = History::open(repo.path().to_str().unwrap(), &Range::default()).unwrap();
     let on_disk = |path: &str| history.root().join(path).exists();
 
-    history.check_out(&history.commits()[1]).unwrap();
+    history.step(1).unwrap();
     assert_eq!(
         fs::read(history.root().join("data/a.csv")).unwrap(),
         b"id\n1\n2\n"
     );
     assert!(on_disk("notes.txt") && !on_disk("data/c.csv"));
-    history.check_out(&history.commits()[3]).unwrap();
+    history.step(3).unwrap();
     assert!(!on_disk("notes.txt") && on_disk("data/c.csv"));
     // The folder is no repository, so a model that reads it cannot read what comes later.
     assert!(!on_disk(".git"));
-    assert_eq!(history.commit_count(), line.len());
 }
 
 #[test]

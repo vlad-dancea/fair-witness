@@ -59,9 +59,9 @@ flowchart LR
 
 ## Replaying a history
 
-`fair-witness replay` builds a `Replay` in [`commands/replay.rs`](../crates/fair-witness/src/commands/replay.rs) and calls `Replay::start` in [`session/replay.rs`](../crates/fair-witness-core/src/session/replay.rs). It has no watcher, no queue and no state. `History::open` in [`history.rs`](../crates/fair-witness-core/src/history.rs) runs the git binary to clone the repository into a temporary folder and to list the first-parent commits. The task `start` spawns takes the commits in order and, for each one:
+`fair-witness replay` opens a `Replay` in [`commands/replay.rs`](../crates/fair-witness/src/commands/replay.rs) and calls `Replay::start` in [`session/replay.rs`](../crates/fair-witness-core/src/session/replay.rs). It has no watcher, no queue and no state. `Replay::open` has `History::open` in [`history.rs`](../crates/fair-witness-core/src/history.rs) run the git binary to clone the repository into a temporary folder and to list the first-parent commits. `Replay::start` spawns a task that takes the commits in order and, for each one:
 
-1. `History::check_out` makes the work folder hold the commit, and `History::changes` turns its diff against the first parent into `Change` values.
+1. `History::step` makes the work folder hold the commit and turns its diff against the first parent into `Change` values.
 2. The `Filter` drops the paths that `run` also skips. A commit with nothing left gets no set.
 3. The task sends `Event::Changes` with the commit's id and the next set number.
 4. `ReviewLoop::decide` reviews the set to its end, with the waits that `Retries` allows, and sends the verdict. The task checks out the next commit only after that, since a review reads the folder.
