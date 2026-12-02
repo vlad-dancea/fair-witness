@@ -33,7 +33,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use report::{Accuracy, Refused, RunOutcome};
-use run::{API_KEY, Model, Settings};
+use run::{API_KEY, Mode, Model, Settings};
 use scenario::{Kind, Scenario};
 
 /// Each run holds an inotify instance, and Linux allows a user 128 by default, which editors and
@@ -197,17 +197,20 @@ fn run() -> Result<bool> {
         None => built_binary()?,
     };
     let mut models = models(&args)?;
-    let fake = models == [Model::Fake];
-    let scenarios = load(&args.scenarios, &args.names, fake)?;
-    let repeats = args
-        .repeats
-        .map_or(if fake { 1 } else { REPEATS }, usize::from);
-    let api_key = if fake {
-        None
-    } else {
-        env::var(API_KEY).ok().filter(|key| !key.is_empty())
+    let mode = models.first().map_or(Mode::Fake, Model::mode);
+    let scenarios = load(&args.scenarios, &args.names, mode)?;
+    let repeats = args.repeats.map_or(
+        match mode {
+            Mode::Fake => 1,
+            Mode::Real => REPEATS,
+        },
+        usize::from,
+    );
+    let api_key = match mode {
+        Mode::Fake => None,
+        Mode::Real => env::var(API_KEY).ok().filter(|key| !key.is_empty()),
     };
-    if !fake && api_key.is_none() {
+    if mode == Mode::Real && api_key.is_none() {
         eprintln!("{API_KEY} is not set, so the models are asked without an API key.");
     }
     if api_key.is_some() && in_the_clear(&args.ai_url) {
@@ -259,7 +262,7 @@ fn run() -> Result<bool> {
     let results = Results {
         started: Timestamp::now(),
         status: Status::Running,
-        ai_url: (!fake).then(|| args.ai_url.clone()),
+        ai_url: (mode == Mode::Real).then(|| args.ai_url.clone()),
         repeats,
         debounce_ms: Debounces {
             edge_cases: args.debounce_ms,
@@ -271,7 +274,7 @@ fn run() -> Result<bool> {
         runs: Vec::new(),
     };
     let output = Output::create(&args.output, results)?;
-    if !fake {
+    if mode == Mode::Real {
         eprintln!(
             "The results go to {} as the runs end.",
             output.folder.display()
@@ -280,7 +283,7 @@ fn run() -> Result<bool> {
     let output = Arc::new(Mutex::new(output));
     #[cfg(unix)]
     save_on_signal(Arc::clone(&output))?;
-    let ran = run_all(&jobs, &settings, at_once, !fake, &output);
+    let ran = run_all(&jobs, &settings, at_once, mode, &output);
     if run::stopping() {
         // The signal ends the runner, with its exit code, once the runs that ended are saved.
         loop {
@@ -298,19 +301,20 @@ fn run() -> Result<bool> {
     let refused = mem::take(&mut output.results.refused);
     drop(output);
     let one_each = jobs.len() == scenarios.len();
-    if fake {
-        print!("{}", tables::passed(&outcomes, one_each));
-    } else if !outcomes.is_empty() {
-        print!("{}", tables::accuracy(&outcomes, &accuracy));
+    match mode {
+        Mode::Fake => print!("{}", tables::passed(&outcomes, one_each)),
+        Mode::Real if !outcomes.is_empty() => {
+            print!("{}", tables::accuracy(&outcomes, &accuracy));
+        }
+        Mode::Real => {}
     }
     print!("{}", tables::refused(&refused));
-    print!("{}", tables::problems(&outcomes, fake, one_each));
+    print!("{}", tables::problems(&outcomes, mode, one_each));
     let passed = outcomes.iter().filter(|outcome| outcome.passed).count();
     let runs = if one_each { "scenarios" } else { "runs" };
-    let went = if fake {
-        "passed"
-    } else {
-        "ran without problems"
+    let went = match mode {
+        Mode::Fake => "passed",
+        Mode::Real => "ran without problems",
     };
     let refusals = match refused.len() {
         0 => String::new(),
@@ -381,9 +385,9 @@ fn built_binary() -> Result<PathBuf> {
 }
 
 /// The scenarios in `root` whose names contain one of `names`, or all of them without names,
-/// and only the realistic ones unless the model is the `fake` one, since the edge cases measure
-/// nothing. One that cannot be read stops the runner before anything runs.
-fn load(root: &Path, names: &[String], fake: bool) -> Result<Vec<Scenario>> {
+/// and only the realistic ones unless the `mode` is fake, since the edge cases measure nothing.
+/// One that cannot be read stops the runner before anything runs.
+fn load(root: &Path, names: &[String], mode: Mode) -> Result<Vec<Scenario>> {
     let found = scenario::find(root)?;
     let mut seen = HashSet::new();
     for (_, dir) in &found {
@@ -419,7 +423,7 @@ fn load(root: &Path, names: &[String], fake: bool) -> Result<Vec<Scenario>> {
     }
     let chosen: Vec<(Kind, PathBuf)> = named
         .into_iter()
-        .filter(|(kind, _)| fake || *kind == Kind::Realistic)
+        .filter(|(kind, _)| mode == Mode::Fake || *kind == Kind::Realistic)
         .collect();
     if chosen.is_empty() {
         bail!(
@@ -500,13 +504,13 @@ fn taking_turns(models: &[Model]) -> Vec<(usize, &Model)> {
 }
 
 /// Runs `jobs` in their order, `at_once` at a time, and saves how each went with its events in
-/// `output` as it ends. With `progress`, says on stderr when each one ends, since a real model
-/// takes a while. Once a run cannot be saved, no other starts.
+/// `output` as it ends. In real mode, says on stderr when each one ends, since a real model takes
+/// a while. Once a run cannot be saved, no other starts.
 fn run_all(
     jobs: &[Job],
     settings: &Settings,
     at_once: usize,
-    progress: bool,
+    mode: Mode,
     output: &Mutex<Output>,
 ) -> Result<()> {
     let next = AtomicUsize::new(0);
@@ -525,10 +529,10 @@ fn run_all(
                         return;
                     }
                     let outcome = report::judge(job.scenario, job.model, job.repeat, &ran);
-                    let how = progress.then(|| {
+                    let how = (mode == Mode::Real).then(|| {
                         format!(
                             "{}: {} of {} right{}",
-                            tables::label(&outcome, false, false),
+                            tables::label(&outcome, Mode::Real, false),
                             outcome.sets_correct(),
                             outcome.sets.len(),
                             if outcome.passed {
@@ -695,7 +699,7 @@ mod tests {
             (Kind::EdgeCase, "many-files"),
         ]);
 
-        let fake = load(root.path(), &[], true).unwrap();
+        let fake = load(root.path(), &[], Mode::Fake).unwrap();
         assert_eq!(
             names(&fake),
             [
@@ -710,7 +714,7 @@ mod tests {
             root.path().join("realistic/linked"),
         )
         .unwrap();
-        let real = load(root.path(), &[], false).unwrap();
+        let real = load(root.path(), &[], Mode::Real).unwrap();
         assert_eq!(names(&real), [(Kind::Realistic, "notes")]);
         // Nor through a linked folder of realistic scenarios.
         #[cfg(unix)]
@@ -721,13 +725,15 @@ mod tests {
                 linked.path().join("realistic"),
             )
             .unwrap();
-            let error = load(linked.path(), &[], false).map(|_| ()).unwrap_err();
+            let error = load(linked.path(), &[], Mode::Real)
+                .map(|_| ())
+                .unwrap_err();
             assert!(
                 error.to_string().starts_with("found no scenarios"),
                 "{error}"
             );
         }
-        let error = load(root.path(), &["names".to_string()], false)
+        let error = load(root.path(), &["names".to_string()], Mode::Real)
             .map(|_| ())
             .unwrap_err();
         assert_eq!(
@@ -744,7 +750,7 @@ mod tests {
     fn refuses_two_scenarios_of_one_name() {
         let root = scenarios(&[(Kind::EdgeCase, "notes"), (Kind::Realistic, "notes")]);
 
-        let error = load(root.path(), &[], true).map(|_| ()).unwrap_err();
+        let error = load(root.path(), &[], Mode::Fake).map(|_| ()).unwrap_err();
         assert_eq!(
             error.to_string(),
             format!(

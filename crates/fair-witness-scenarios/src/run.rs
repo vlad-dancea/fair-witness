@@ -65,7 +65,22 @@ pub enum Model {
     Real(AiConfig),
 }
 
+/// Whether the runner reviews with the fake model, whose verdicts are the scenario's own, or
+/// with real models, whose verdicts it measures. One runner has one mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Fake,
+    Real,
+}
+
 impl Model {
+    pub fn mode(&self) -> Mode {
+        match self {
+            Model::Fake => Mode::Fake,
+            Model::Real(_) => Mode::Real,
+        }
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Model::Fake => "fake",
@@ -275,7 +290,7 @@ fn witness_command(
             "--debounce-ms={}",
             settings.debounce_for(scenario).as_millis()
         ));
-    if *model == Model::Fake {
+    if model.mode() == Mode::Fake {
         command.arg(format!("--retry-wait-ms={}", FAKE_RETRY_WAIT.as_millis()));
     }
     match (model, &settings.api_key) {
