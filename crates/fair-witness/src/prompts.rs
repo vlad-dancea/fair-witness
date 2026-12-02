@@ -1,6 +1,6 @@
 use anyhow::Result;
 use dialoguer::{Confirm, Input, Password};
-use fair_witness_core::auth::{Notices, Prompts};
+use fair_witness_core::damap::{Notices, Prompts};
 
 /// Asks for what the login needs on the terminal.
 pub struct TerminalPrompts;
