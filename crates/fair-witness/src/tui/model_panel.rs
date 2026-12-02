@@ -102,6 +102,7 @@ impl ModelPanel {
     pub fn handle_key(&mut self, key: KeyEvent) -> PanelOutcome {
         match key.code {
             KeyCode::Esc => return PanelOutcome::Closed,
+            // The choice being checked stays as it is until the API answers.
             _ if matches!(self.check, Check::Running { .. }) => {}
             KeyCode::Enter => match self.chosen() {
                 Some(choice) if choice == self.current => {

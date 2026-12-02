@@ -76,6 +76,8 @@ impl fmt::Display for OAuthError {
     }
 }
 
+/// An error status from an endpoint of the login server, with the OAuth error in its body if it
+/// held one.
 struct Refusal {
     endpoint: String,
     status: StatusCode,
