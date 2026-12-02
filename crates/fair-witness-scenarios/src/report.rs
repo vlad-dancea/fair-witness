@@ -287,8 +287,6 @@ impl SetOutcome {
     }
 }
 
-/// Compares the events of run `repeat` of a scenario with `model` with what the scenario
-/// expects of each change set.
 pub fn judge(scenario: &Scenario, model: &Model, repeat: usize, ran: &Ran) -> RunOutcome {
     let mut problems: Vec<String> = ran.error.iter().cloned().collect();
     let mut sets: Vec<SetOutcome> = scenario.sets.iter().cloned().map(SetOutcome::new).collect();

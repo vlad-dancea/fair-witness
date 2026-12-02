@@ -165,7 +165,6 @@ impl Known {
         }
     }
 
-    /// Applies a rename whose event happened `at`.
     fn rename(&mut self, from: &Path, to: &Path, at: Instant, changes: &mut Vec<Change>) {
         let to_dir = fs::symlink_metadata(to).is_ok_and(|metadata| metadata.is_dir());
         // A move out of the project is a deletion, as when only its source is

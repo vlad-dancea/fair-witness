@@ -12,9 +12,7 @@ use serde_json::Value;
 
 use crate::net::{self, SecretUrl, WebUrl, may_go_away, retry_after};
 
-/// How long listing the models may take.
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long connecting to the API for a chat request may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// An OpenAI-compatible API, with the key each request to it carries if it needs one.

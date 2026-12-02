@@ -1,6 +1,5 @@
 //! Hiding an API key in what an API answered, which may repeat it.
 
-/// Stands in for the API key.
 const HIDDEN_KEY: &str = "[API key]";
 
 /// Whether `hide` finds `key` behind every escape JSON has for it: a key of printable ASCII

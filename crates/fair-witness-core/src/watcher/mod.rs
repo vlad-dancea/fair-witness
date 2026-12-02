@@ -138,7 +138,6 @@ impl FolderWatcher {
         mem::take(&mut self.first_look)
     }
 
-    /// Polls the files of the held set for writes if it is time to.
     fn poll_writes_if_due(&mut self) {
         let Some(held) = &mut self.held else {
             return;
@@ -536,7 +535,6 @@ mod tests {
         let mut watcher = watch(root);
 
         write(root, ".pytest_cache/v/cache/lastfailed", "{}");
-        // As `cargo build` does, in one change set.
         fs::create_dir(root.join("target")).unwrap();
         write(root, "target/CACHEDIR.TAG", CARGO_TAG);
         write(root, "target/debug/app", "x");

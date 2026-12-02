@@ -27,7 +27,6 @@ pub struct Held {
     pub changes: Vec<Change>,
     pub first: Instant,
     last: Instant,
-    /// When the watcher polls the set's files next.
     pub next_poll: Instant,
     /// The paths the set created, changed or renamed something to, under the names its later
     /// renames gave them, without what it deleted.

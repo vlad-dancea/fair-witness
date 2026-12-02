@@ -10,7 +10,6 @@ use tokio::sync::mpsc::UnboundedSender;
 /// What the debouncer hands on: the events of a batch, with when it handed them on.
 pub(super) type Delivery = (Instant, DebounceEventResult);
 
-/// A debouncer that watches `root` and sends each delivery to `sender`.
 pub(super) fn start(
     root: &Path,
     debounce: Duration,
@@ -69,7 +68,6 @@ pub(super) fn explain(mut error: notify::Error) -> (Option<PathBuf>, String) {
     (folder, cause)
 }
 
-/// Why watching `root` could not start.
 pub(super) fn not_started(error: notify::Error, root: &Path) -> anyhow::Error {
     let (folder, cause) = explain(error);
     anyhow!(

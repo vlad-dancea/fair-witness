@@ -12,7 +12,6 @@ use crate::net::{self, SecretUrl, may_go_away, retry_after};
 
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
-/// How long a request to the login server may take.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The longest wait between polls for the login after failed ones, unless the login server asks
@@ -77,13 +76,10 @@ impl fmt::Display for OAuthError {
     }
 }
 
-/// An error status from an endpoint of the login server, with the OAuth error in its body if it
-/// held one.
 struct Refusal {
     endpoint: String,
     status: StatusCode,
     error: Option<OAuthError>,
-    /// How long it asks to wait before the next request, if it says.
     retry_after: Option<Duration>,
 }
 
@@ -172,7 +168,6 @@ async fn post(
     }))
 }
 
-/// Reads what `endpoint` answered in `response` as `T`.
 async fn read<T: DeserializeOwned>(endpoint: &str, response: Response) -> Result<T> {
     let status = response.status();
     response
@@ -511,7 +506,6 @@ mod tests {
         );
     }
 
-    /// The login server at `url`, with all its endpoints there.
     fn login_server(url: &str) -> Oidc {
         let endpoint = |path: &str| SecretUrl::named(&format!("{url}/{path}")).unwrap();
         Oidc {

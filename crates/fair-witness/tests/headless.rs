@@ -39,7 +39,6 @@ impl Run {
         Self::start_with(here, arguments, &[])
     }
 
-    /// Like `start`, with the environment variables `env` set as well.
     fn start_with(here: &Path, arguments: &[&str], env: &[(&str, &str)]) -> Self {
         let mut run = Self::start_unread(here, arguments, env);
         run.stdout = lines(run.unread.take().unwrap());
