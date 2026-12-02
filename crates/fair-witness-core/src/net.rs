@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use reqwest::redirect::Policy;
-use reqwest::{Client, ClientBuilder, StatusCode};
+use reqwest::{Client, ClientBuilder, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
@@ -110,6 +110,34 @@ impl<U: AsRef<str>> SecretUrl<U> {
 
     pub(crate) fn as_str(&self) -> &str {
         self.0.as_ref()
+    }
+
+    /// A GET request for `path` on this server, with `token` as its bearer token when there is
+    /// one.
+    pub(crate) fn get(
+        &self,
+        http: &Client,
+        path: &str,
+        token: Option<&str>,
+    ) -> Result<RequestBuilder> {
+        let request = http.get(under(self.as_str(), path)?);
+        Ok(match token {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a token leaves only to a SecretUrl, which refuses plain HTTP to another machine"
+            )]
+            Some(token) => request.bearer_auth(token),
+            None => request,
+        })
+    }
+
+    /// A POST request to this address that carries `form`, which may hold a password or token.
+    pub(crate) fn post_form(&self, http: &Client, form: &[(&str, &str)]) -> RequestBuilder {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a form leaves only to a SecretUrl, which refuses plain HTTP to another machine"
+        )]
+        http.post(self.as_str()).form(form)
     }
 }
 

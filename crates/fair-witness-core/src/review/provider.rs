@@ -66,10 +66,15 @@ pub async fn list_models(api: &Api) -> Result<Vec<String>> {
     )
     .build()?;
     let url = net::under(url, "models")?;
-    let mut request = http.get(&url);
-    if let Some(key) = api.key() {
-        request = request.bearer_auth(key);
-    }
+    let request = http.get(&url);
+    let request = match api.key() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Api holds the key, and sends it to the URL it was built with"
+        )]
+        Some(key) => request.bearer_auth(key),
+        None => request,
+    };
     let response = request
         .send()
         .await
@@ -100,6 +105,10 @@ pub(super) fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> 
     // genai joins its paths to the endpoint and keeps its query.
     let endpoint = Endpoint::from_owned(net::under(url, "")?);
     let auth = match api.key.clone() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Api holds the key, and sends it to the URL it was built with"
+        )]
         Some(key) => AuthData::from_single(key),
         // genai's OpenAI adapter sends `Authorization: Bearer ` even without a key, which an API
         // that takes none can refuse. The override sends the chat request to the URL genai would

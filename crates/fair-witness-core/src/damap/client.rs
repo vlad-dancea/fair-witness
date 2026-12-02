@@ -106,15 +106,10 @@ impl Damap {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
-        let request = self.http.get(net::under(self.url.as_str(), path)?);
-        send_json(self.authorize(request), path).await
-    }
-
-    fn authorize(&self, request: RequestBuilder) -> RequestBuilder {
-        match &self.access_token {
-            Some(token) => request.bearer_auth(token),
-            None => request,
-        }
+        let request = self
+            .url
+            .get(&self.http, path, self.access_token.as_deref())?;
+        send_json(request, path).await
     }
 }
 
