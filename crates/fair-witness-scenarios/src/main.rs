@@ -27,7 +27,7 @@ use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{InTheClear, WebUrl};
 use fair_witness_core::project::AiConfig;
 use fair_witness_core::review::Api;
-use fair_witness_core::secret::can_hide;
+use fair_witness_core::review::secret::can_hide;
 use jiff::Timestamp;
 
 use output::{Debounces, Finished, Output, Results, Status};

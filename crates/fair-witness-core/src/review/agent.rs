@@ -1,6 +1,8 @@
+mod retry;
+
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use genai::Client;
@@ -8,31 +10,18 @@ use genai::chat::{
     CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatResponse, ReasoningEffort, Tool,
     ToolChoice, ToolResponse,
 };
-use reqwest::StatusCode;
 use serde_json::json;
 use tokio::sync::Notify;
 
 use super::prompt::{self, SYSTEM_PROMPT};
-use super::provider::{
-    Api, asks_to_allow_effort, blip, openai_compatible, refused, timed_out, why_failed,
-};
-use super::reviewer::{Input, Refused, ReviewFuture, Reviewer};
+use super::provider::{Api, Failure, classify, message, openai_compatible, why_failed};
+use super::reviewer::{Input, ReviewFuture, Reviewer};
+use super::secret;
 use super::tools::Tools;
 use super::{Trace, Verdict};
 use crate::model::{Effort, ModelChoice};
-use crate::secret;
 
 const MAX_TURNS: usize = 12;
-/// How often a request goes again after a failure that may go away, such as 429 Too Many
-/// Requests. Reviews that share a model race for each request its limit frees, so one can lose
-/// several times.
-const MAX_RETRIES: usize = 10;
-/// The longest wait before a retry. A limit per minute never asks for more, and a review is not
-/// worth holding for a longer one, such as a daily quota.
-const MAX_WAIT: Duration = Duration::from_secs(60);
-/// How often a request goes again after a reply that could not be read. A small model now and
-/// then writes a tool call that is not JSON, and asked again, it usually writes it right.
-const MAX_REASKS: usize = 2;
 /// How long the API may take to answer one request. A reply at a high effort from a busy API
 /// can take minutes.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -233,7 +222,7 @@ impl ModelReviewer {
                 answered => answered,
             }
         };
-        let checked = tokio::time::timeout(CHECK_WAIT, asked)
+        let check = tokio::time::timeout(CHECK_WAIT, asked)
             .await
             .unwrap_or_else(|_| {
                 ChoiceCheck::Unknown(format!(
@@ -241,7 +230,7 @@ impl ModelReviewer {
                     CHECK_WAIT.as_secs()
                 ))
             });
-        match checked {
+        match check {
             ChoiceCheck::Accepted => ChoiceCheck::Accepted,
             ChoiceCheck::Refused(message) => ChoiceCheck::Refused(self.reportable(message)),
             ChoiceCheck::Unknown(why) => ChoiceCheck::Unknown(self.reportable(why)),
@@ -255,144 +244,6 @@ impl ModelReviewer {
         match text.char_indices().nth(MAX_ANSWER) {
             Some((end, _)) => format!("{}…", &text[..end]),
             None => text,
-        }
-    }
-
-    /// Sends `request` and gives back the reply with how long it took. After a failure that may
-    /// go away, waits as long as the API asks and sends it again, and when the reply cannot be
-    /// read, sends it again at once.
-    async fn ask(
-        &self,
-        model: &str,
-        request: &ChatRequest,
-        options: &ChatOptions,
-        turn: usize,
-        trace: &(dyn Fn(Trace) + Sync),
-    ) -> Result<(ChatResponse, Duration)> {
-        let mut retry = 0;
-        let mut reasks = 0;
-        loop {
-            let e = match self.send(model, request, options, turn, trace).await {
-                Ok(replied) => return Ok(replied),
-                Err(e) => e,
-            };
-            let why = if timed_out(&e) {
-                format!(
-                    "the API did not answer within {}",
-                    spoken(self.request_timeout)
-                )
-            } else {
-                why_failed(&e)
-            };
-            let why = self.reportable(why);
-            let failed = match blip(&e) {
-                None => format!("the model {model} failed"),
-                Some(blip) => {
-                    let answered = blip
-                        .status
-                        .map_or("failed".to_string(), |status| format!("answered {status}"));
-                    // Without a hint, the waits grow from 2 seconds.
-                    let wait = blip
-                        .retry_after
-                        .unwrap_or_else(|| Duration::from_secs(2 << retry.min(5)).min(MAX_WAIT));
-                    if retry == MAX_RETRIES {
-                        format!("the model {model} still {answered} after {MAX_RETRIES} retries")
-                    } else if wait > MAX_WAIT {
-                        format!(
-                            "the model {model} {answered} and asks to wait {} s, longer than \
-                             fair-witness waits ({} s)",
-                            wait.as_secs(),
-                            MAX_WAIT.as_secs()
-                        )
-                    } else {
-                        retry += 1;
-                        let wait_ms = millis(wait);
-                        trace(if blip.status == Some(StatusCode::TOO_MANY_REQUESTS) {
-                            Trace::RateLimited {
-                                turn,
-                                retry,
-                                wait_ms,
-                                body: self.reportable(blip.body),
-                            }
-                        } else {
-                            Trace::Retrying {
-                                turn,
-                                retry,
-                                wait_ms,
-                                why,
-                            }
-                        });
-                        tokio::time::sleep(wait).await;
-                        continue;
-                    }
-                }
-            };
-            trace(Trace::Failed(why.clone()));
-            if matches!(e, genai::Error::ChatResponseGeneration { .. }) && reasks < MAX_REASKS {
-                reasks += 1;
-                continue;
-            }
-            let cause = match refused(&e) {
-                Some(_) => anyhow::Error::new(Refused(why)),
-                None => anyhow!(why),
-            };
-            return Err(cause.context(failed));
-        }
-    }
-
-    /// Sends `request` and gives back the reply with how long it took. When the API asks for
-    /// `allowed_openai_params`, sends it again with the field.
-    async fn send(
-        &self,
-        model: &str,
-        request: &ChatRequest,
-        options: &ChatOptions,
-        turn: usize,
-        trace: &(dyn Fn(Trace) + Sync),
-    ) -> genai::Result<(ChatResponse, Duration)> {
-        // The options always carry a budget, so whether the request names an effort shows only
-        // in the extra body.
-        let effort = options
-            .extra_body
-            .as_ref()
-            .is_some_and(|body| body.get("reasoning_effort").is_some());
-        loop {
-            let allowing = effort
-                && self
-                    .allowing_effort
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .contains(model);
-            let options = if allowing {
-                with_effort_allowed(options)
-            } else {
-                options.clone()
-            };
-            trace(Trace::Request { turn });
-            let asked = Instant::now();
-            let e = match self
-                .client
-                .exec_chat(model, request.clone(), Some(&options))
-                .await
-            {
-                Ok(response) => return Ok((response, asked.elapsed())),
-                Err(e) => e,
-            };
-            if effort
-                && !allowing
-                && let Some(body) = asks_to_allow_effort(&e)
-            {
-                self.allowing_effort
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(model.to_string());
-                trace(Trace::EffortNotAllowed {
-                    turn,
-                    body: self.reportable(body),
-                });
-                continue;
-            }
-            return Err(e);
         }
     }
 }
@@ -425,12 +276,13 @@ impl Reviewer for ModelReviewer {
 /// What the answer to a check says of the model and effort.
 fn checked(answer: genai::Result<(ChatResponse, Duration)>) -> ChoiceCheck {
     match answer {
-        // genai could not read a reply that came with a success status, which a reply cut off
-        // after one token, such as in the middle of a tool call, need not be.
-        Ok(_) | Err(genai::Error::ChatResponseGeneration { .. }) => ChoiceCheck::Accepted,
-        Err(e) => match refused(&e) {
-            Some(message) => ChoiceCheck::Refused(message),
-            None => ChoiceCheck::Unknown(why_failed(&e)),
+        Ok(_) => ChoiceCheck::Accepted,
+        Err(e) => match classify(&e) {
+            // genai could not read a reply that came with a success status, which a reply cut off
+            // after one token, such as in the middle of a tool call, need not be.
+            Failure::Unreadable => ChoiceCheck::Accepted,
+            Failure::Refused { body, .. } => ChoiceCheck::Refused(message(&body)),
+            _ => ChoiceCheck::Unknown(why_failed(&e)),
         },
     }
 }
@@ -472,14 +324,6 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// `options` with the field that lets LiteLLM pass the effort on to a model it does not know to
-/// take one.
-fn with_effort_allowed(options: &ChatOptions) -> ChatOptions {
-    let mut body = options.extra_body.clone().unwrap_or_else(|| json!({}));
-    body["allowed_openai_params"] = json!(["reasoning_effort"]);
-    options.clone().with_extra_body(body)
-}
-
 fn verdict_tool() -> Tool {
     Tool::new("report_verdict")
         .with_description("Hand in the verdict. Ends the review.")
@@ -504,31 +348,20 @@ fn verdict_tool() -> Tool {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
+mod fixtures {
+    use std::path::Path;
+    use std::sync::Mutex;
 
-    use serde_json::Value;
+    use anyhow::Result;
+    use serde_json::{Value, json};
 
-    use super::*;
-    use crate::testing::{
-        EFFORT_NOT_ALLOWED, EFFORT_REFUSED, Reply, api, asking_to_wait, bad_request, cut_off,
-        failure, fake_model, hang_up, no_answer, one_token, page, redirect, too_many_requests,
-        tool_call,
-    };
+    use super::ModelReviewer;
+    use crate::model::ModelChoice;
+    use crate::review::{Input, Reviewer, Trace, Verdict};
+    use crate::testing::{api, tool_call};
     use crate::watcher::{Change, Filter};
 
-    fn input<'a>(root: &'a std::path::Path, dmp: &'a str, changes: &'a [Change]) -> Input<'a> {
-        Input {
-            root,
-            // Leaked, so that a test can build its input in the call that takes it.
-            filter: Box::leak(Box::new(Filter::new(root).unwrap())),
-            dmp,
-            changes,
-            since_last_run: false,
-        }
-    }
-
-    fn reviewer(url: String) -> ModelReviewer {
+    pub(super) fn reviewer(url: String) -> ModelReviewer {
         ModelReviewer::new(
             &api(&url, Some("sk-test")),
             ModelChoice {
@@ -538,6 +371,49 @@ mod tests {
         )
         .unwrap()
     }
+
+    pub(super) async fn traced(
+        reviewer: &ModelReviewer,
+        root: &Path,
+        dmp: &str,
+        changes: &[Change],
+    ) -> (Result<Verdict>, Vec<Trace>) {
+        let filter = Filter::new(root).unwrap();
+        let input = Input {
+            root,
+            filter: &filter,
+            dmp,
+            changes,
+            since_last_run: false,
+        };
+        let traces = Mutex::new(Vec::new());
+        let reviewed = reviewer
+            .review(&input, &|trace| traces.lock().unwrap().push(trace))
+            .await;
+        (reviewed, traces.into_inner().unwrap())
+    }
+
+    pub(super) fn verdict() -> Value {
+        tool_call(
+            "report_verdict",
+            json!({ "contradicts": false, "explanation": "A log file." }),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use serde_json::Value;
+
+    use super::fixtures::{reviewer, traced, verdict};
+    use super::*;
+    use crate::testing::{
+        EFFORT_NOT_ALLOWED, EFFORT_REFUSED, api, bad_request, failure, fake_model, one_token,
+        too_many_requests, tool_call,
+    };
+    use crate::watcher::Change;
 
     #[tokio::test]
     async fn runs_tools_until_the_model_reports_a_verdict() {
@@ -557,18 +433,14 @@ mod tests {
         ]);
         let reviewer = reviewer(endpoint);
 
-        let traces = Mutex::new(Vec::new());
-        let verdict = reviewer
-            .review(
-                &input(
-                    root.path(),
-                    r#"{"dmp": {"dataset": [{"personal_data": "no"}]}}"#,
-                    &[Change::Created("data/patients.csv".into())],
-                ),
-                &|trace| traces.lock().unwrap().push(trace),
-            )
-            .await
-            .unwrap();
+        let (verdict, traces) = traced(
+            &reviewer,
+            root.path(),
+            r#"{"dmp": {"dataset": [{"personal_data": "no"}]}}"#,
+            &[Change::Created("data/patients.csv".into())],
+        )
+        .await;
+        let verdict = verdict.unwrap();
 
         assert!(verdict.contradicts);
         assert_eq!(
@@ -587,7 +459,6 @@ mod tests {
         let tool_message = messages.iter().find(|m| m["role"] == "tool").unwrap();
         assert_eq!(tool_message["content"], "name,diagnosis\n");
 
-        let traces = traces.into_inner().unwrap();
         let (Trace::Setup { system, dmp, .. }, Trace::Prompt(about_changes)) =
             (&traces[0], &traces[2])
         else {
@@ -644,10 +515,7 @@ mod tests {
                 },
             )
             .unwrap();
-            reviewer
-                .review(&input(root.path(), "{}", &[]), &|_| {})
-                .await
-                .unwrap();
+            traced(&reviewer, root.path(), "{}", &[]).await.0.unwrap();
             let mut body = server.join().unwrap().remove(0).1;
             body.as_object_mut().unwrap().retain(|key, _| {
                 ["model", "reasoning_effort", "allowed_openai_params"].contains(&key.as_str())
@@ -677,10 +545,7 @@ mod tests {
         )
         .unwrap();
 
-        reviewer
-            .review(&input(root.path(), "{}", &[]), &|_| {})
-            .await
-            .unwrap();
+        traced(&reviewer, root.path(), "{}", &[]).await.0.unwrap();
 
         let body = server.join().unwrap().remove(0).1;
         let mut fields: Vec<&str> = body
@@ -710,19 +575,12 @@ mod tests {
             ),
         ]);
 
-        let traces = Mutex::new(Vec::new());
-        reviewer(endpoint)
-            .review(
-                &input(root.path(), "{}", &[Change::Created("log.txt".into())]),
-                &|trace| traces.lock().unwrap().push(trace),
-            )
-            .await
-            .unwrap();
+        let changes = [Change::Created("log.txt".into())];
+        let (reviewed, traces) = traced(&reviewer(endpoint), root.path(), "{}", &changes).await;
 
+        reviewed.unwrap();
         server.join().unwrap();
         let results: Vec<(String, String, bool)> = traces
-            .into_inner()
-            .unwrap()
             .into_iter()
             .filter_map(|trace| match trace {
                 Trace::ToolResult {
@@ -763,9 +621,9 @@ mod tests {
             .map(|i| Change::Created(format!("data/raw/{i}.csv").into()))
             .collect();
 
-        reviewer(endpoint)
-            .review(&input(root.path(), "{}", &changes), &|_| {})
+        traced(&reviewer(endpoint), root.path(), "{}", &changes)
             .await
+            .0
             .unwrap();
 
         let body = &server.join().unwrap()[0].1;
@@ -798,18 +656,11 @@ mod tests {
             verdict(),
         ]);
 
-        let traces = Mutex::new(Vec::new());
-        reviewer(endpoint)
-            .review(&input(root.path(), "{}", &changes), &|trace| {
-                traces.lock().unwrap().push(trace);
-            })
-            .await
-            .unwrap();
+        let (reviewed, traces) = traced(&reviewer(endpoint), root.path(), "{}", &changes).await;
 
+        reviewed.unwrap();
         server.join().unwrap();
         let outputs: Vec<String> = traces
-            .into_inner()
-            .unwrap()
             .into_iter()
             .filter_map(|trace| match trace {
                 Trace::ToolResult { output, .. } => Some(output),
@@ -828,769 +679,6 @@ mod tests {
                     lines[..200].join("\n")
                 ),
                 lines[200..].join("\n"),
-            ]
-        );
-    }
-
-    fn verdict() -> Value {
-        tool_call(
-            "report_verdict",
-            json!({ "contradicts": false, "explanation": "A log file." }),
-        )
-    }
-
-    #[tokio::test]
-    async fn waits_as_long_as_the_api_asks_and_sends_the_request_again() {
-        let root = tempfile::tempdir().unwrap();
-        let refused = "Rate limit exceeded. Request limit (25/min) (Retry after 1s).";
-        let (endpoint, server) =
-            fake_model(vec![too_many_requests(None, refused), verdict().into()]);
-
-        let traces = Mutex::new(Vec::new());
-        let asked = Instant::now();
-        let verdict = reviewer(endpoint)
-            .review(
-                &input(root.path(), "{}", &[Change::Created("log.txt".into())]),
-                &|trace| traces.lock().unwrap().push(trace),
-            )
-            .await
-            .unwrap();
-
-        assert!(
-            asked.elapsed() >= Duration::from_secs(1),
-            "{:?}",
-            asked.elapsed()
-        );
-        assert_eq!(verdict.explanation, "A log file.");
-        let requests = server.join().unwrap();
-        assert_eq!(requests[1].1, requests[0].1);
-        let traces: Vec<Trace> = traces
-            .into_inner()
-            .unwrap()
-            .into_iter()
-            .filter(|trace| matches!(trace, Trace::Request { .. } | Trace::RateLimited { .. }))
-            .collect();
-        assert_eq!(
-            traces,
-            [
-                Trace::Request { turn: 1 },
-                Trace::RateLimited {
-                    turn: 1,
-                    retry: 1,
-                    wait_ms: 1000,
-                    body: json!({ "error": { "message": refused, "type": "rate_limit_error" } })
-                        .to_string(),
-                },
-                Trace::Request { turn: 1 },
-            ]
-        );
-    }
-
-    /// A reviewer that gives up on a request after `request` and on a review after `review`.
-    fn timed_reviewer(url: String, request: Duration, review: Duration) -> ModelReviewer {
-        ModelReviewer::with_timeouts(
-            &api(&url, None),
-            ModelChoice {
-                model: "test".to_string(),
-                effort: Effort::default(),
-            },
-            request,
-            review,
-        )
-        .unwrap()
-    }
-
-    /// The traces of requests and of waits before they go again.
-    fn requests_and_waits(traces: Mutex<Vec<Trace>>) -> Vec<Trace> {
-        let mut traces = traces.into_inner().unwrap();
-        traces.retain(|trace| {
-            matches!(
-                trace,
-                Trace::Request { .. } | Trace::RateLimited { .. } | Trace::Retrying { .. }
-            )
-        });
-        traces
-    }
-
-    #[tokio::test]
-    async fn reaches_a_verdict_after_a_failure_that_goes_away() {
-        let root = tempfile::tempdir().unwrap();
-        let cases = vec![
-            (
-                failure("408 Request Timeout", "The gateway timed out."),
-                "the API answered 408 Request Timeout: The gateway timed out.",
-            ),
-            (
-                failure("409 Conflict", "No replica is free."),
-                "the API answered 409 Conflict: No replica is free.",
-            ),
-            (
-                failure("500 Internal Server Error", "The model failed."),
-                "the API answered 500 Internal Server Error: The model failed.",
-            ),
-            (
-                page("502 Bad Gateway", "<h1>Bad Gateway</h1>"),
-                "the API answered 502 Bad Gateway: <h1>Bad Gateway</h1>",
-            ),
-            (
-                failure("503 Service Unavailable", "The model is loading."),
-                "the API answered 503 Service Unavailable: The model is loading.",
-            ),
-            (
-                failure("504 Gateway Timeout", "The model took too long."),
-                "the API answered 504 Gateway Timeout: The model took too long.",
-            ),
-            (
-                page("200 OK", "<h1>Log in</h1>"),
-                "the API answered with text/html instead of JSON",
-            ),
-            (
-                cut_off(),
-                "the API answered with invalid JSON: EOF while parsing a string at line 1 column 26",
-            ),
-            (
-                hang_up(),
-                "could not reach the API: error sending request for url",
-            ),
-            (no_answer(), "the API did not answer within 1 s"),
-        ];
-
-        // All at once, since each waits its 2 seconds.
-        let reviews: Vec<_> = cases
-            .into_iter()
-            .map(|(reply, why)| {
-                let root = root.path().to_path_buf();
-                tokio::spawn(async move {
-                    let (url, server) = fake_model(vec![reply, verdict().into()]);
-                    let traces = Mutex::new(Vec::new());
-                    let verdict = timed_reviewer(url, Duration::from_secs(1), REVIEW_TIMEOUT)
-                        .review(&input(&root, "{}", &[]), &|trace| {
-                            traces.lock().unwrap().push(trace);
-                        })
-                        .await
-                        .unwrap();
-
-                    assert_eq!(verdict.explanation, "A log file.", "{why}");
-                    let requests = server.join().unwrap();
-                    assert_eq!(requests[1].1, requests[0].1, "{why}");
-                    let mut traces = requests_and_waits(traces);
-                    // The cause of a dropped connection differs between systems.
-                    if let Trace::Retrying { why, .. } = &mut traces[1] {
-                        *why = why.split(" (http").next().unwrap().to_string();
-                    }
-                    assert_eq!(
-                        traces,
-                        [
-                            Trace::Request { turn: 1 },
-                            Trace::Retrying {
-                                turn: 1,
-                                retry: 1,
-                                wait_ms: 2000,
-                                why: why.to_string(),
-                            },
-                            Trace::Request { turn: 1 },
-                        ]
-                    );
-                })
-            })
-            .collect();
-        for review in reviews {
-            review.await.unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn waits_as_long_as_retry_after_says_after_a_failure_that_goes_away() {
-        let root = tempfile::tempdir().unwrap();
-        let (endpoint, server) = fake_model(vec![
-            asking_to_wait(
-                "1",
-                failure("503 Service Unavailable", "The model is loading."),
-            ),
-            verdict().into(),
-        ]);
-
-        let traces = Mutex::new(Vec::new());
-        let asked = Instant::now();
-        reviewer(endpoint)
-            .review(&input(root.path(), "{}", &[]), &|trace| {
-                traces.lock().unwrap().push(trace);
-            })
-            .await
-            .unwrap();
-
-        assert!(
-            asked.elapsed() >= Duration::from_secs(1),
-            "{:?}",
-            asked.elapsed()
-        );
-        assert_eq!(server.join().unwrap().len(), 2);
-        assert_eq!(
-            requests_and_waits(traces),
-            [
-                Trace::Request { turn: 1 },
-                Trace::Retrying {
-                    turn: 1,
-                    retry: 1,
-                    wait_ms: 1000,
-                    why: "the API answered 503 Service Unavailable: The model is loading."
-                        .to_string(),
-                },
-                Trace::Request { turn: 1 },
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn shares_the_retries_and_waits_of_429_with_other_failures() {
-        let root = tempfile::tempdir().unwrap();
-        let (endpoint, server) = fake_model(vec![
-            too_many_requests(Some("0"), "Rate limit exceeded."),
-            failure("503 Service Unavailable", "The model is loading."),
-            verdict().into(),
-        ]);
-
-        let traces = Mutex::new(Vec::new());
-        reviewer(endpoint)
-            .review(&input(root.path(), "{}", &[]), &|trace| {
-                traces.lock().unwrap().push(trace);
-            })
-            .await
-            .unwrap();
-
-        assert_eq!(server.join().unwrap().len(), 3);
-        assert_eq!(
-            requests_and_waits(traces),
-            [
-                Trace::Request { turn: 1 },
-                Trace::RateLimited {
-                    turn: 1,
-                    retry: 1,
-                    wait_ms: 0,
-                    body: json!({
-                        "error": { "message": "Rate limit exceeded.", "type": "rate_limit_error" }
-                    })
-                    .to_string(),
-                },
-                Trace::Request { turn: 1 },
-                Trace::Retrying {
-                    turn: 1,
-                    retry: 2,
-                    wait_ms: 4000,
-                    why: "the API answered 503 Service Unavailable: The model is loading."
-                        .to_string(),
-                },
-                Trace::Request { turn: 1 },
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn fails_at_once_on_a_refusal_that_would_not_go_away() {
-        let root = tempfile::tempdir().unwrap();
-        for (status, message) in [
-            ("400 Bad Request", "The request is malformed."),
-            ("401 Unauthorized", "Incorrect API key provided."),
-            ("403 Forbidden", "This key may not use the model."),
-            ("404 Not Found", "The model test does not exist."),
-        ] {
-            let (endpoint, server) = fake_model(vec![failure(status, message)]);
-            let traces = Mutex::new(Vec::new());
-            let e = reviewer(endpoint)
-                .review(&input(root.path(), "{}", &[]), &|trace| {
-                    traces.lock().unwrap().push(trace);
-                })
-                .await
-                .unwrap_err();
-
-            let why = format!("the API answered {status}: {message}");
-            assert_eq!(format!("{e:#}"), format!("the model test failed: {why}"));
-            assert!(e.downcast_ref::<Refused>().is_some(), "{e:#}");
-            assert_eq!(server.join().unwrap().len(), 1);
-            let traces = traces.into_inner().unwrap();
-            assert_eq!(
-                traces[traces.len() - 2..],
-                [Trace::Request { turn: 1 }, Trace::Failed(why)]
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn fails_at_once_on_a_request_that_would_only_go_the_same_way_again() {
-        let root = tempfile::tempdir().unwrap();
-        // Over the 10 redirects the client follows.
-        let redirects: Vec<Reply> = (0..11).map(|_| redirect("/v1/chat/completions")).collect();
-        let (endpoint, server) = fake_model(redirects);
-        let endless = reviewer(endpoint);
-        // No key can go in a header with a line break, so the request is never sent.
-        let unsendable = ModelReviewer::new(
-            &api("http://127.0.0.1:9/v1", Some("sk-test\n")),
-            ModelChoice {
-                model: "test".to_string(),
-                effort: Effort::default(),
-            },
-        )
-        .unwrap();
-
-        for reviewer in [endless, unsendable] {
-            let traces = Mutex::new(Vec::new());
-            let e = reviewer
-                .review(&input(root.path(), "{}", &[]), &|trace| {
-                    traces.lock().unwrap().push(trace);
-                })
-                .await
-                .unwrap_err();
-
-            assert_eq!(e.to_string(), "the model test failed");
-            assert_eq!(requests_and_waits(traces), [Trace::Request { turn: 1 }]);
-        }
-        assert_eq!(server.join().unwrap().len(), 11);
-    }
-
-    #[tokio::test]
-    async fn fails_once_the_retries_run_out_after_other_failures_than_429() {
-        let root = tempfile::tempdir().unwrap();
-        let unavailable = || {
-            asking_to_wait(
-                "0",
-                failure("503 Service Unavailable", "The model is loading."),
-            )
-        };
-
-        for (last, expected) in [
-            (
-                unavailable(),
-                "the model test still answered 503 Service Unavailable after 10 retries",
-            ),
-            (hang_up(), "the model test still failed after 10 retries"),
-        ] {
-            let mut replies: Vec<Reply> = (0..MAX_RETRIES).map(|_| unavailable()).collect();
-            replies.push(last);
-            let (endpoint, server) = fake_model(replies);
-            let traces = Mutex::new(Vec::new());
-            let e = reviewer(endpoint)
-                .review(&input(root.path(), "{}", &[]), &|trace| {
-                    traces.lock().unwrap().push(trace);
-                })
-                .await
-                .unwrap_err();
-
-            assert_eq!(e.to_string(), expected);
-            assert_eq!(server.join().unwrap().len(), MAX_RETRIES + 1);
-            let traces = traces.into_inner().unwrap();
-            let retries: Vec<usize> = traces
-                .iter()
-                .filter_map(|trace| match trace {
-                    Trace::Retrying { retry, .. } => Some(*retry),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(retries, (1..=MAX_RETRIES).collect::<Vec<_>>());
-            assert!(
-                matches!(traces.last(), Some(Trace::Failed(_))),
-                "{traces:?}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn tries_an_api_it_cannot_reach_until_the_review_runs_out_of_time() {
-        let root = tempfile::tempdir().unwrap();
-        // No fake server gets a port this low, as one could get a port that was just free.
-        let reviewer = timed_reviewer(
-            "http://127.0.0.1:1/v1".to_string(),
-            REQUEST_TIMEOUT,
-            Duration::from_secs(1),
-        );
-
-        let traces = Mutex::new(Vec::new());
-        let asked = Instant::now();
-        let e = reviewer
-            .review(&input(root.path(), "{}", &[]), &|trace| {
-                traces.lock().unwrap().push(trace);
-            })
-            .await
-            .unwrap_err();
-
-        assert_eq!(e.to_string(), "the model test gave no verdict within 1 s");
-        assert!(
-            asked.elapsed() < Duration::from_secs(2),
-            "{:?}",
-            asked.elapsed()
-        );
-        let traces = traces.into_inner().unwrap();
-        assert!(
-            matches!(
-                traces.as_slice(),
-                [.., Trace::Retrying { retry: 1, wait_ms: 2000, why, .. }, Trace::Failed(_)]
-                    if why.starts_with("could not reach the API: ")
-            ),
-            "{traces:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn sends_allowed_openai_params_to_a_model_once_the_api_asks_for_them() {
-        let root = tempfile::tempdir().unwrap();
-        let (endpoint, server) = fake_model(vec![
-            bad_request(EFFORT_NOT_ALLOWED),
-            verdict().into(),
-            verdict().into(),
-            verdict().into(),
-            verdict().into(),
-        ]);
-        let reviewer = reviewer(endpoint);
-        let changes = [Change::Created("log.txt".into())];
-
-        let traces = Mutex::new(Vec::new());
-        let verdict = reviewer
-            .review(&input(root.path(), "{}", &changes), &|trace| {
-                traces.lock().unwrap().push(trace)
-            })
-            .await
-            .unwrap();
-        reviewer
-            .review(&input(root.path(), "{}", &changes), &|_| {})
-            .await
-            .unwrap();
-        reviewer.set_choice(ModelChoice {
-            model: "other".to_string(),
-            effort: "low".parse().unwrap(),
-        });
-        reviewer
-            .review(&input(root.path(), "{}", &changes), &|_| {})
-            .await
-            .unwrap();
-        reviewer.set_choice(ModelChoice {
-            model: "test".to_string(),
-            effort: Effort::default(),
-        });
-        reviewer
-            .review(&input(root.path(), "{}", &changes), &|_| {})
-            .await
-            .unwrap();
-
-        assert_eq!(verdict.explanation, "A log file.");
-        let requests = server.join().unwrap();
-        let sent: Vec<(&Value, &Value, &Value)> = requests
-            .iter()
-            .map(|(_, body)| {
-                (
-                    &body["model"],
-                    &body["reasoning_effort"],
-                    &body["allowed_openai_params"],
-                )
-            })
-            .collect();
-        let (test, other, low) = (json!("test"), json!("other"), json!("low"));
-        let allowed = json!(["reasoning_effort"]);
-        assert_eq!(
-            sent,
-            [
-                (&test, &low, &Value::Null),
-                (&test, &low, &allowed),
-                (&test, &low, &allowed),
-                (&other, &low, &Value::Null),
-                (&test, &Value::Null, &Value::Null),
-            ]
-        );
-        let traces: Vec<Trace> = traces
-            .into_inner()
-            .unwrap()
-            .into_iter()
-            .filter(|trace| {
-                matches!(
-                    trace,
-                    Trace::Request { .. } | Trace::EffortNotAllowed { .. }
-                )
-            })
-            .collect();
-        assert_eq!(
-            traces,
-            [
-                Trace::Request { turn: 1 },
-                Trace::EffortNotAllowed {
-                    turn: 1,
-                    body: json!({
-                        "error": {
-                            "message": EFFORT_NOT_ALLOWED,
-                            "type": "invalid_request_error"
-                        }
-                    })
-                    .to_string(),
-                },
-                Trace::Request { turn: 1 },
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn fails_when_the_api_asks_again_for_allowed_openai_params() {
-        let root = tempfile::tempdir().unwrap();
-        let (endpoint, _server) = fake_model(vec![
-            bad_request(EFFORT_NOT_ALLOWED),
-            bad_request(EFFORT_NOT_ALLOWED),
-            verdict().into(),
-        ]);
-
-        let traces = Mutex::new(Vec::new());
-        let e = reviewer(endpoint)
-            .review(&input(root.path(), "{}", &[]), &|trace| {
-                traces.lock().unwrap().push(trace)
-            })
-            .await
-            .unwrap_err();
-
-        assert_eq!(e.to_string(), "the model test failed");
-        let traces = traces.into_inner().unwrap();
-        let refused = traces
-            .iter()
-            .filter(|trace| matches!(trace, Trace::EffortNotAllowed { .. }))
-            .count();
-        assert_eq!(refused, 1);
-        assert!(
-            matches!(traces.last(), Some(Trace::Failed(e)) if e.contains("allowed_openai_params")),
-            "{traces:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn fails_once_the_retries_run_out() {
-        let root = tempfile::tempdir().unwrap();
-        let replies: Vec<Reply> = (0..=MAX_RETRIES)
-            .map(|_| too_many_requests(Some("0"), "Rate limit exceeded."))
-            .collect();
-        let (endpoint, server) = fake_model(replies);
-
-        let traces = Mutex::new(Vec::new());
-        let e = reviewer(endpoint)
-            .review(&input(root.path(), "{}", &[]), &|trace| {
-                traces.lock().unwrap().push(trace)
-            })
-            .await
-            .unwrap_err();
-
-        assert_eq!(
-            e.to_string(),
-            "the model test still answered 429 Too Many Requests after 10 retries"
-        );
-        assert_eq!(server.join().unwrap().len(), MAX_RETRIES + 1);
-        let traces = traces.into_inner().unwrap();
-        let retries: Vec<(usize, u64)> = traces
-            .iter()
-            .filter_map(|trace| match trace {
-                Trace::RateLimited { retry, wait_ms, .. } => Some((*retry, *wait_ms)),
-                _ => None,
-            })
-            .collect();
-        let expected: Vec<(usize, u64)> = (1..=MAX_RETRIES).map(|retry| (retry, 0)).collect();
-        assert_eq!(retries, expected);
-        assert!(
-            matches!(traces.last(), Some(Trace::Failed(e)) if e.contains("429 Too Many Requests")),
-            "{traces:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn fails_at_once_when_the_api_asks_to_wait_too_long() {
-        let root = tempfile::tempdir().unwrap();
-        for (reply, status) in [
-            (
-                too_many_requests(Some("86400"), "Daily quota exceeded."),
-                "429 Too Many Requests",
-            ),
-            (
-                asking_to_wait(
-                    "86400",
-                    failure("503 Service Unavailable", "Back tomorrow."),
-                ),
-                "503 Service Unavailable",
-            ),
-        ] {
-            let (endpoint, server) = fake_model(vec![reply]);
-
-            let e = reviewer(endpoint)
-                .review(&input(root.path(), "{}", &[]), &|_| {})
-                .await
-                .unwrap_err();
-
-            assert_eq!(
-                e.to_string(),
-                format!(
-                    "the model test answered {status} and asks to wait 86400 s, longer than \
-                     fair-witness waits (60 s)"
-                )
-            );
-            assert!(e.downcast_ref::<Refused>().is_none(), "{e:#}");
-            assert_eq!(server.join().unwrap().len(), 1);
-        }
-    }
-
-    #[tokio::test]
-    async fn fails_without_the_request_or_the_reply_when_the_reply_cannot_be_read() {
-        let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("patients.csv"), "name\nAnna Muster\n").unwrap();
-        // Tool calls from a small model: one whose arguments are not JSON, and one that writes
-        // what it read where the function belongs.
-        let mut cut_off = tool_call("read_file", json!({}));
-        cut_off["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
-            json!(r#"{"path": "notes"#);
-        let mut misplaced = tool_call("read_file", json!({}));
-        misplaced["choices"][0]["message"]["tool_calls"][0]["function"] = json!("Anna Muster");
-
-        let mut failures = Vec::new();
-        for unreadable in [cut_off, misplaced] {
-            let mut replies = vec![tool_call("read_file", json!({ "path": "patients.csv" }))];
-            replies.extend(vec![unreadable; MAX_REASKS + 1]);
-            let (endpoint, server) = fake_model(replies);
-            let traces = Mutex::new(Vec::new());
-            let e = reviewer(endpoint)
-                .review(
-                    &input(
-                        root.path(),
-                        r#"{"dmp": {"title": "Consent study"}}"#,
-                        &[Change::Created("patients.csv".into())],
-                    ),
-                    &|trace| traces.lock().unwrap().push(trace),
-                )
-                .await
-                .unwrap_err();
-            let Some(Trace::Failed(why)) = traces.into_inner().unwrap().pop() else {
-                panic!("no failure traced last");
-            };
-            assert_eq!(server.join().unwrap().len(), MAX_REASKS + 2);
-            failures.push((format!("{e:#}"), why));
-        }
-
-        let why = [
-            "the model's reply could not be read: Serde JSON error: EOF while parsing a string at \
-             line 1 column 15",
-            "the model's reply could not be read: Serde JSON error: invalid type: string \"…\", \
-             expected struct IterimFunction",
-        ];
-        assert_eq!(
-            failures,
-            why.map(|why| (format!("the model test failed: {why}"), why.to_string()))
-        );
-    }
-
-    #[tokio::test]
-    async fn asks_again_after_a_reply_that_cannot_be_read() {
-        let root = tempfile::tempdir().unwrap();
-        let mut cut_off = tool_call("read_file", json!({}));
-        cut_off["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] =
-            json!(r#"{"path": "data/a.csv""#);
-        let (endpoint, server) = fake_model(vec![cut_off, verdict()]);
-
-        let traces = Mutex::new(Vec::new());
-        let verdict = reviewer(endpoint)
-            .review(
-                &input(root.path(), "{}", &[Change::Created("data/a.csv".into())]),
-                &|trace| traces.lock().unwrap().push(trace),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(verdict.explanation, "A log file.");
-        let requests = server.join().unwrap();
-        assert_eq!(requests[1].1, requests[0].1);
-        let traces: Vec<Trace> = traces
-            .into_inner()
-            .unwrap()
-            .into_iter()
-            .filter(|trace| matches!(trace, Trace::Request { .. } | Trace::Failed(_)))
-            .collect();
-        assert_eq!(
-            traces,
-            [
-                Trace::Request { turn: 1 },
-                Trace::Failed(
-                    "the model's reply could not be read: Serde JSON error: EOF while parsing an \
-                     object at line 1 column 21"
-                        .to_string()
-                ),
-                Trace::Request { turn: 1 },
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn gives_up_on_a_review_that_runs_out_of_time_while_waiting() {
-        let root = tempfile::tempdir().unwrap();
-        for reply in [
-            too_many_requests(Some("2"), "Rate limit exceeded."),
-            asking_to_wait(
-                "2",
-                failure("503 Service Unavailable", "The model is loading."),
-            ),
-        ] {
-            let (endpoint, server) = fake_model(vec![reply]);
-            let reviewer = timed_reviewer(endpoint, REQUEST_TIMEOUT, Duration::from_secs(1));
-
-            let traces = Mutex::new(Vec::new());
-            let e = reviewer
-                .review(&input(root.path(), "{}", &[]), &|trace| {
-                    traces.lock().unwrap().push(trace);
-                })
-                .await
-                .unwrap_err();
-
-            assert_eq!(e.to_string(), "the model test gave no verdict within 1 s");
-            assert_eq!(
-                traces.into_inner().unwrap().last(),
-                Some(&Trace::Failed(e.to_string()))
-            );
-            assert_eq!(server.join().unwrap().len(), 1);
-        }
-    }
-
-    #[tokio::test]
-    async fn hides_the_api_key_and_cuts_what_the_api_answered_in_traces() {
-        let root = tempfile::tempdir().unwrap();
-        let limited = format!("Rate limit exceeded for sk-test. {}", "Wait. ".repeat(200));
-        let not_allowed = format!("{EFFORT_NOT_ALLOWED} Key: sk-test");
-        let unavailable = format!("No replica for sk-test. {}", "Wait. ".repeat(200));
-        let (endpoint, _server) = fake_model(vec![
-            too_many_requests(Some("0"), &limited),
-            bad_request(&not_allowed),
-            asking_to_wait("0", failure("503 Service Unavailable", &unavailable)),
-            verdict().into(),
-        ]);
-
-        let traces = Mutex::new(Vec::new());
-        reviewer(endpoint)
-            .review(&input(root.path(), "{}", &[]), &|trace| {
-                traces.lock().unwrap().push(trace)
-            })
-            .await
-            .unwrap();
-
-        let bodies: Vec<String> = traces
-            .into_inner()
-            .unwrap()
-            .into_iter()
-            .filter_map(|trace| match trace {
-                Trace::RateLimited { body, .. }
-                | Trace::EffortNotAllowed { body, .. }
-                | Trace::Retrying { why: body, .. } => Some(body),
-                _ => None,
-            })
-            .collect();
-        let hidden = |message: &str, kind| {
-            json!({ "error": { "message": message.replace("sk-test", "[API key]"), "type": kind } })
-                .to_string()
-        };
-        let limited = hidden(&limited, "rate_limit_error");
-        let unavailable = format!(
-            "the API answered 503 Service Unavailable: {}",
-            unavailable.replace("sk-test", "[API key]").trim()
-        );
-        assert_eq!(
-            bodies,
-            [
-                format!("{}…", &limited[..MAX_ANSWER]),
-                hidden(&not_allowed, "invalid_request_error"),
-                format!("{}…", &unavailable[..MAX_ANSWER]),
             ]
         );
     }
