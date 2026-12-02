@@ -140,8 +140,13 @@ async fn send_json<T: DeserializeOwned>(request: RequestBuilder, path: &str) -> 
             .json()
             .await
             .with_context(|| format!("unexpected response from {path}")),
-        StatusCode::UNAUTHORIZED => bail!("DAMAP rejected the login token on {path}"),
-        StatusCode::FORBIDDEN => bail!("not allowed to access {path}"),
+        StatusCode::UNAUTHORIZED => bail!(
+            "DAMAP rejected the login token on {path}; log in again with `fair-witness setup`"
+        ),
+        StatusCode::FORBIDDEN => bail!(
+            "the DAMAP login has no access to {path}; choose another DMP or log in as another \
+             user with `fair-witness setup`"
+        ),
         status => bail!("{path} failed with {status}"),
     }
 }
@@ -151,7 +156,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testing::fake_model;
+    use crate::testing::{failure, fake_model};
 
     #[tokio::test]
     async fn asks_under_the_path_and_with_the_query_of_its_address() {
@@ -180,6 +185,29 @@ mod tests {
                     "GET /v1/api/dmps/list?tenant=team HTTP/1.1"
                 ]
             )
+        );
+    }
+
+    #[tokio::test]
+    async fn names_the_command_that_fixes_a_refused_login() {
+        let (url, server) = fake_model(vec![
+            failure("401 Unauthorized", "expired"),
+            failure("403 Forbidden", "not yours"),
+        ]);
+        let damap = Damap::new(&WebUrl::parse(&url).unwrap()).unwrap();
+
+        let rejected = damap.madmp(3).await.unwrap_err();
+        let refused = damap.madmp(3).await.unwrap_err();
+
+        server.join().unwrap();
+        assert_eq!(
+            [rejected.to_string(), refused.to_string()],
+            [
+                "DAMAP rejected the login token on /api/madmp/3; log in again with \
+                 `fair-witness setup`",
+                "the DAMAP login has no access to /api/madmp/3; choose another DMP or log in as \
+                 another user with `fair-witness setup`"
+            ]
         );
     }
 }
