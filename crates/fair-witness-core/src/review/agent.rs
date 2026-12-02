@@ -349,28 +349,17 @@ fn verdict_tool() -> Tool {
 
 #[cfg(test)]
 mod fixtures {
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use anyhow::Result;
     use serde_json::{Value, json};
 
     use super::ModelReviewer;
     use crate::model::ModelChoice;
-    use crate::review::Input;
+    use crate::review::{Input, Reviewer, Trace, Verdict};
     use crate::testing::{api, tool_call};
     use crate::watcher::{Change, Filter};
-
-    pub(super) fn input<'a>(
-        root: &'a std::path::Path,
-        dmp: &'a str,
-        changes: &'a [Change],
-    ) -> Input<'a> {
-        Input {
-            root,
-            // Leaked, so that a test can build its input in the call that takes it.
-            filter: Box::leak(Box::new(Filter::new(root).unwrap())),
-            dmp,
-            changes,
-            since_last_run: false,
-        }
-    }
 
     pub(super) fn reviewer(url: String) -> ModelReviewer {
         ModelReviewer::new(
@@ -381,6 +370,27 @@ mod fixtures {
             },
         )
         .unwrap()
+    }
+
+    pub(super) async fn traced(
+        reviewer: &ModelReviewer,
+        root: &Path,
+        dmp: &str,
+        changes: &[Change],
+    ) -> (Result<Verdict>, Vec<Trace>) {
+        let filter = Filter::new(root).unwrap();
+        let input = Input {
+            root,
+            filter: &filter,
+            dmp,
+            changes,
+            since_last_run: false,
+        };
+        let traces = Mutex::new(Vec::new());
+        let reviewed = reviewer
+            .review(&input, &|trace| traces.lock().unwrap().push(trace))
+            .await;
+        (reviewed, traces.into_inner().unwrap())
     }
 
     pub(super) fn verdict() -> Value {
@@ -394,11 +404,10 @@ mod fixtures {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::sync::Mutex;
 
     use serde_json::Value;
 
-    use super::fixtures::{input, reviewer, verdict};
+    use super::fixtures::{reviewer, traced, verdict};
     use super::*;
     use crate::testing::{
         EFFORT_NOT_ALLOWED, EFFORT_REFUSED, api, bad_request, failure, fake_model, one_token,
@@ -424,18 +433,14 @@ mod tests {
         ]);
         let reviewer = reviewer(endpoint);
 
-        let traces = Mutex::new(Vec::new());
-        let verdict = reviewer
-            .review(
-                &input(
-                    root.path(),
-                    r#"{"dmp": {"dataset": [{"personal_data": "no"}]}}"#,
-                    &[Change::Created("data/patients.csv".into())],
-                ),
-                &|trace| traces.lock().unwrap().push(trace),
-            )
-            .await
-            .unwrap();
+        let (verdict, traces) = traced(
+            &reviewer,
+            root.path(),
+            r#"{"dmp": {"dataset": [{"personal_data": "no"}]}}"#,
+            &[Change::Created("data/patients.csv".into())],
+        )
+        .await;
+        let verdict = verdict.unwrap();
 
         assert!(verdict.contradicts);
         assert_eq!(
@@ -454,7 +459,6 @@ mod tests {
         let tool_message = messages.iter().find(|m| m["role"] == "tool").unwrap();
         assert_eq!(tool_message["content"], "name,diagnosis\n");
 
-        let traces = traces.into_inner().unwrap();
         let (Trace::Setup { system, dmp, .. }, Trace::Prompt(about_changes)) =
             (&traces[0], &traces[2])
         else {
@@ -511,10 +515,7 @@ mod tests {
                 },
             )
             .unwrap();
-            reviewer
-                .review(&input(root.path(), "{}", &[]), &|_| {})
-                .await
-                .unwrap();
+            traced(&reviewer, root.path(), "{}", &[]).await.0.unwrap();
             let mut body = server.join().unwrap().remove(0).1;
             body.as_object_mut().unwrap().retain(|key, _| {
                 ["model", "reasoning_effort", "allowed_openai_params"].contains(&key.as_str())
@@ -544,10 +545,7 @@ mod tests {
         )
         .unwrap();
 
-        reviewer
-            .review(&input(root.path(), "{}", &[]), &|_| {})
-            .await
-            .unwrap();
+        traced(&reviewer, root.path(), "{}", &[]).await.0.unwrap();
 
         let body = server.join().unwrap().remove(0).1;
         let mut fields: Vec<&str> = body
@@ -577,19 +575,12 @@ mod tests {
             ),
         ]);
 
-        let traces = Mutex::new(Vec::new());
-        reviewer(endpoint)
-            .review(
-                &input(root.path(), "{}", &[Change::Created("log.txt".into())]),
-                &|trace| traces.lock().unwrap().push(trace),
-            )
-            .await
-            .unwrap();
+        let changes = [Change::Created("log.txt".into())];
+        let (reviewed, traces) = traced(&reviewer(endpoint), root.path(), "{}", &changes).await;
 
+        reviewed.unwrap();
         server.join().unwrap();
         let results: Vec<(String, String, bool)> = traces
-            .into_inner()
-            .unwrap()
             .into_iter()
             .filter_map(|trace| match trace {
                 Trace::ToolResult {
@@ -630,9 +621,9 @@ mod tests {
             .map(|i| Change::Created(format!("data/raw/{i}.csv").into()))
             .collect();
 
-        reviewer(endpoint)
-            .review(&input(root.path(), "{}", &changes), &|_| {})
+        traced(&reviewer(endpoint), root.path(), "{}", &changes)
             .await
+            .0
             .unwrap();
 
         let body = &server.join().unwrap()[0].1;
@@ -665,18 +656,11 @@ mod tests {
             verdict(),
         ]);
 
-        let traces = Mutex::new(Vec::new());
-        reviewer(endpoint)
-            .review(&input(root.path(), "{}", &changes), &|trace| {
-                traces.lock().unwrap().push(trace);
-            })
-            .await
-            .unwrap();
+        let (reviewed, traces) = traced(&reviewer(endpoint), root.path(), "{}", &changes).await;
 
+        reviewed.unwrap();
         server.join().unwrap();
         let outputs: Vec<String> = traces
-            .into_inner()
-            .unwrap()
             .into_iter()
             .filter_map(|trace| match trace {
                 Trace::ToolResult { output, .. } => Some(output),

@@ -122,24 +122,16 @@ pub fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> {
         .with_context(|| format!("could not set up a client for the AI API at {url}"))
 }
 
-/// What a failed request says about sending it again, read once from genai's error.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Failure {
-    /// A failure that may go through when the request is sent again.
     Transient {
-        /// The failure status the API answered with, if it did.
         status: Option<StatusCode>,
-        /// How long the API asks to wait, if it says.
         retry_after: Option<Duration>,
-        /// What the API answered with that status.
         body: String,
     },
-    /// A reply with a success status that genai could not read. What the model itself writes
-    /// wrong comes this way, and asked again, it usually writes it right.
+    /// What the model itself writes wrong, which genai reports as `ChatResponseGeneration`.
     Unreadable,
-    /// A 4xx status that sending the request again would not change.
     Refused {
-        /// What the API answered.
         body: String,
         /// Whether it asks to name `reasoning_effort` in `allowed_openai_params`, as LiteLLM,
         /// which Aqueduct is built on, does for a model it does not know to take an effort.
@@ -484,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_what_is_not_a_failure_status() {
+    fn classifies_failures_that_carry_no_status() {
         let web = |webc_error| genai::Error::WebModelCall {
             model_iden: ModelIden::new(AdapterKind::OpenAI, "test"),
             webc_error,
@@ -553,7 +545,6 @@ mod tests {
                 asks_to_allow_effort: true,
             }
         );
-        // Only a 400 asks for the effort to be allowed.
         assert_eq!(
             status(422, None, &effort),
             Failure::Refused {
