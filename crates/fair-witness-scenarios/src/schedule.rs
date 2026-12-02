@@ -14,7 +14,7 @@ use crate::scenario::Scenario;
 use crate::tables;
 
 /// A run of a scenario with a model, the how-manyth with it.
-pub struct Job<'a> {
+pub(crate) struct Job<'a> {
     scenario: &'a Scenario,
     model: &'a Model,
     repeat: usize,
@@ -23,7 +23,11 @@ pub struct Job<'a> {
 }
 
 /// The runs of every scenario with every model `repeats` times, in the order they start.
-pub fn plan<'a>(scenarios: &'a [Scenario], models: &'a [Model], repeats: usize) -> Vec<Job<'a>> {
+pub(crate) fn plan<'a>(
+    scenarios: &'a [Scenario],
+    models: &'a [Model],
+    repeats: usize,
+) -> Vec<Job<'a>> {
     let mut jobs = Vec::new();
     for repeat in 1..=repeats {
         for (scenario_index, scenario) in scenarios.iter().enumerate() {
@@ -65,7 +69,7 @@ fn taking_turns(models: &[Model]) -> Vec<(usize, &Model)> {
 /// Runs `jobs` in their order, `at_once` at a time, and saves how each went with its events in
 /// `output` as it ends. In real mode, says on stderr when each one ends, since a real model takes
 /// a while. Once a run cannot be saved, no other starts.
-pub fn run_all(
+pub(crate) fn run_all(
     jobs: &[Job],
     settings: &Settings,
     at_once: usize,

@@ -15,7 +15,7 @@ use crate::report::{self, Accuracy, Refused, RunOutcome};
 
 /// What a run of all the scenarios writes to `results.json`.
 #[derive(Serialize)]
-pub struct Results {
+pub(crate) struct Results {
     pub started: Timestamp,
     pub status: Status,
     /// The API of the real models.
@@ -35,7 +35,7 @@ pub struct Results {
 /// How far the runner got. A runner that crashed or was killed leaves `running` behind.
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Status {
+pub(crate) enum Status {
     Running,
     /// A signal stopped the runner, so the runs that had not ended are missing.
     Interrupted,
@@ -45,13 +45,13 @@ pub enum Status {
 /// How long fair-witness waited for the folder to be quiet in each kind of scenario.
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub struct Debounces {
+pub(crate) struct Debounces {
     pub edge_cases: u64,
     pub realistic: u64,
 }
 
 /// What the runner prints once every run has ended.
-pub struct Finished {
+pub(crate) struct Finished {
     pub folder: PathBuf,
     pub outcomes: Vec<RunOutcome>,
     pub accuracy: Vec<Accuracy>,
@@ -60,7 +60,7 @@ pub struct Finished {
 
 /// The folder of a run of the runner, whose `results.json` holds the runs that have ended at
 /// any time, so that an interrupted or crashed runner keeps them.
-pub struct Output {
+pub(crate) struct Output {
     pub folder: PathBuf,
     pub results: Results,
     /// The place of each run in `results.runs`, which keeps them in the order of their places.
@@ -70,7 +70,7 @@ pub struct Output {
 impl Output {
     /// Creates a new folder in `output`, named after when the runner started, with
     /// `results.json` in it.
-    pub fn create(output: &Path, results: Results) -> Result<Self> {
+    pub(crate) fn create(output: &Path, results: Results) -> Result<Self> {
         let name = results.started.strftime("%Y%m%dT%H%M%SZ").to_string();
         let output = Self {
             folder: new_folder(output, &name)?,
@@ -83,7 +83,12 @@ impl Output {
 
     /// Writes the events of the run at `place`, one per line as fair-witness printed them, to
     /// the file its outcome names, and adds the outcome to `results.json`.
-    pub fn save(&mut self, place: usize, outcome: RunOutcome, records: &[Record]) -> Result<()> {
+    pub(crate) fn save(
+        &mut self,
+        place: usize,
+        outcome: RunOutcome,
+        records: &[Record],
+    ) -> Result<()> {
         let mut lines = String::new();
         for record in records {
             lines.push_str(&serde_json::to_string(record)?);
@@ -108,7 +113,7 @@ impl Output {
     /// Marks the results finished and hands over what the runner reports, so that nothing holds
     /// the output while the report prints and a signal does not wait for stdout. Nothing writes
     /// finished results again.
-    pub fn finish(&mut self) -> Result<Finished> {
+    pub(crate) fn finish(&mut self) -> Result<Finished> {
         self.end(Status::Finished)?;
         Ok(Finished {
             folder: self.folder.clone(),
@@ -118,7 +123,7 @@ impl Output {
         })
     }
 
-    pub fn end(&mut self, status: Status) -> Result<()> {
+    pub(crate) fn end(&mut self, status: Status) -> Result<()> {
         self.results.status = status;
         self.write()
     }

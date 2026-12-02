@@ -57,7 +57,7 @@ impl Effort {
     }
 
     /// What goes to the API as `reasoning_effort`, nothing for `default`.
-    pub fn sent(&self) -> Option<&str> {
+    pub(crate) fn sent(&self) -> Option<&str> {
         (!self.is_default()).then_some(&self.0)
     }
 }

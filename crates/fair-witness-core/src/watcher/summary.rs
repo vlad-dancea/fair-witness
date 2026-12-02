@@ -6,7 +6,7 @@ use super::{Change, Kind};
 use crate::escape;
 
 /// Above this many changes, a change set is listed per folder.
-pub const MAX_LISTED: usize = 50;
+pub(super) const MAX_LISTED: usize = 50;
 
 /// One line of a change set as shown to the researcher and the model.
 #[derive(Debug, PartialEq, Eq)]

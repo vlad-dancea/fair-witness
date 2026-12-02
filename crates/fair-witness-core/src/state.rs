@@ -61,7 +61,7 @@ impl Look {
 
 /// What each path looked like, by its path relative to the project folder.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct FolderState {
+pub(crate) struct FolderState {
     looks: BTreeMap<PathBuf, Look>,
 }
 
@@ -288,9 +288,9 @@ struct Moving {
 #[derive(Debug, Default)]
 pub(crate) struct Started {
     /// What changed since the last run.
-    pub changes: Vec<Change>,
+    pub(crate) changes: Vec<Change>,
     /// What went wrong with the state, for the researcher.
-    pub problems: Vec<String>,
+    pub(crate) problems: Vec<String>,
 }
 
 impl StateKeeper {

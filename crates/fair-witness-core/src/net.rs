@@ -108,7 +108,7 @@ impl<U: AsRef<str>> SecretUrl<U> {
         }
     }
 
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         self.0.as_ref()
     }
 
@@ -142,13 +142,13 @@ impl<U: AsRef<str>> SecretUrl<U> {
 }
 
 impl SecretUrl<String> {
-    pub fn named(url: &str) -> Result<Self, InTheClear> {
+    pub(crate) fn named(url: &str) -> Result<Self, InTheClear> {
         Self::check(url.to_string())
     }
 }
 
 impl SecretUrl {
-    pub fn into_web_url(self) -> WebUrl {
+    pub(crate) fn into_web_url(self) -> WebUrl {
         self.0
     }
 }

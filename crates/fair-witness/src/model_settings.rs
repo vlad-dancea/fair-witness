@@ -6,7 +6,7 @@ use fair_witness_core::project::Project;
 use fair_witness_core::review::{Api, ModelReviewer};
 
 /// The model `run` reviews with, which the model panel can change while it watches.
-pub struct ModelSettings {
+pub(crate) struct ModelSettings {
     pub project: Project,
     pub reviewer: Arc<ModelReviewer>,
     pub api: Api,
@@ -15,7 +15,7 @@ pub struct ModelSettings {
 impl ModelSettings {
     /// Reviews with `choice` from the next review on, and saves it for the next `run`, which
     /// can fail after the choice is in use.
-    pub fn apply(&self, choice: ModelChoice) -> Result<()> {
+    pub(crate) fn apply(&self, choice: ModelChoice) -> Result<()> {
         self.reviewer.set_choice(choice.clone());
         self.project
             .save_model_choice(self.api.url().as_str(), &choice)

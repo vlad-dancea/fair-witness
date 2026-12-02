@@ -4,7 +4,7 @@ use fair_witness_core::damap::{Damap, DmpListItem};
 use fair_witness_core::project::DamapConfig;
 
 /// Asks for the DMP in `damap` that describes the folder, offering the one in `config`.
-pub async fn choose(damap: &Damap, config: &mut DamapConfig) -> Result<()> {
+pub(crate) async fn choose(damap: &Damap, config: &mut DamapConfig) -> Result<()> {
     let dmps = damap.list_dmps().await?;
     if dmps.is_empty() {
         println!(

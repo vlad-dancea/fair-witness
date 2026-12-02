@@ -118,7 +118,7 @@ pub fn cut_off() -> Reply {
 }
 
 /// Closes the connection after reading the request, without answering.
-pub fn hang_up() -> Reply {
+pub(crate) fn hang_up() -> Reply {
     Reply {
         status: None,
         ..answer("200 OK", Value::Null)
