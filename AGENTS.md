@@ -79,6 +79,7 @@ The rules below need judgment. The table at the end lists the rules that a check
 | A secret leaves only through `SecretUrl` or `Api` | `disallowed-methods` in `clippy.toml` |
 | `fair-witness-core` depends on no terminal crate | `mise run check:layers` |
 | The tests pass, and the snapshots match the screen | `mise run test`. insta never writes snapshots in CI |
+| Every relative link and anchor in the README, `scenarios/README.md` and `docs/` resolves, and `docs/scripting.md` names every event and trace | `mise run check:docs` |
 | Each scenario gets the change sets and verdicts its `scenario.toml` expects | `mise run scenarios` |
 | The earlier project name is in no tracked file or path | `mise run check:names` |
 | A commit title has no type prefix, starts with a capital letter and ends without a period. No message has a `Co-Authored-By` or "Generated with" line | `mise run check:commits` |

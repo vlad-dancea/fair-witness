@@ -18,6 +18,10 @@ run = "cargo clippy --all-targets --locked -- -D warnings"
 description = "Run the tests"
 run = "cargo test --locked"
 
+[tasks."check:docs"]
+description = "Check that the links and anchors in the documentation resolve and that docs/scripting.md names every event"
+run = "cargo test --locked -p fair-witness --test docs"
+
 [tasks.scenarios]
 description = "Run the researcher scenarios in scenarios/ with the fake model or, with --model, the realistic ones with a real model, with arguments after --, such as `mise run scenarios -- --help`"
 run = [
@@ -45,8 +49,8 @@ description = "Check the commits of the branch against the commit rules in AGENT
 run = "scripts/check-commits.sh"
 
 [tasks.check]
-description = "Everything CI checks: formatting, clippy, layers, tests, scenarios, the earlier project name and the commit rules"
-depends = ["format:check", "lint", "check:layers", "test", "scenarios", "check:names", "check:commits"]
+description = "Everything CI checks: formatting, clippy, tests, documentation, scenarios, layers, the earlier project name and the commit rules"
+depends = ["format:check", "lint", "test", "check:docs", "scenarios", "check:layers", "check:names", "check:commits"]
 
 [tasks.dev]
 description = "Run fair-witness from source, with arguments after --, such as `mise run dev -- setup`"
