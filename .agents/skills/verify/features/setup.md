@@ -37,8 +37,8 @@ Preconditions: `doctor` says TU Wien's DAMAP is reachable and nothing is `STALE`
 - **Login.** `$D keys "$RUN" setup -l user`, `$D keys "$RUN" setup Enter`, then the same for the
   password. After about 6 seconds `look` shows `DMP for this folder (type to filter)` and a list.
 - **DMP.** `$D keys "$RUN" setup -l "Urban Heat"`, `$D keys "$RUN" setup Enter`. `look` ends with
-  `Changes will be checked with fake.`, `Run \`fair-witness run\` to start watching this folder.`
-  and `[exited 0]`.
+  `Changes will be checked with fake.`, `Run \`fair-witness run\` to start watching this folder.`,
+  `Edit <project>/.fair-witness/ignore to choose which paths to ignore.` and `[exited 0]`.
 - **Side effects.** `cat "$RUN/project/.fair-witness/config.toml"` names the DMP id, the fake
   model's URL and `model = "fake"`. `$RUN/evidence/fake-0-requests.txt` holds
   `GET /v1/models` and then `POST /v1/chat/completions`.

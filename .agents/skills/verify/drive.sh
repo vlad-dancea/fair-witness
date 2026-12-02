@@ -45,8 +45,7 @@ case $command in
   doctor)
     "$bin/fair-witness" --version
     echo "checkout: $(git -C "$root" rev-parse --short HEAD), $(git -C "$root" status --porcelain | wc -l) files changed"
-    stale=$(find "$root/crates/fair-witness" "$root/crates/fair-witness-core" -name '*.rs' \
-      -newer "$bin/fair-witness" | head -1)
+    stale=$(find "$root/crates" -name '*.rs' -newer "$bin/fair-witness" | head -1)
     [[ -z $stale ]] || echo "STALE: $stale changed after the build. Run drive.sh build."
     [[ -x $bin/examples/fake-model ]] || echo "MISSING: the fake model. Run drive.sh build."
     if [[ -S $run/tmux.sock ]] && tmux_run has-session 2>/dev/null; then
