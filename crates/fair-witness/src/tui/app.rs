@@ -502,6 +502,7 @@ mod tests {
                 set: 1,
                 changes: vec![Change::Created("notes.md".into())],
                 since_last_run: false,
+                commit: None,
             },
             Event::Reviewing { set: 1 },
             Event::Trace {
@@ -544,6 +545,7 @@ mod tests {
                     Change::Created("data/participants.csv".into()),
                 ],
                 since_last_run: false,
+                commit: None,
             },
             Event::Reviewing { set: 2 },
             Event::Trace {
@@ -609,6 +611,7 @@ mod tests {
                     Change::Deleted("old.csv".into()),
                 ],
                 since_last_run: false,
+                commit: None,
             },
             Event::Reviewing { set: 3 },
             Event::Trace {
@@ -765,6 +768,7 @@ mod tests {
                 set: 1,
                 changes: vec![Change::Created("results.csv".into())],
                 since_last_run: false,
+                commit: None,
             },
         );
         apply(&mut screen, Event::Reviewing { set: 1 });

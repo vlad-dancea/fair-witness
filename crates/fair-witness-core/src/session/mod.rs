@@ -265,6 +265,7 @@ fn report_set(
         set,
         changes: changes.clone(),
         since_last_run,
+        commit: None,
     });
     queue
         .send((set, Undecided::new(changes, since_last_run)))

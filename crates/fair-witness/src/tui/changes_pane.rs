@@ -113,6 +113,7 @@ impl ChangesPane {
                 set,
                 changes,
                 since_last_run,
+                ..
             } => {
                 if since_last_run {
                     let line = Line::from("since the last run:".add_modifier(Modifier::DIM));
@@ -305,6 +306,7 @@ mod tests {
             set,
             changes: vec![Change::Created(file.into())],
             since_last_run: false,
+            commit: None,
         }
     }
 
@@ -372,11 +374,13 @@ mod tests {
             set: 2,
             changes: vec![Change::Changed("results.csv".into())],
             since_last_run: false,
+            commit: None,
         });
         let reviewing_the_first = apply(Event::Changes {
             set: 3,
             changes: vec![Change::Deleted("results.csv".into())],
             since_last_run: false,
+            commit: None,
         });
         apply(in_line(1, "Results."));
         let reviewing_the_second = apply(Event::Reviewing { set: 2 });
@@ -508,6 +512,7 @@ mod tests {
                 Change::Created("new.csv".into()),
             ],
             since_last_run: true,
+            commit: None,
         });
 
         assert_eq!(

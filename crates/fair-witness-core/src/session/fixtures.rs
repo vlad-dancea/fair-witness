@@ -15,6 +15,7 @@ pub(super) fn describe(event: &Event) -> String {
             set,
             changes,
             since_last_run: false,
+            ..
         } => format!("#{set} changes {changes:?}"),
         Event::Changes { set, changes, .. } => {
             format!("#{set} changes since the last run {changes:?}")
