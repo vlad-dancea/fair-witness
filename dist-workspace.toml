@@ -25,3 +25,11 @@ precise-builds = true
 # dist 0.34.0 defaults to macos-15, so this can go when dist is updated.
 [dist.github-custom-runners]
 aarch64-apple-darwin = "macos-15"
+
+# release.yml has write permissions, so its actions are pinned to full commit SHAs, as in ci.yml.
+# Each SHA is the commit of the release named beside it, the newest of the major version dist
+# generates. Renovate skips release.yml and this table, so update them by hand with dist.
+[dist.github-action-commits]
+"actions/checkout" = "d23441a48e516b6c34aea4fa41551a30e30af803" # v6.1.0
+"actions/upload-artifact" = "cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+"actions/download-artifact" = "9000827ccba6bdab643e8b6fd33ac0654aef8333" # v8.0.2
