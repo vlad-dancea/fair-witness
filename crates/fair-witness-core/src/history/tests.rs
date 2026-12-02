@@ -280,3 +280,41 @@ fn skips_what_a_commit_deletes_from_a_cache_as_the_cache_was_before_it() {
     };
     assert_eq!(replayed(&repo, &range), line[3..4]);
 }
+
+#[test]
+fn reports_a_file_that_becomes_a_submodule_as_deleted_and_one_that_stops_being_one_as_created() {
+    let repo = GitRepo::new();
+    let mut line = Vec::new();
+    repo.write("a.txt", "a\n");
+    repo.write("b.txt", "b\n");
+    let first = repo.commit("Add two files");
+    line.push((first.clone(), vec![created("a.txt"), created("b.txt")]));
+    let point_at = |commit: &str| {
+        repo.git(["rm", "--cached", "--quiet", "a.txt"]);
+        repo.git([
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{commit},a.txt"),
+        ]);
+    };
+
+    fs::remove_file(repo.path().join("a.txt")).unwrap();
+    fs::create_dir(repo.path().join("a.txt")).unwrap();
+    point_at(&first);
+    let submodule = repo.commit("Make a.txt a submodule");
+    line.push((submodule.clone(), vec![deleted("a.txt")]));
+
+    // A submodule that moves to another commit is no change of a file.
+    point_at(&submodule);
+    line.push((repo.commit("Move the submodule"), Vec::new()));
+
+    fs::remove_dir(repo.path().join("a.txt")).unwrap();
+    repo.write("a.txt", "again\n");
+    line.push((
+        repo.commit("Make a.txt a file again"),
+        vec![created("a.txt")],
+    ));
+
+    assert_eq!(replayed(&repo, &Range::default()), line);
+}

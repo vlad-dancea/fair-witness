@@ -42,8 +42,11 @@ const INHERITED_ENVIRONMENT: [&str; 9] = [
     "GIT_CONFIG_COUNT",
 ];
 
-/// The mode that git lists for a submodule.
+/// The mode that git lists for a submodule, which is a commit and no file of the folder.
 const SUBMODULE: &str = "160000";
+/// The mode that git lists for a side of a change that has no path, such as the old side of a
+/// creation.
+const ABSENT: &str = "000000";
 
 /// The commits that `git rev-list --first-parent from..to` lists, which is every commit on the
 /// first-parent line after `from` up to and including `to`.
@@ -339,25 +342,33 @@ fn parse_changes(raw: &[u8]) -> Result<Vec<Change>> {
             bail!("unexpected line {line:?}");
         };
         let from = path(parts.next().context("a path is missing")?)?;
-        let kind = status.chars().next();
-        let to = if kind == Some('R') {
+        let renamed = match status.chars().next() {
+            Some('A' | 'M' | 'T' | 'D') => false,
+            Some('R') => true,
+            _ => bail!("unexpected status {status} for {}", from.display()),
+        };
+        let to = if renamed {
             path(parts.next().context("a path is missing")?)?
         } else {
             from.clone()
         };
-        // A checkout leaves the path of a submodule as an empty folder, so no file changes.
-        if old_mode == SUBMODULE || new_mode == SUBMODULE {
-            continue;
+        // A checkout leaves the path of a submodule as an empty folder, so a submodule is no file
+        // of the folder. A path that becomes one stops being a file, and one that stops being one
+        // starts being a file.
+        match (is_file(old_mode), is_file(new_mode)) {
+            (false, false) => {}
+            (false, true) => changes.push(Change::Created(to)),
+            (true, false) => changes.push(Change::Deleted(from)),
+            (true, true) if renamed => changes.push(Change::Renamed { from, to }),
+            (true, true) => changes.push(Change::Changed(to)),
         }
-        changes.push(match kind {
-            Some('A') => Change::Created(to),
-            Some('M' | 'T') => Change::Changed(to),
-            Some('D') => Change::Deleted(from),
-            Some('R') => Change::Renamed { from, to },
-            _ => bail!("unexpected status {status} for {}", to.display()),
-        });
     }
     Ok(changes)
+}
+
+/// Whether a path of this mode is a file, a symlink or the like, as the checkout writes it.
+fn is_file(mode: &str) -> bool {
+    mode != SUBMODULE && mode != ABSENT
 }
 
 #[cfg(unix)]

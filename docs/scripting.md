@@ -130,7 +130,7 @@ Before the events, stderr says `Replaying 12 commits of ~/research/my-project`, 
 - A set names files and never folders. A live set can name a new folder, such as `data`, but a replayed set names the files in it.
 - A commit gets no set, and no number, when none of its changes is one that `run` would report. That holds for an empty commit and for a commit that only changes ignored files, such as `.venv/`. Sets are numbered from 1 in order.
 - `replay` ignores what [`run` ignores by default](configuration.md#what-is-ignored), including `.fair-witness/` and folders tagged as caches, and reads no `.fair-witness/ignore` from the repository. A rename into or out of what is ignored is a creation or a deletion, as in a live set. The files of the commit decide what it creates or changes, and the files of the commit before decide what it deletes, so a commit that deletes a cache reports no deletions.
-- A submodule is not a file of the folder, so no set names it.
+- A submodule is not a file of the folder, so no set names it, also when its commit changes. A file that becomes a submodule is a deletion, and a submodule that becomes a file is a creation.
 - A symlink and a binary file are files like any other.
 - Git LFS files appear as the pointer files that git stores, since `replay` reads no LFS setup.
 - `replay` ignores the global and system git configuration, the attributes file of your user and the git variables of a calling process, such as `GIT_DIR`. The same repository gives the same sets and the same files on every machine with the same git version.
