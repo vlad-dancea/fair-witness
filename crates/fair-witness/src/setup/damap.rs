@@ -1,8 +1,8 @@
 use anyhow::Result;
 use dialoguer::Input;
-use fair_witness_core::auth::Prompts;
+use fair_witness_core::damap::Prompts;
 use fair_witness_core::damap::{Damap, InstanceConfig, Login, log_in, reach};
-use fair_witness_core::net::{same_url, web_url};
+use fair_witness_core::net::{WebUrl, same_url};
 use fair_witness_core::project::{Config, DamapConfig, Project};
 
 const DEFAULT_URL: &str = "https://damap.it.tuwien.ac.at";
@@ -22,7 +22,7 @@ pub async fn setup(
         None => None,
     };
     let (damap, instance) = match url {
-        Some(url) => reach(&web_url(&url)?).await?,
+        Some(url) => reach(WebUrl::parse(&url)?.as_str()).await?,
         None => ask_for_damap(previous_url).await?,
     };
     let login = match around {
@@ -60,7 +60,7 @@ async fn ask_for_damap(previous: Option<String>) -> Result<(Damap, InstanceConfi
             .with_prompt("DAMAP URL (as opened in the browser)")
             .default(default.clone())
             .interact_text()?;
-        let url = match web_url(&input) {
+        let url = match WebUrl::parse(&input) {
             Ok(url) => url,
             Err(e) => {
                 println!("{e}. Try again, or press Ctrl+C to stop.");
@@ -76,7 +76,7 @@ async fn ask_for_damap(previous: Option<String>) -> Result<(Damap, InstanceConfi
             Ok(reached) => return Ok(reached),
             Err(e) => println!("{e:#}. Try again, or press Ctrl+C to stop."),
         }
-        default = url;
+        default = url.to_string();
     }
 }
 
@@ -84,7 +84,7 @@ async fn ask_for_damap(previous: Option<String>) -> Result<(Damap, InstanceConfi
 mod tests {
     use std::fs;
 
-    use fair_witness_core::auth::Notices;
+    use fair_witness_core::damap::Notices;
     use fair_witness_core::model::{Effort, ModelChoice};
     use fair_witness_core::project::AiConfig;
     use fair_witness_core::testing::fake_model;

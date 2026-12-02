@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,8 @@ use fair_witness_core::testing::{Reply, too_many_requests, tool_call};
 use fair_witness_core::watcher::Change;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+
+use crate::run::Mode;
 
 const FILE: &str = "scenario.toml";
 pub const DMP: &str = "dmp.json";
@@ -196,6 +199,69 @@ pub fn find(root: &Path) -> Result<Vec<(Kind, PathBuf)>> {
     Ok(found)
 }
 
+/// The scenarios in `root` whose names contain one of `names`, or all of them without names,
+/// and only the realistic ones unless the `mode` is fake, since the edge cases measure nothing.
+/// One that cannot be read stops the runner before anything runs.
+pub fn select(root: &Path, names: &[String], mode: Mode) -> Result<Vec<Scenario>> {
+    let found = find(root)?;
+    let mut seen = HashSet::new();
+    for (_, dir) in &found {
+        let name = dir.file_name().unwrap_or_default();
+        if !seen.insert(name) {
+            bail!(
+                "two scenarios in {} are called {}; rename one",
+                root.display(),
+                name.to_string_lossy()
+            );
+        }
+    }
+    let named: Vec<(Kind, PathBuf)> = found
+        .into_iter()
+        .filter(|(_, dir)| {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            names.is_empty() || names.iter().any(|part| name.contains(part.as_str()))
+        })
+        .collect();
+    let only = if names.is_empty() {
+        String::new()
+    } else {
+        format!(" whose names contain {}", names.join(" or "))
+    };
+    if named.is_empty() {
+        bail!(
+            "found no scenarios in {}/{} or {}/{}{only}",
+            root.display(),
+            Kind::EdgeCase.folder(),
+            root.display(),
+            Kind::Realistic.folder()
+        );
+    }
+    let chosen: Vec<(Kind, PathBuf)> = named
+        .into_iter()
+        .filter(|(kind, _)| mode == Mode::Fake || *kind == Kind::Realistic)
+        .collect();
+    if chosen.is_empty() {
+        bail!(
+            "found only edge cases{only}, which run only with the fake model; real models run \
+             the scenarios in {}/{}",
+            root.display(),
+            Kind::Realistic.folder()
+        );
+    }
+    let mut scenarios = Vec::new();
+    let mut errors = Vec::new();
+    for (kind, dir) in chosen {
+        match Scenario::load(kind, &dir) {
+            Ok(scenario) => scenarios.push(scenario),
+            Err(e) => errors.push(format!("{e:#}")),
+        }
+    }
+    if !errors.is_empty() {
+        bail!("{}", errors.join("\n"));
+    }
+    Ok(scenarios)
+}
+
 impl Scenario {
     pub fn load(kind: Kind, dir: &Path) -> Result<Self> {
         let path = dir.join(FILE);
@@ -277,6 +343,101 @@ impl Scenario {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder of scenarios with an edge case and a realistic scenario of each name.
+    fn scenarios(kinds: &[(Kind, &str)]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for (kind, name) in kinds {
+            let dir = root.path().join(kind.folder()).join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("scenario.toml"),
+                "description = \"\"\n[[set]]\ncontradicts = false\nexplanation = \"\"\n",
+            )
+            .unwrap();
+            fs::write(dir.join("dmp.json"), "{}").unwrap();
+            fs::write(dir.join("script.sh"), "").unwrap();
+        }
+        root
+    }
+
+    fn names(scenarios: &[Scenario]) -> Vec<(Kind, &str)> {
+        scenarios
+            .iter()
+            .map(|scenario| (scenario.kind, scenario.name.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn runs_the_edge_cases_only_with_the_fake_model() {
+        let root = scenarios(&[
+            (Kind::Realistic, "notes"),
+            (Kind::EdgeCase, "odd-names"),
+            (Kind::EdgeCase, "many-files"),
+        ]);
+
+        let fake = select(root.path(), &[], Mode::Fake).unwrap();
+        assert_eq!(
+            names(&fake),
+            [
+                (Kind::EdgeCase, "many-files"),
+                (Kind::EdgeCase, "odd-names"),
+                (Kind::Realistic, "notes"),
+            ]
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            root.path().join("edge-cases/odd-names"),
+            root.path().join("realistic/linked"),
+        )
+        .unwrap();
+        let real = select(root.path(), &[], Mode::Real).unwrap();
+        assert_eq!(names(&real), [(Kind::Realistic, "notes")]);
+        // Nor through a linked folder of realistic scenarios.
+        #[cfg(unix)]
+        {
+            let linked = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(
+                root.path().join("edge-cases"),
+                linked.path().join("realistic"),
+            )
+            .unwrap();
+            let error = select(linked.path(), &[], Mode::Real)
+                .map(|_| ())
+                .unwrap_err();
+            assert!(
+                error.to_string().starts_with("found no scenarios"),
+                "{error}"
+            );
+        }
+        let error = select(root.path(), &["names".to_string()], Mode::Real)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "found only edge cases whose names contain names, which run only with the fake \
+                 model; real models run the scenarios in {}/realistic",
+                root.path().display()
+            )
+        );
+    }
+
+    #[test]
+    fn refuses_two_scenarios_of_one_name() {
+        let root = scenarios(&[(Kind::EdgeCase, "notes"), (Kind::Realistic, "notes")]);
+
+        let error = select(root.path(), &[], Mode::Fake)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "two scenarios in {} are called notes; rename one",
+                root.path().display()
+            )
+        );
+    }
 
     fn scenario(toml: &str) -> (tempfile::TempDir, Result<Scenario>) {
         let dir = tempfile::tempdir().unwrap();
