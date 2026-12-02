@@ -9,15 +9,15 @@ mod output;
 mod report;
 mod run;
 mod scenario;
+mod schedule;
 mod tables;
 
 use std::collections::HashSet;
 use std::env;
 use std::mem;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -32,7 +32,6 @@ use jiff::Timestamp;
 
 use output::{Debounces, Output, Results, Status};
 use run::{API_KEY, Mode, Model, Settings};
-use scenario::{Kind, Scenario};
 
 /// Each run holds an inotify instance, and Linux allows a user 128 by default, which editors and
 /// other tools use too.
@@ -125,15 +124,6 @@ struct Args {
     repeats: Option<NonZeroUsize>,
 }
 
-/// A run of a scenario with a model, the how-manyth with it.
-struct Job<'a> {
-    scenario: &'a Scenario,
-    model: &'a Model,
-    repeat: usize,
-    /// Where its outcome goes among the others, which are by model, then scenario, then repeat.
-    place: usize,
-}
-
 fn main() -> ExitCode {
     match run() {
         Ok(true) => ExitCode::SUCCESS,
@@ -154,7 +144,7 @@ fn run() -> Result<bool> {
     };
     let mut models = models(&args)?;
     let mode = models.first().map_or(Mode::Fake, Model::mode);
-    let scenarios = load(&args.scenarios, &args.names, mode)?;
+    let scenarios = scenario::select(&args.scenarios, &args.names, mode)?;
     let repeats = args.repeats.map_or(
         match mode {
             Mode::Fake => 1,
@@ -193,19 +183,7 @@ fn run() -> Result<bool> {
             .iter()
             .any(|refused| refused.model == model.name() && refused.effort == model.effort())
     });
-    let mut jobs = Vec::new();
-    for repeat in 1..=repeats {
-        for (scenario_index, scenario) in scenarios.iter().enumerate() {
-            for (model_index, model) in taking_turns(&models) {
-                jobs.push(Job {
-                    scenario,
-                    model,
-                    repeat,
-                    place: (model_index * scenarios.len() + scenario_index) * repeats + repeat - 1,
-                });
-            }
-        }
-    }
+    let jobs = schedule::plan(&scenarios, &models, repeats);
     let at_once = args.jobs.map_or_else(
         || {
             thread::available_parallelism()
@@ -239,7 +217,7 @@ fn run() -> Result<bool> {
     let output = Arc::new(Mutex::new(output));
     #[cfg(unix)]
     interrupt::save_on_signal(Arc::clone(&output))?;
-    let ran = run_all(&jobs, &settings, at_once, mode, &output);
+    let ran = schedule::run_all(&jobs, &settings, at_once, mode, &output);
     if interrupt::stopping() {
         // The signal ends the runner, with its exit code, once the runs that ended are saved.
         loop {
@@ -298,69 +276,6 @@ fn built_binary() -> Result<PathBuf> {
     Ok(binary)
 }
 
-/// The scenarios in `root` whose names contain one of `names`, or all of them without names,
-/// and only the realistic ones unless the `mode` is fake, since the edge cases measure nothing.
-/// One that cannot be read stops the runner before anything runs.
-fn load(root: &Path, names: &[String], mode: Mode) -> Result<Vec<Scenario>> {
-    let found = scenario::find(root)?;
-    let mut seen = HashSet::new();
-    for (_, dir) in &found {
-        let name = dir.file_name().unwrap_or_default();
-        if !seen.insert(name) {
-            bail!(
-                "two scenarios in {} are called {}; rename one",
-                root.display(),
-                name.to_string_lossy()
-            );
-        }
-    }
-    let named: Vec<(Kind, PathBuf)> = found
-        .into_iter()
-        .filter(|(_, dir)| {
-            let name = dir.file_name().unwrap_or_default().to_string_lossy();
-            names.is_empty() || names.iter().any(|part| name.contains(part.as_str()))
-        })
-        .collect();
-    let only = if names.is_empty() {
-        String::new()
-    } else {
-        format!(" whose names contain {}", names.join(" or "))
-    };
-    if named.is_empty() {
-        bail!(
-            "found no scenarios in {}/{} or {}/{}{only}",
-            root.display(),
-            Kind::EdgeCase.folder(),
-            root.display(),
-            Kind::Realistic.folder()
-        );
-    }
-    let chosen: Vec<(Kind, PathBuf)> = named
-        .into_iter()
-        .filter(|(kind, _)| mode == Mode::Fake || *kind == Kind::Realistic)
-        .collect();
-    if chosen.is_empty() {
-        bail!(
-            "found only edge cases{only}, which run only with the fake model; real models run \
-             the scenarios in {}/{}",
-            root.display(),
-            Kind::Realistic.folder()
-        );
-    }
-    let mut scenarios = Vec::new();
-    let mut errors = Vec::new();
-    for (kind, dir) in chosen {
-        match Scenario::load(kind, &dir) {
-            Ok(scenario) => scenarios.push(scenario),
-            Err(e) => errors.push(format!("{e:#}")),
-        }
-    }
-    if !errors.is_empty() {
-        bail!("{}", errors.join("\n"));
-    }
-    Ok(scenarios)
-}
-
 /// The models to review with: the fake one, or each `--model` at each `--effort`.
 fn models(args: &Args) -> Result<Vec<Model>> {
     if args.models.is_empty() {
@@ -395,217 +310,9 @@ fn models(args: &Args) -> Result<Vec<Model>> {
     Ok(models)
 }
 
-/// The models with their places in `models`, in the order their runs take turns: each model at
-/// its first effort, then each at its second and so on, since an API limits how often each model
-/// may be asked.
-fn taking_turns(models: &[Model]) -> Vec<(usize, &Model)> {
-    let mut order: Vec<(usize, usize, &Model)> = models
-        .iter()
-        .enumerate()
-        .map(|(index, model)| {
-            let before = models[..index]
-                .iter()
-                .filter(|other| other.name() == model.name())
-                .count();
-            (before, index, model)
-        })
-        .collect();
-    order.sort_by_key(|(before, index, _)| (*before, *index));
-    order
-        .into_iter()
-        .map(|(_, index, model)| (index, model))
-        .collect()
-}
-
-/// Runs `jobs` in their order, `at_once` at a time, and saves how each went with its events in
-/// `output` as it ends. In real mode, says on stderr when each one ends, since a real model takes
-/// a while. Once a run cannot be saved, no other starts.
-fn run_all(
-    jobs: &[Job],
-    settings: &Settings,
-    at_once: usize,
-    mode: Mode,
-    output: &Mutex<Output>,
-) -> Result<()> {
-    let next = AtomicUsize::new(0);
-    let ended = AtomicUsize::new(0);
-    let failed = Mutex::new(None);
-    thread::scope(|scope| {
-        for _ in 0..at_once.min(jobs.len()) {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(job) = jobs.get(index) else {
-                        return;
-                    };
-                    let ran = run::run(job.scenario, job.model, settings);
-                    if !interrupt::run_ended() {
-                        return;
-                    }
-                    let outcome = report::judge(job.scenario, job.model, job.repeat, &ran);
-                    let how = (mode == Mode::Real).then(|| {
-                        format!(
-                            "{}: {} of {} right{}",
-                            tables::label(&outcome, Mode::Real, false),
-                            outcome.sets_correct(),
-                            outcome.sets.len(),
-                            if outcome.passed {
-                                ""
-                            } else {
-                                ", with problems"
-                            }
-                        )
-                    });
-                    let saved = output.lock().unwrap_or_else(PoisonError::into_inner).save(
-                        job.place,
-                        outcome,
-                        &ran.records,
-                    );
-                    interrupt::run_saved();
-                    if let Err(e) = saved {
-                        next.store(jobs.len(), Ordering::Relaxed);
-                        failed.lock().unwrap().get_or_insert(e);
-                    }
-                    // Said once the run is saved and the output unlocked, so that a stderr that
-                    // blocks neither keeps the run from being saved nor holds up a signal.
-                    if let Some(how) = how {
-                        let ended = ended.fetch_add(1, Ordering::Relaxed) + 1;
-                        eprintln!("{ended}/{} {how}", jobs.len());
-                    }
-                }
-            });
-        }
-    });
-    match failed.into_inner().unwrap() {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
-
-    /// A folder of scenarios with an edge case and a realistic scenario of each name.
-    fn scenarios(kinds: &[(Kind, &str)]) -> tempfile::TempDir {
-        let root = tempfile::tempdir().unwrap();
-        for (kind, name) in kinds {
-            let dir = root.path().join(kind.folder()).join(name);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(
-                dir.join("scenario.toml"),
-                "description = \"\"\n[[set]]\ncontradicts = false\nexplanation = \"\"\n",
-            )
-            .unwrap();
-            fs::write(dir.join("dmp.json"), "{}").unwrap();
-            fs::write(dir.join("script.sh"), "").unwrap();
-        }
-        root
-    }
-
-    fn names(scenarios: &[Scenario]) -> Vec<(Kind, &str)> {
-        scenarios
-            .iter()
-            .map(|scenario| (scenario.kind, scenario.name.as_str()))
-            .collect()
-    }
-
-    #[test]
-    fn runs_the_edge_cases_only_with_the_fake_model() {
-        let root = scenarios(&[
-            (Kind::Realistic, "notes"),
-            (Kind::EdgeCase, "odd-names"),
-            (Kind::EdgeCase, "many-files"),
-        ]);
-
-        let fake = load(root.path(), &[], Mode::Fake).unwrap();
-        assert_eq!(
-            names(&fake),
-            [
-                (Kind::EdgeCase, "many-files"),
-                (Kind::EdgeCase, "odd-names"),
-                (Kind::Realistic, "notes"),
-            ]
-        );
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            root.path().join("edge-cases/odd-names"),
-            root.path().join("realistic/linked"),
-        )
-        .unwrap();
-        let real = load(root.path(), &[], Mode::Real).unwrap();
-        assert_eq!(names(&real), [(Kind::Realistic, "notes")]);
-        // Nor through a linked folder of realistic scenarios.
-        #[cfg(unix)]
-        {
-            let linked = tempfile::tempdir().unwrap();
-            std::os::unix::fs::symlink(
-                root.path().join("edge-cases"),
-                linked.path().join("realistic"),
-            )
-            .unwrap();
-            let error = load(linked.path(), &[], Mode::Real)
-                .map(|_| ())
-                .unwrap_err();
-            assert!(
-                error.to_string().starts_with("found no scenarios"),
-                "{error}"
-            );
-        }
-        let error = load(root.path(), &["names".to_string()], Mode::Real)
-            .map(|_| ())
-            .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "found only edge cases whose names contain names, which run only with the fake \
-                 model; real models run the scenarios in {}/realistic",
-                root.path().display()
-            )
-        );
-    }
-
-    #[test]
-    fn refuses_two_scenarios_of_one_name() {
-        let root = scenarios(&[(Kind::EdgeCase, "notes"), (Kind::Realistic, "notes")]);
-
-        let error = load(root.path(), &[], Mode::Fake).map(|_| ()).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "two scenarios in {} are called notes; rename one",
-                root.path().display()
-            )
-        );
-    }
-
-    #[test]
-    fn takes_turns_between_the_models_before_the_efforts() {
-        let model = |name: &str, effort: &str| {
-            Model::Real(AiConfig {
-                url: AQUEDUCT.to_string(),
-                choice: ModelChoice {
-                    model: name.to_string(),
-                    effort: effort.parse().unwrap(),
-                },
-            })
-        };
-        let models = [
-            model("large", "default"),
-            model("large", "low"),
-            model("small", "default"),
-            model("small", "low"),
-        ];
-
-        let order: Vec<usize> = taking_turns(&models)
-            .into_iter()
-            .map(|(index, _)| index)
-            .collect();
-
-        assert_eq!(order, [0, 2, 1, 3]);
-    }
 
     #[test]
     fn names_the_folders_after_any_model_and_effort() {
