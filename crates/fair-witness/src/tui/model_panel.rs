@@ -14,7 +14,7 @@ use ratatui::widgets::{
 use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
 use tokio::task::JoinHandle;
 
-use crate::settings::ModelSettings;
+use crate::model_settings::ModelSettings;
 
 enum Models {
     Loading(Receiver<Result<Vec<String>>>),
