@@ -10,14 +10,42 @@ use reqwest::header::RETRY_AFTER;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::net::{self, may_go_away, retry_after};
+use crate::net::{self, SecretUrl, WebUrl, may_go_away, retry_after};
 
 /// How long listing the models may take.
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long connecting to the API for a chat request may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub async fn list_models(url: &str, api_key: Option<&str>) -> Result<Vec<String>> {
+/// An OpenAI-compatible API, with the key each request to it carries if it needs one.
+#[derive(Clone)]
+pub struct Api {
+    url: WebUrl,
+    key: Option<String>,
+}
+
+impl Api {
+    pub fn without_key(url: WebUrl) -> Self {
+        Self { url, key: None }
+    }
+
+    pub fn with_key(url: SecretUrl, key: String) -> Self {
+        Self {
+            url: url.into_web_url(),
+            key: Some(key),
+        }
+    }
+
+    pub fn url(&self) -> &WebUrl {
+        &self.url
+    }
+
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+}
+
+pub async fn list_models(api: &Api) -> Result<Vec<String>> {
     #[derive(Deserialize)]
     struct Models {
         data: Vec<Model>,
@@ -27,9 +55,7 @@ pub async fn list_models(url: &str, api_key: Option<&str>) -> Result<Vec<String>
         id: String,
     }
 
-    // As `web_url` reads it, so that addresses `same_url` takes for the same API get the same
-    // requests.
-    let url = &net::web_url(url)?;
+    let url = api.url.as_str();
     // Unlike DAMAP's client, it follows any redirect: an API that takes no key may be on another
     // machine over plain HTTP, and reqwest drops the key on a redirect to another host or scheme.
     let http = net::for_server(
@@ -41,7 +67,7 @@ pub async fn list_models(url: &str, api_key: Option<&str>) -> Result<Vec<String>
     .build()?;
     let url = net::under(url, "models")?;
     let mut request = http.get(&url);
-    if let Some(key) = api_key {
+    if let Some(key) = api.key() {
         request = request.bearer_auth(key);
     }
     let response = request
@@ -61,11 +87,8 @@ pub async fn list_models(url: &str, api_key: Option<&str>) -> Result<Vec<String>
     Ok(ids)
 }
 
-/// A client for the API at `url` that gives up on a request after `timeout`.
-pub fn openai_compatible(url: &str, api_key: Option<String>, timeout: Duration) -> Result<Client> {
-    // As `web_url` reads it, so that addresses `same_url` takes for the same API get the same
-    // requests.
-    let url = &net::web_url(url)?;
+pub fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> {
+    let url = api.url.as_str();
     // The client genai builds by default, but for this API and with timeouts, of which genai sets
     // none.
     let web = WebConfig::default()
@@ -76,7 +99,7 @@ pub fn openai_compatible(url: &str, api_key: Option<String>, timeout: Duration) 
         .with_context(|| format!("could not set up a client for the AI API at {url}"))?;
     // genai joins its paths to the endpoint and keeps its query.
     let endpoint = Endpoint::from_owned(net::under(url, "")?);
-    let auth = match api_key {
+    let auth = match api.key.clone() {
         Some(key) => AuthData::from_single(key),
         // genai's OpenAI adapter sends `Authorization: Bearer ` even without a key, which an API
         // that takes none can refuse. The override sends the chat request to the URL genai would
@@ -300,7 +323,7 @@ mod tests {
     use genai::chat::{ChatMessage, ChatRequest};
 
     use super::*;
-    use crate::testing::{EFFORT_NOT_ALLOWED, fake_model, one_token};
+    use crate::testing::{EFFORT_NOT_ALLOWED, api, fake_model, one_token};
 
     #[tokio::test]
     async fn lists_the_models_a_server_offers() {
@@ -312,7 +335,7 @@ mod tests {
             ]
         })]);
 
-        let models = list_models(&format!("{url}/"), Some("sk-test"))
+        let models = list_models(&api(&format!("{url}/"), Some("sk-test")))
             .await
             .unwrap();
 
@@ -346,15 +369,15 @@ mod tests {
         // is not another one.
         let url = url.replace("127.0.0.1", "0.0.0.0");
 
-        assert_eq!(list_models(&url, None).await.unwrap(), ["qwen3:8b"]);
+        assert_eq!(list_models(&api(&url, None)).await.unwrap(), ["qwen3:8b"]);
         assert_eq!(server.join().unwrap().len(), 2);
     }
 
     #[tokio::test]
     async fn sends_an_authorization_header_only_with_a_key() {
         let (url, server) = fake_model(vec![one_token(), one_token()]);
-        for api_key in [Some("sk-test".to_string()), None] {
-            openai_compatible(&url, api_key, Duration::from_secs(10))
+        for api_key in [Some("sk-test"), None] {
+            openai_compatible(&api(&url, api_key), Duration::from_secs(10))
                 .unwrap()
                 .exec_chat(
                     "small",
@@ -403,9 +426,9 @@ mod tests {
 
         for [one, other] in &alike {
             assert!(net::same_url(one, other), "{one} and {other}");
-            list_models(one, None).await.unwrap();
-            for (url, api_key) in [(one, Some("sk-test".to_string())), (other, None)] {
-                openai_compatible(url, api_key, Duration::from_secs(10))
+            list_models(&api(one, None)).await.unwrap();
+            for (url, api_key) in [(one, Some("sk-test")), (other, None)] {
+                openai_compatible(&api(url, api_key), Duration::from_secs(10))
                     .unwrap()
                     .exec_chat(
                         "small",

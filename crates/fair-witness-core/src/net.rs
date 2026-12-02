@@ -1,6 +1,7 @@
 //! Which servers fair-witness sends secrets to over plain HTTP, how it reaches them, and which
 //! failures are worth sending a request again for.
 
+use std::fmt;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -9,37 +10,124 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use reqwest::redirect::Policy;
 use reqwest::{Client, ClientBuilder, StatusCode};
+use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
-/// Reads a web address as typed, the way fair-witness saves, compares and sends requests to it:
-/// `https://` is assumed when no scheme is given, the path loses a trailing `/` and the fragment,
-/// which never reaches the server, is dropped. The query stays as typed.
-pub fn web_url(input: &str) -> Result<String> {
-    let input = input.trim();
-    // Only at the start, since a path or query may hold another address.
-    let has_scheme = input.split_once("://").is_some_and(|(scheme, _)| {
-        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    });
-    let with_scheme = if has_scheme {
-        input.to_string()
-    } else {
-        format!("https://{input}")
-    };
-    match Url::parse(&with_scheme) {
-        Ok(mut url) if matches!(url.scheme(), "http" | "https") && url.has_host() => {
-            url.set_fragment(None);
-            let path = url.path().trim_end_matches('/').to_string();
-            url.set_path(&path);
-            Ok(match url.query() {
-                Some(_) => url.into(),
-                // The url crate writes an empty path as `/`.
-                None => url.as_str().trim_end_matches('/').to_string(),
-            })
+/// A web address as a person typed it, read the way fair-witness saves, compares and sends
+/// requests to it: `https://` is assumed when no scheme is given, the path loses a trailing `/`
+/// and the fragment, which never reaches the server, is dropped. The query stays as typed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct WebUrl(String);
+
+impl WebUrl {
+    pub fn parse(input: &str) -> Result<Self> {
+        let input = input.trim();
+        // Only at the start, since a path or query may hold another address.
+        let has_scheme = input.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        });
+        let with_scheme = if has_scheme {
+            input.to_string()
+        } else {
+            format!("https://{input}")
+        };
+        match Url::parse(&with_scheme) {
+            Ok(mut url) if matches!(url.scheme(), "http" | "https") && url.has_host() => {
+                url.set_fragment(None);
+                let path = url.path().trim_end_matches('/').to_string();
+                url.set_path(&path);
+                Ok(Self(match url.query() {
+                    Some(_) => url.into(),
+                    // The url crate writes an empty path as `/`.
+                    None => url.as_str().trim_end_matches('/').to_string(),
+                }))
+            }
+            _ => bail!("{input} is not a web address like https://example.org"),
         }
-        _ => bail!("{input} is not a web address like https://example.org"),
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn for_secrets(&self) -> Result<SecretUrl, InTheClear> {
+        SecretUrl::check(self.clone())
+    }
+}
+
+impl AsRef<str> for WebUrl {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for WebUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl TryFrom<String> for WebUrl {
+    type Error = anyhow::Error;
+
+    fn try_from(input: String) -> Result<Self> {
+        Self::parse(&input)
+    }
+}
+
+impl From<WebUrl> for String {
+    fn from(url: WebUrl) -> Self {
+        url.0
+    }
+}
+
+/// An address that a secret may be sent to: one that does not use plain HTTP to another machine
+/// than this one. `U` is a [`WebUrl`] for an address a person typed, or a `String` for one a
+/// server named, kept as it was named.
+#[derive(Debug)]
+pub struct SecretUrl<U = WebUrl>(U);
+
+/// Why a secret may not go to an address: it uses plain HTTP to another machine, where anyone
+/// along the way could read it.
+#[derive(Debug)]
+pub struct InTheClear;
+
+impl<U: AsRef<str>> SecretUrl<U> {
+    /// An address without a scheme is HTTPS, as [`WebUrl::parse`] reads it.
+    fn check(url: U) -> Result<Self, InTheClear> {
+        let in_the_clear = Url::parse(url.as_ref().trim())
+            .is_ok_and(|parsed| parsed.scheme() == "http" && !on_this_machine(&parsed));
+        if in_the_clear {
+            Err(InTheClear)
+        } else {
+            Ok(Self(url))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+impl SecretUrl<String> {
+    pub fn named(url: &str) -> Result<Self, InTheClear> {
+        Self::check(url.to_string())
+    }
+}
+
+impl SecretUrl {
+    pub fn into_web_url(self) -> WebUrl {
+        self.0
+    }
+}
+
+impl<U: fmt::Display> fmt::Display for SecretUrl<U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -59,7 +147,7 @@ pub(crate) fn under(url: &str, path: &str) -> Result<String> {
 
 /// Whether `a` and `b` are the same web address, however each was typed or saved.
 pub fn same_url(a: &str, b: &str) -> bool {
-    a == b || matches!((web_url(a), web_url(b)), (Ok(a), Ok(b)) if a == b)
+    a == b || matches!((WebUrl::parse(a), WebUrl::parse(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Says that `url` would carry the API key unencrypted, and how to reach the API safely.
@@ -69,12 +157,6 @@ pub fn api_key_unencrypted(url: &str) -> String {
          Use https://, or reach the API through this machine, such as at http://localhost \
          through an SSH tunnel"
     )
-}
-
-/// Whether a secret sent to `url` would cross the network unencrypted: plain HTTP to another
-/// machine than this one. An address without a scheme is HTTPS, as [`web_url`] reads it.
-pub fn in_the_clear(url: &str) -> bool {
-    Url::parse(url.trim()).is_ok_and(|url| url.scheme() == "http" && !on_this_machine(&url))
 }
 
 fn on_this_machine(url: &Url) -> bool {
@@ -98,16 +180,16 @@ pub(crate) fn for_server(builder: ClientBuilder, url: &str) -> ClientBuilder {
 }
 
 /// A client for the server at `url` whose requests may take `timeout` each.
-pub(crate) fn client(url: &str, timeout: Duration) -> Result<Client> {
+pub(crate) fn client<U: AsRef<str>>(url: &SecretUrl<U>, timeout: Duration) -> Result<Client> {
     for_server(
         Client::builder()
             .user_agent(concat!("fair-witness/", env!("CARGO_PKG_VERSION")))
             .timeout(timeout)
             .redirect(redirects()),
-        url,
+        url.as_str(),
     )
     .build()
-    .with_context(|| format!("could not set up a client for {url}"))
+    .with_context(|| format!("could not set up a client for {}", url.as_str()))
 }
 
 /// Follows a redirect to plain HTTP only from this machine to this machine. A 307 or 308 sends
@@ -208,7 +290,7 @@ mod tests {
                 "http://models.example.org\\@127.0.0.1/v1",
                 "http://localhost.example.org",
             ]
-            .map(in_the_clear),
+            .map(|url| SecretUrl::named(url).is_err()),
             [
                 false, false, false, false, false, true, true, true, true, true, true
             ]
@@ -229,7 +311,7 @@ mod tests {
                 "http://localhost:11434/v1/#tag",
                 "gpu-box/v1?next=https://example.org",
             ]
-            .map(|input| web_url(input).unwrap()),
+            .map(|input| WebUrl::parse(input).unwrap().to_string()),
             [
                 "https://damap.it.tuwien.ac.at",
                 "http://localhost:8085",
@@ -253,7 +335,7 @@ mod tests {
                 "https://",
                 "http://models example.org"
             ]
-            .map(|input| web_url(input).unwrap_err().to_string()),
+            .map(|input| WebUrl::parse(input).unwrap_err().to_string()),
             [
                 " is not a web address like https://example.org",
                 "ftp://example.org is not a web address like https://example.org",
@@ -305,7 +387,7 @@ mod tests {
             redirect("/v1/token"),
             Reply::from(json!({})),
         ]);
-        let http = client(&url, Duration::from_secs(5)).unwrap();
+        let http = client(&SecretUrl::named(&url).unwrap(), Duration::from_secs(5)).unwrap();
         let login = json!({ "password": "user" });
 
         let refused = http.post(&url).json(&login).send().await.unwrap_err();

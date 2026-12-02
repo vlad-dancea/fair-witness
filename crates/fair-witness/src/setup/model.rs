@@ -2,9 +2,9 @@ use anyhow::{Result, bail};
 use clap::Args;
 use dialoguer::{FuzzySelect, Input, Password};
 use fair_witness_core::model::{Effort, ModelChoice};
-use fair_witness_core::net::{api_key_unencrypted, in_the_clear, web_url};
+use fair_witness_core::net::{InTheClear, WebUrl, api_key_unencrypted};
 use fair_witness_core::project::{AiConfig, ApiKey, Project};
-use fair_witness_core::review::{self, ChoiceCheck, ModelStep};
+use fair_witness_core::review::{self, Api, ChoiceCheck, ModelStep};
 
 const DEFAULT_URL: &str = "https://aqueduct.ai.datalab.tuwien.ac.at/v1";
 
@@ -49,43 +49,43 @@ pub async fn setup(
         println!("Removed the saved API key.");
     }
     let saved_key = credentials.ai;
-    let (url, api_key, models) = match args.ai_url {
+    let (url, api, models) = match args.ai_url {
         Some(url) => {
-            let url = web_url(&url)?;
-            let api_key = match args.api_key {
-                Some(key) if key.is_empty() => None,
-                Some(_) if in_the_clear(&url) => {
-                    bail!(
-                        "{}, or leave out --api-key if it needs none",
-                        api_key_unencrypted(&url)
-                    )
-                }
-                Some(key) => Some(key),
-                None if in_the_clear(&url) => {
+            let url = WebUrl::parse(&url)?;
+            let api = match (args.api_key, url.for_secrets()) {
+                (Some(key), _) if key.is_empty() => Api::without_key(url.clone()),
+                (Some(_), Err(InTheClear)) => bail!(
+                    "{}, or leave out --api-key if it needs none",
+                    api_key_unencrypted(url.as_str())
+                ),
+                (Some(key), Ok(secret_url)) => Api::with_key(secret_url, key),
+                (None, Err(InTheClear)) => {
                     println!("{}", no_key_sent(&url));
-                    None
+                    Api::without_key(url.clone())
                 }
-                None => saved_key
-                    .as_ref()
-                    .and_then(|saved| saved.for_api(&url))
-                    .map(str::to_string),
+                (None, Ok(secret_url)) => {
+                    match saved_key.as_ref().and_then(|saved| saved.for_api(&url)) {
+                        Some(key) => Api::with_key(secret_url, key.to_string()),
+                        None => Api::without_key(url.clone()),
+                    }
+                }
             };
-            let models = review::list_models(&url, api_key.as_deref()).await?;
-            (url, api_key, models)
+            let models = review::list_models(&api).await?;
+            (url, api, models)
         }
         None => ask_for_api(previous.as_ref().map(|ai| ai.url.clone()), saved_key).await?,
     };
     let mut model = choose_model(
-        &url,
+        url.as_str(),
         &models,
         args.model.clone(),
         previous.as_ref().map(|ai| ai.choice.model.clone()),
     )?;
     // The model and effort are checked last, so that one the API refuses is chosen again.
     let (ai, line) = loop {
-        let (ai, line) = chosen(previous.clone(), url.clone(), model.clone());
+        let (ai, line) = chosen(previous.clone(), url.to_string(), model.clone());
         let described = ai.choice.to_string();
-        match ModelStep::new(&ai, api_key.clone())?
+        match ModelStep::new(&api, ai.choice.clone())?
             .try_choice(&ai.choice)
             .await
         {
@@ -110,15 +110,15 @@ pub async fn setup(
             ChoiceCheck::Refused(message) => {
                 println!("{url} refuses {described}: {message}");
                 println!("Choose another model, or press Ctrl+C to stop.");
-                model = choose_model(&url, &models, None, Some(model))?;
+                model = choose_model(url.as_str(), &models, None, Some(model))?;
             }
         }
     };
 
     let mut credentials = project.credentials()?;
-    credentials.ai = api_key.map(|key| ApiKey {
-        url: ai.url.clone(),
-        key,
+    credentials.ai = api.key().map(|key| ApiKey {
+        url,
+        key: key.to_string(),
     });
     project.save_credentials(&credentials)?;
     println!("{line}");
@@ -162,48 +162,55 @@ fn chosen(previous: Option<AiConfig>, url: String, model: String) -> (AiConfig, 
 async fn ask_for_api(
     previous: Option<String>,
     saved_key: Option<ApiKey>,
-) -> Result<(String, Option<String>, Vec<String>)> {
+) -> Result<(WebUrl, Api, Vec<String>)> {
     let mut default = previous.unwrap_or_else(|| DEFAULT_URL.to_string());
     loop {
         let input: String = Input::new()
             .with_prompt("AI API URL (OpenAI-compatible)")
             .default(default.clone())
             .interact_text()?;
-        let url = match web_url(&input) {
+        let url = match WebUrl::parse(&input) {
             Ok(url) => url,
             Err(e) => {
                 println!("{e}. Try again, or press Ctrl+C to stop.");
                 continue;
             }
         };
-        let api_key = if in_the_clear(&url) {
-            println!("{}", no_key_sent(&url));
-            None
-        } else {
-            let saved_key = saved_key.as_ref().and_then(|saved| saved.for_api(&url));
-            let prompt = match saved_key {
-                Some(_) => "API key (empty keeps the saved one)",
-                None => "API key (empty for none)",
-            };
-            let key = Password::new()
-                .with_prompt(prompt)
-                .allow_empty_password(true)
-                .interact()?;
-            Some(key)
-                .filter(|key| !key.is_empty())
-                .or(saved_key.map(str::to_string))
+        let api = match url.for_secrets() {
+            Err(InTheClear) => {
+                println!("{}", no_key_sent(&url));
+                Api::without_key(url.clone())
+            }
+            Ok(secret_url) => {
+                let saved_key = saved_key.as_ref().and_then(|saved| saved.for_api(&url));
+                let prompt = match saved_key {
+                    Some(_) => "API key (empty keeps the saved one)",
+                    None => "API key (empty for none)",
+                };
+                let key = Password::new()
+                    .with_prompt(prompt)
+                    .allow_empty_password(true)
+                    .interact()?;
+                match Some(key)
+                    .filter(|key| !key.is_empty())
+                    .or(saved_key.map(str::to_string))
+                {
+                    Some(key) => Api::with_key(secret_url, key),
+                    None => Api::without_key(url.clone()),
+                }
+            }
         };
-        match review::list_models(&url, api_key.as_deref()).await {
-            Ok(models) => return Ok((url, api_key, models)),
+        match review::list_models(&api).await {
+            Ok(models) => return Ok((url, api, models)),
             Err(e) => println!("{e:#}. Try again, or press Ctrl+C to stop."),
         }
-        default = url;
+        default = url.to_string();
     }
 }
 
 /// Why `setup` neither asks for a key for `url` nor sends the saved one, which may be for
 /// another API.
-fn no_key_sent(url: &str) -> String {
+fn no_key_sent(url: &WebUrl) -> String {
     format!("No API key is sent to {url}, since it uses plain HTTP to another machine.")
 }
 
@@ -259,7 +266,7 @@ mod tests {
     /// The key `sk-saved`, saved for the API at `url`.
     fn saved_for(url: &str) -> Option<ApiKey> {
         Some(ApiKey {
-            url: url.to_string(),
+            url: WebUrl::parse(url).unwrap(),
             key: "sk-saved".to_string(),
         })
     }
