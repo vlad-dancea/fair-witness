@@ -1,17 +1,6 @@
 # Running from a script
 
-Scripts and agents can run fair-witness without a terminal and without DAMAP. These options of `run` work with or without `--headless`:
-
-| Flag | Environment variable | |
-|---|---|---|
-| `--headless` | | Print each event as one line of JSON on stdout instead of drawing the screen |
-| `--project <dir>` | | Run in this folder instead of the current one. As there, the project is the nearest folder upwards that is set up, or this folder itself if none is |
-| `--dmp-file <path>` | | Check against the maDMP JSON in this file instead of downloading the DMP from DAMAP. It is read again before each review |
-| `--ai-url` | `FAIR_WITNESS_AI_URL` | Base URL of the OpenAI-compatible API, instead of the one chosen in `setup` |
-| `--api-key` | `FAIR_WITNESS_API_KEY` | API key for the API at `--ai-url`. Needs `--ai-url` |
-| `--model` | `FAIR_WITNESS_MODEL` | Model to use, instead of the one chosen in `setup` |
-| `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, instead of the effort chosen with `m`: a name the model takes, such as `low` or `xhigh`, which goes to the API as given. `default` sends no effort, so the model uses its own, and `none` asks for no reasoning, which some models ignore |
-| `--debounce-ms <ms>` | `FAIR_WITNESS_DEBOUNCE_MS` | How long the folder has to be quiet before its changes count as one set, in milliseconds (default 2000). A set ends 30 times as long after its first change at the latest |
+Scripts and agents can run fair-witness without a terminal and without DAMAP. The [`run` options](commands.md#run-options) work with or without `--headless`.
 
 With `--dmp-file` and the AI flags, the folder does not need to be set up, and `run` writes nothing into a folder that is not, so it keeps no log and reports nothing from before it started:
 
@@ -32,7 +21,7 @@ fair-witness run --headless --project ~/research/my-project --dmp-file dmp.json 
 
 Each line is the same as in the events log of `.fair-witness/log/`: the time, the event and the number of the change set it belongs to, which `watch_stopped`, `log_stopped`, `dmp_status` and `state_problem` do not have. `trace` events are the steps the debug pane shows. Without a DMP or a model, `run` lists the changes but checks none, so no set gets a `verdict` or a `review_failed`. A `log_stopped` event says that the log could not be written and holds no events from then on. The `changes` of the next sets can come while a set is still reviewed, since the sets are reviewed one after another. Paths are relative to the project folder and written as the Changes pane and the AI see them, so that every name fits on one line and none is lost: `/` between folders on every system, a backslash in a name as `\\`, line breaks and other control characters as `\n`, `\r`, `\t` or `\u{1b}`, and a byte that is not UTF-8 as `\xe9`. JSON then doubles each backslash, as in `{"created":"latin1-\\xe9t\\xe9.csv"}`. Messages for people as `run` starts, such as which DMP is used, go to stderr, and nothing more goes there until it stops. A folder that is set up also gets its log and its saved state, and one that never ran `setup` gets neither.
 
-In a folder that is set up, what changed while `run` was off comes as the first set, with `"since_last_run":true` on its `changes` event, as described under [While `run` is off](usage.md#while-run-is-off). The field is left out of every other `changes` event. It is reviewed like any other set. A `state_problem` event, as in `{"event":"state_problem","error":"..."}`, says that the saved state could not be read or written and what that costs, and watching goes on.
+In a folder that is set up, what changed while `run` was off comes as the first set, with `"since_last_run":true` on its `changes` event, as described under [While `run` is off](how-reviews-work.md#while-run-is-off). The field is left out of every other `changes` event. It is reviewed like any other set. A `state_problem` event, as in `{"event":"state_problem","error":"..."}`, says that the saved state could not be read or written and what that costs, and watching goes on.
 
 A set ends with one of these:
 
@@ -40,7 +29,7 @@ A set ends with one of these:
 - a `settled` event, as in `{"event":"settled","set":1,"by":3}`, when the verdict on the newer set `by` covers all that was left of this failed set
 - a `review_failed` without `retry_in_ms`
 
-A `review_failed` always has the `set` and the `error`, and `attempt` counts the failed attempts at the set from 1. With `retry_in_ms`, as in `{"event":"review_failed","set":1,"error":"...","attempt":1,"retry_in_ms":60000}`, the set is not over: it goes again that many milliseconds after the event, or sooner when any set gets a verdict, with another `reviewing` event and at last one of the three above. A script that stops waiting for a set at any `review_failed` should check for `retry_in_ms`. Without `retry_in_ms`, no further attempt comes in a run without a screen, and on the screen only when a model is chosen with `m`, so the changes stay unchecked by that run. In a folder that is set up, they come back in the first set of the next start. The attempts come after 1, 2, 5, 15 and 15 minutes, as described under [When a review fails](usage.md#when-a-review-fails). Logs from before these fields have neither, and read as a first attempt with no further one.
+A `review_failed` always has the `set` and the `error`, and `attempt` counts the failed attempts at the set from 1. With `retry_in_ms`, as in `{"event":"review_failed","set":1,"error":"...","attempt":1,"retry_in_ms":60000}`, the set is not over: it goes again that many milliseconds after the event, or sooner when any set gets a verdict, with another `reviewing` event and at last one of the three above. A script that stops waiting for a set at any `review_failed` should check for `retry_in_ms`. Without `retry_in_ms`, no further attempt comes in a run without a screen, and on the screen only when a model is chosen with `m`, so the changes stay unchecked by that run. In a folder that is set up, they come back in the first set of the next start. The attempts come after 1, 2, 5, 15 and 15 minutes, as described under [When a review fails](how-reviews-work.md#when-a-review-fails). Logs from before these fields have neither, and read as a first attempt with no further one.
 
 ## Following the DMP
 
