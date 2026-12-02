@@ -14,7 +14,6 @@ mod tables;
 
 use std::collections::HashSet;
 use std::env;
-use std::mem;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -30,7 +29,7 @@ use fair_witness_core::project::AiConfig;
 use fair_witness_core::secret::can_hide;
 use jiff::Timestamp;
 
-use output::{Debounces, Output, Results, Status};
+use output::{Debounces, Finished, Output, Results, Status};
 use run::{API_KEY, Mode, Model, Settings};
 
 /// Each run holds an inotify instance, and Linux allows a user 128 by default, which editors and
@@ -225,25 +224,32 @@ fn run() -> Result<bool> {
         }
     }
     ran?;
-    let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
-    output.end(Status::Finished)?;
-    // Taken, so that a signal does not wait for the report while stdout blocks. Nothing
-    // writes finished results again.
-    let folder = output.folder.clone();
-    let outcomes = mem::take(&mut output.results.runs);
-    let accuracy = mem::take(&mut output.results.accuracy);
-    let refused = mem::take(&mut output.results.refused);
-    drop(output);
+    let finished = output
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .finish()?;
     let one_each = jobs.len() == scenarios.len();
+    Ok(print_report(mode, &finished, tried, one_each))
+}
+
+/// Prints how the runs went and says whether all of them went as expected. `tried` is how many
+/// models and efforts the runner asked the API about.
+fn print_report(mode: Mode, finished: &Finished, tried: usize, one_each: bool) -> bool {
+    let Finished {
+        folder,
+        outcomes,
+        accuracy,
+        refused,
+    } = finished;
     match mode {
-        Mode::Fake => print!("{}", tables::passed(&outcomes, one_each)),
+        Mode::Fake => print!("{}", tables::passed(outcomes, one_each)),
         Mode::Real if !outcomes.is_empty() => {
-            print!("{}", tables::accuracy(&outcomes, &accuracy));
+            print!("{}", tables::accuracy(outcomes, accuracy));
         }
         Mode::Real => {}
     }
-    print!("{}", tables::refused(&refused));
-    print!("{}", tables::problems(&outcomes, mode, one_each));
+    print!("{}", tables::refused(refused));
+    print!("{}", tables::problems(outcomes, mode, one_each));
     let passed = outcomes.iter().filter(|outcome| outcome.passed).count();
     let runs = if one_each { "scenarios" } else { "runs" };
     let went = match mode {
@@ -259,7 +265,7 @@ fn run() -> Result<bool> {
         outcomes.len(),
         folder.display()
     );
-    Ok(passed == outcomes.len() && refused.is_empty())
+    passed == outcomes.len() && refused.is_empty()
 }
 
 /// fair-witness as cargo builds it, next to this binary.

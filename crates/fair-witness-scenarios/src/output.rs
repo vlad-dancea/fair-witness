@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -47,6 +48,14 @@ pub enum Status {
 pub struct Debounces {
     pub edge_cases: u64,
     pub realistic: u64,
+}
+
+/// What the runner prints once every run has ended.
+pub struct Finished {
+    pub folder: PathBuf,
+    pub outcomes: Vec<RunOutcome>,
+    pub accuracy: Vec<Accuracy>,
+    pub refused: Vec<Refused>,
 }
 
 /// The folder of a run of the runner, whose `results.json` holds the runs that have ended at
@@ -94,6 +103,19 @@ impl Output {
             self.results.accuracy = report::accuracy(&self.results.runs);
         }
         self.write()
+    }
+
+    /// Marks the results finished and hands over what the runner reports, so that nothing holds
+    /// the output while the report prints and a signal does not wait for stdout. Nothing writes
+    /// finished results again.
+    pub fn finish(&mut self) -> Result<Finished> {
+        self.end(Status::Finished)?;
+        Ok(Finished {
+            folder: self.folder.clone(),
+            outcomes: mem::take(&mut self.results.runs),
+            accuracy: mem::take(&mut self.results.accuracy),
+            refused: mem::take(&mut self.results.refused),
+        })
     }
 
     pub fn end(&mut self, status: Status) -> Result<()> {

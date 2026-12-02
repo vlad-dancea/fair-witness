@@ -5,6 +5,7 @@
 //! The scripts that are running and the runs that ended without being saved sit under one lock,
 //! so that no code takes two locks in an order that could deadlock.
 
+use std::mem;
 use std::process::{Command, Stdio};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -23,16 +24,21 @@ use anyhow::Context;
 #[cfg(unix)]
 use crate::output::{Output, Status};
 
+/// The process groups of the scripts that are running, until a signal stops them.
+enum Scripts {
+    Running(Vec<u32>),
+    Stopping,
+}
+
 struct State {
-    /// The process groups of the scripts that are running, or none once the runner is stopping.
-    scripts: Option<Vec<u32>>,
+    scripts: Scripts,
     /// How many runs that ended before a signal stopped the scripts are not saved yet, which the
     /// signal waits for.
     unsaved: usize,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
-    scripts: Some(Vec::new()),
+    scripts: Scripts::Running(Vec::new()),
     unsaved: 0,
 });
 /// Notified when a run is saved.
@@ -47,11 +53,11 @@ fn state() -> MutexGuard<'static, State> {
 /// the signal cannot miss the new group.
 pub fn start_script<T>(spawn: impl FnOnce() -> Result<(T, u32)>) -> Result<T> {
     let mut state = state();
-    let Some(scripts) = state.scripts.as_mut() else {
+    let Scripts::Running(groups) = &mut state.scripts else {
         bail!("the runner is stopping");
     };
     let (started, group) = spawn()?;
-    scripts.push(group);
+    groups.push(group);
     Ok(started)
 }
 
@@ -60,22 +66,22 @@ pub fn start_script<T>(spawn: impl FnOnce() -> Result<(T, u32)>) -> Result<T> {
 pub fn kill_script(group: u32) {
     let mut state = state();
     kill_group(group);
-    if let Some(scripts) = state.scripts.as_mut() {
-        scripts.retain(|running| *running != group);
+    if let Scripts::Running(groups) = &mut state.scripts {
+        groups.retain(|running| *running != group);
     }
 }
 
 /// Whether a signal has stopped the scripts, so that a run that ends from here on may have been
 /// cut short.
 pub fn stopping() -> bool {
-    state().scripts.is_none()
+    matches!(state().scripts, Scripts::Stopping)
 }
 
 /// Counts a run that has just ended as unsaved, unless a signal has stopped the scripts, which may
 /// have cut it short. Call `run_saved` once it is saved.
 pub fn run_ended() -> bool {
     let mut state = state();
-    if state.scripts.is_none() {
+    if matches!(state.scripts, Scripts::Stopping) {
         return false;
     }
     state.unsaved += 1;
@@ -138,8 +144,10 @@ pub fn save_on_signal(output: Arc<Mutex<Output>>) -> Result<()> {
 /// later.
 #[cfg(unix)]
 fn stop_scripts() {
-    let scripts = state().scripts.take();
-    for group in scripts.into_iter().flatten() {
-        kill_group(group);
+    let scripts = mem::replace(&mut state().scripts, Scripts::Stopping);
+    if let Scripts::Running(groups) = scripts {
+        for group in groups {
+            kill_group(group);
+        }
     }
 }
