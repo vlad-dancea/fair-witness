@@ -97,14 +97,14 @@ Only the maintainer runs real models, with their API key. A run costs tokens and
    FAIR_WITNESS_API_KEY=$key mise run scenarios -- --model <model> --effort low --effort high --jobs 4
    ```
 
-   Do not export `FAIR_WITNESS_API_KEY` in the shell. An exported key makes `fair-witness run` and `fair-witness setup` in that shell refuse to start without `--ai-url`, because a key goes only with the URL of its API.
+   Do not export `FAIR_WITNESS_API_KEY` in the shell. An exported key makes `fair-witness run` and `fair-witness setup` in that shell refuse to start without `--ai-url`, as [Setting up without prompts](../docs/configuration.md#setting-up-without-prompts) explains.
 
 3. Read the [accuracy tables](#accuracy-tables) the runner prints at the end.
 
 `--model` reviews the realistic scenarios with a model of an OpenAI-compatible API instead of the fake model. It skips the edge cases, which measure nothing with a real model. Repeat `--model` for more models.
 
-- The API is TU Wien's Aqueduct unless `--ai-url` names another one. With a key, `--ai-url` accepts plain `http://` only for this machine, such as for a stub API. So the key never crosses the network unencrypted.
-- Each `--model` runs at each `--effort`, by default only `default`. An effort is a name that the model accepts, such as `low` or `xhigh`, and goes to the API as given. `default` sends no effort, so the model uses its own. `none` asks for no reasoning, which some models ignore.
+- The API is TU Wien's Aqueduct unless `--ai-url` names another one. With a key, `--ai-url` follows the [Plain HTTP](../docs/configuration.md#plain-http) rule of fair-witness, so a stub API on this machine works.
+- Each `--model` runs at each `--effort`, by default only `default`. `--effort` takes the names that [the model panel](../docs/commands.md#the-model-panel) offers, and any other name goes to the API as given.
 - A model's verdicts vary, so each scenario runs 5 times with each model and effort. `--repeats` changes that number.
 - The runs take turns between the models. As many run at once as with the fake model. On Aqueduct, where some models allow 12.5 requests a minute, pass `--jobs 4`. With it, 30 reviews of `glm-5.3-744b-experimental` took under 4 minutes, and the 12 requests that Aqueduct refused all went through on their first retry.
 
@@ -202,7 +202,7 @@ With a real model, the verdicts and tool calls are the model's own. A wrong verd
 
 ### Model check
 
-Before the runs, the runner asks the API once whether it accepts each model and effort. The request is like the first request of a review, but cut off after one token. `fair-witness run` makes the same check when it starts.
+Before the runs, the runner asks the API once whether it accepts each model and effort. It makes the check that [`fair-witness run` makes when it starts](../docs/how-reviews-work.md#when-run-starts).
 
 - The runner does not run a model and effort that the API refuses. It lists them under "Refused by the API" with the API's message, keeps them in `refused` in `results.json` and exits with 1.
 - When a check cannot tell, such as when the API answers `429 Too Many Requests`, the runner says so on stderr and runs the model anyway.
@@ -218,9 +218,9 @@ Before the runs, the runner asks the API once whether it accepts each model and 
 
 An API limits how many requests each model gets a minute, and a review usually takes 2 or 3 requests.
 
-- When the API answers `429 Too Many Requests`, fair-witness waits as long as the API asks and sends the request again, up to 10 times. The seconds that the review took include those waits. Its events hold a `rate_limited` trace for each wait.
-- fair-witness retries other failures that may go away, such as `503 Service Unavailable` or a dropped connection, in the same way. They count toward the same 10 retries, with a `retrying` trace that says what happened.
-- When a review still fails, fair-witness reviews its set again after the waits it gives a researcher, up to 38 minutes in all. The runner waits for the last outcome of the set.
+- fair-witness retries a request that failed for a reason that may go away, as [When a request fails](../docs/how-reviews-work.md#when-a-request-fails) describes. The seconds that the review took include those waits.
+- The events of the review hold a `rate_limited` trace for each wait after `429 Too Many Requests`, and a `retrying` trace that says what happened for each other retry.
+- When a review still fails, fair-witness reviews its set again, as [When a review fails](../docs/how-reviews-work.md#when-a-review-fails) describes. The runner waits for the last outcome of the set.
 
 ### Results
 
