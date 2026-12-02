@@ -1,39 +1,31 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
 use crossterm::event::{self as terminal, EventStream, KeyCode, KeyEvent, KeyModifiers};
 use fair_witness_core::model::ModelChoice;
 use fair_witness_core::review::spoken;
 use fair_witness_core::session::{Event, Record};
-use fair_witness_core::watcher::{self, Kind, Listed};
 use futures::StreamExt;
 use jiff::tz::TimeZone;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use tokio::sync::mpsc::UnboundedReceiver;
-use unicode_width::UnicodeWidthStr;
 
+use super::changes_pane::ChangesPane;
 use super::debug_pane::DebugPane;
 use super::model_panel::{ModelPanel, PanelOutcome};
-use super::wrap::wrap;
 use crate::commands::Reviewing;
 use crate::model_settings::ModelSettings;
 
-const TICK: Duration = Duration::from_millis(100);
+/// How often the screen redraws when nothing happens, so that the spinner turns and the model
+/// list shows once it loads.
+pub const TICK: Duration = Duration::from_millis(100);
 /// From this width on, the debug pane sits beside the changes, not below.
 const SIDE_BY_SIDE_WIDTH: u16 = 140;
-const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-/// Leads a verdict, pointing from the changes above it to the result.
-const RESULT_ARROW: &str = " ↳ ";
-/// An explicit green: terminal themes often remap the ANSI one.
-const IN_LINE_GREEN: Color = Color::Rgb(0x6c, 0xc6, 0x44);
-/// Oldest lines go first once the changes pane holds this many, so a long session does not
-/// slow down drawing.
-const MAX_LINES: usize = 1_000;
 
 pub enum Update {
     Session(Record),
@@ -54,53 +46,6 @@ pub fn next_attempt(retry_in_ms: Option<u64>, comes_back: bool) -> String {
     }
 }
 
-/// A line in the changes pane; a changed file carries the number of its
-/// change set, shown at the right edge, and a verdict carries it unshown and
-/// wraps under the text after its arrow.
-struct ChangesLine {
-    line: Line<'static>,
-    set: Option<usize>,
-    verdict: bool,
-}
-
-impl From<Line<'static>> for ChangesLine {
-    fn from(line: Line<'static>) -> Self {
-        Self {
-            line,
-            set: None,
-            verdict: false,
-        }
-    }
-}
-
-impl ChangesLine {
-    fn verdict(set: usize, spans: Vec<Span<'static>>) -> Self {
-        let mut line = vec![Span::raw(RESULT_ARROW)];
-        line.extend(spans);
-        Self {
-            line: Line::from(line),
-            set: Some(set),
-            verdict: true,
-        }
-    }
-
-    fn render(&self, width: usize) -> Vec<Line<'static>> {
-        if self.verdict {
-            return wrap(&self.line, width, RESULT_ARROW.width());
-        }
-        let Some(set) = self.set else {
-            return vec![self.line.clone()];
-        };
-        let tag = format!("#{set}");
-        let used = self.line.width() + tag.len();
-        let gap = if used < width { width - used } else { 1 };
-        let mut line = self.line.clone();
-        line.push_span(Span::raw(" ".repeat(gap)));
-        line.push_span(tag.add_modifier(Modifier::DIM));
-        vec![line]
-    }
-}
-
 /// What the header says about the DMP.
 struct DmpHeader {
     status: String,
@@ -114,26 +59,17 @@ pub struct Screen {
     root: PathBuf,
     dmp: Option<DmpHeader>,
     status: Vec<String>,
-    changes: Vec<ChangesLine>,
-    /// Whether the oldest lines of `changes` were dropped.
-    dropped: bool,
-    /// The rows of `changes` at a width, and the row each line starts at, kept until a line is
-    /// added or dropped.
-    rendered: Option<(usize, Vec<Line<'static>>, Vec<usize>)>,
+    changes: ChangesPane,
     lines_from_bottom: usize,
     debug: DebugPane,
     debug_lines_from_bottom: usize,
     debug_shown: bool,
     debug_focused: bool,
-    /// The change set under review, and since when.
-    reviewing: Option<(usize, Instant)>,
     settings: Option<ModelSettings>,
     panel: Option<ModelPanel>,
     /// Whether the session ended, which the header says, since the line in the changes pane that
     /// says why can be scrolled away.
     stopped: bool,
-    /// Whether a set with no attempts left comes back at the next start.
-    comes_back: bool,
     quit: bool,
 }
 
@@ -160,19 +96,15 @@ impl Screen {
             root: root.to_path_buf(),
             dmp,
             status,
-            changes: Vec::new(),
-            dropped: false,
-            rendered: None,
+            changes: ChangesPane::new(comes_back),
             lines_from_bottom: 0,
             debug: DebugPane::default(),
             debug_lines_from_bottom: 0,
             debug_shown: false,
             debug_focused: false,
-            reviewing: None,
             settings,
             panel: None,
             stopped: false,
-            comes_back,
             quit: false,
         }
     }
@@ -190,7 +122,6 @@ impl Screen {
         mut updates: UnboundedReceiver<Update>,
     ) -> Result<()> {
         let mut terminal_events = EventStream::new();
-        // Redraws the spinner and the model list while it loads.
         let mut tick = tokio::time::interval(TICK);
         let mut watching = true;
         while !self.quit {
@@ -215,9 +146,7 @@ impl Screen {
                     }
                     None => {
                         watching = false;
-                        self.stopped = true;
-                        self.reviewing = None;
-                        self.push_line(Line::from("Stopped watching.".red()).into());
+                        self.stop("Stopped watching.".to_string());
                     }
                 },
                 _ = tick.tick() => {}
@@ -283,15 +212,12 @@ impl Screen {
                 "Could not check {described}, so the reviews will show whether the API takes it: \
                  {why}"
             );
-            self.push_line(Line::from(warning.yellow()).into());
+            self.changes.note(warning.yellow());
         }
         if let Err(e) = saved {
-            self.push_line(
-                Line::from(
-                    format!("Checking with {described} until you quit; could not save it: {e:#}")
-                        .yellow(),
-                )
-                .into(),
+            self.changes.note(
+                format!("Checking with {described} until you quit; could not save it: {e:#}")
+                    .yellow(),
             );
         }
     }
@@ -318,94 +244,13 @@ impl Screen {
         let record = match update {
             Update::Session(record) => record,
             Update::NotifyFailed(e) => {
-                let failed = format!("  could not show a notification: {e}");
-                self.push_line(Line::from(failed.yellow()).into());
+                self.changes
+                    .note(format!("  could not show a notification: {e}").yellow());
                 return;
             }
         };
         self.debug.add(&record);
-        let time = record.time;
         match record.event {
-            Event::Changes {
-                set,
-                changes,
-                since_last_run,
-            } => {
-                if since_last_run {
-                    self.push_line(ChangesLine {
-                        line: Line::from("since the last run:".add_modifier(Modifier::DIM)),
-                        set: Some(set),
-                        verdict: false,
-                    });
-                }
-                for listed in watcher::summarize(&changes) {
-                    self.push_line(ChangesLine {
-                        line: change_line(&listed),
-                        set: Some(set),
-                        verdict: false,
-                    });
-                }
-            }
-            // What the last attempt came to, which is about to change, gives way to the spinner.
-            Event::Reviewing { set } => {
-                self.drop_verdict(set);
-                self.reviewing = Some((set, Instant::now()));
-            }
-            Event::Trace { .. } => {}
-            Event::Verdict { set, verdict } if verdict.contradicts => {
-                let field = verdict
-                    .dmp_field
-                    .map(|field| format!(" ({field})"))
-                    .unwrap_or_default();
-                self.add_verdict(
-                    set,
-                    vec![
-                        format!("contradicts the DMP{field}:").red().bold(),
-                        Span::raw(format!(" {}", verdict.explanation)),
-                    ],
-                );
-            }
-            Event::Verdict { set, verdict } => self.add_verdict(
-                set,
-                vec![
-                    "in line with the DMP:".fg(IN_LINE_GREEN),
-                    Span::raw(format!(" {}", verdict.explanation)),
-                ],
-            ),
-            Event::ReviewFailed {
-                set,
-                error,
-                retry_in_ms,
-                ..
-            } => {
-                let next = next_attempt(retry_in_ms, self.comes_back);
-                self.add_verdict(set, vec![format!("review failed, {next}: {error}").red()]);
-            }
-            Event::Settled { set, by } => self.add_verdict(
-                set,
-                vec![
-                    format!("covered by the verdict on #{by}, so not checked on its own.")
-                        .add_modifier(Modifier::DIM),
-                ],
-            ),
-            Event::WatchErrors { errors, .. } => {
-                for e in errors {
-                    self.push_line(Line::from(format!("watch error: {e}").red()).into());
-                }
-            }
-            // The review in progress was dropped, and the spinner goes with it.
-            Event::WatchStopped { error } => {
-                self.stopped = true;
-                self.reviewing = None;
-                self.push_line(Line::from(error.red()).into());
-            }
-            Event::LogStopped { error } => {
-                let stopped = format!("stopped writing the log in .fair-witness/log/: {error}");
-                self.push_line(Line::from(stopped.red()).into());
-            }
-            Event::StateProblem { error } => {
-                self.push_line(Line::from(error.yellow()).into());
-            }
             Event::DmpStatus {
                 status,
                 version,
@@ -415,7 +260,7 @@ impl Screen {
                     return;
                 };
                 if dmp.hash != version.hash {
-                    let since = time.to_zoned(TimeZone::system());
+                    let since = record.time.to_zoned(TimeZone::system());
                     let since = since.strftime("%H:%M:%S");
                     dmp.changed = Some(format!(
                         "The DMP changed: checks since {since} use version {}.",
@@ -426,84 +271,15 @@ impl Screen {
                 dmp.hash = version.hash;
                 dmp.warning = warning;
             }
+            Event::WatchStopped { error } => self.stop(error),
+            event => self.changes.apply(event),
         }
     }
 
-    fn push_line(&mut self, line: ChangesLine) {
-        self.make_room();
-        self.changes.push(line);
-    }
-
-    /// Puts the verdict of `set` under the set's changes, above the sets that came while it
-    /// was reviewed, in place of what an earlier attempt came to.
-    fn add_verdict(&mut self, set: usize, spans: Vec<Span<'static>>) {
-        self.reviewing = None;
-        self.drop_verdict(set);
-        self.make_room();
-        let end = self.end_of(set);
-        self.changes.insert(end, ChangesLine::verdict(set, spans));
-    }
-
-    fn drop_verdict(&mut self, set: usize) {
-        self.changes
-            .retain(|line| !line.verdict || line.set != Some(set));
-        self.rendered = None;
-    }
-
-    /// Drops the oldest line when the pane is full, before a line is added, so that the new one
-    /// stays even when it goes first, as the verdict of a set whose lines were dropped does.
-    fn make_room(&mut self) {
-        if self.changes.len() >= MAX_LINES {
-            self.changes.drain(..=self.changes.len() - MAX_LINES);
-            self.dropped = true;
-        }
-        self.rendered = None;
-    }
-
-    /// Where the lines of change set `set` end in the pane. A set without lines, such as one
-    /// whose lines were dropped, ends where the next set starts, or at the end of the pane.
-    fn end_of(&self, set: usize) -> usize {
-        match self.changes.iter().rposition(|line| line.set == Some(set)) {
-            Some(last) => last + 1,
-            None => self
-                .changes
-                .iter()
-                .position(|line| line.set.is_some_and(|other| other > set))
-                .unwrap_or(self.changes.len()),
-        }
-    }
-
-    /// The rows of the changes pane at `width`, with a spinner under the set being reviewed.
-    fn changes_rows(&mut self, width: usize) -> Vec<Line<'static>> {
-        if self.rendered.as_ref().is_none_or(|(w, ..)| *w != width) {
-            let mut rows = Vec::new();
-            if self.dropped {
-                rows.push(Line::from(
-                    "Older lines are no longer shown.".add_modifier(Modifier::DIM),
-                ));
-            }
-            let mut starts = Vec::new();
-            for line in &self.changes {
-                starts.push(rows.len());
-                rows.extend(line.render(width));
-            }
-            starts.push(rows.len());
-            self.rendered = Some((width, rows, starts));
-        }
-        let (_, rows, starts) = self.rendered.as_ref().expect("rendered above");
-        let mut rows = rows.clone();
-        if let Some((set, since)) = self.reviewing {
-            let spinner_row = starts[self.end_of(set)];
-            let elapsed = since.elapsed();
-            let frame = SPINNER[(elapsed.as_millis() / TICK.as_millis()) as usize % SPINNER.len()];
-            let spinner = Line::from(vec![
-                format!("  {frame} ").cyan(),
-                format!("checking against the DMP… {}s", elapsed.as_secs())
-                    .add_modifier(Modifier::DIM),
-            ]);
-            rows.insert(spinner_row, spinner);
-        }
-        rows
+    /// Says in the header and in the changes pane why watching stopped.
+    fn stop(&mut self, why: String) {
+        self.stopped = true;
+        self.changes.stop(why);
     }
 
     fn draw(&mut self, frame: &mut Frame) {
@@ -615,7 +391,7 @@ impl Screen {
             frame.render_widget(waiting, area);
             return;
         }
-        let lines = self.changes_rows(block.inner(area).width as usize);
+        let lines = self.changes.rows(block.inner(area).width as usize);
         draw_scrolled(frame, area, block, lines, &mut self.lines_from_bottom);
     }
 
@@ -669,20 +445,6 @@ fn draw_scrolled(
     *lines_from_bottom = (*lines_from_bottom).min(max_scroll);
     let top = u16::try_from(max_scroll - *lines_from_bottom).unwrap_or(u16::MAX);
     frame.render_widget(paragraph.scroll((top, 0)).block(block), area);
-}
-
-fn change_line(listed: &Listed) -> Line<'static> {
-    let kind = listed.kind();
-    let color = match kind {
-        Kind::Created => Color::Green,
-        Kind::Changed => Color::Blue,
-        Kind::Renamed => Color::Yellow,
-        Kind::Deleted => Color::Red,
-    };
-    Line::from(vec![
-        format!("{}:", kind.verb()).fg(color),
-        Span::raw(format!(" {}", listed.describe())),
-    ])
 }
 
 #[cfg(test)]
@@ -983,295 +745,6 @@ mod tests {
     }
 
     #[test]
-    fn puts_the_change_set_at_the_right_edge() {
-        let line = ChangesLine {
-            line: Line::from("created: a.csv"),
-            set: Some(3),
-            verdict: false,
-        };
-        assert_eq!(text(&line.render(20)[0]), "created: a.csv    #3");
-    }
-
-    #[test]
-    fn puts_the_change_set_after_text_too_long_for_the_row() {
-        let line = ChangesLine {
-            line: Line::from("created: data/raw/a.csv"),
-            set: Some(12),
-            verdict: false,
-        };
-        assert_eq!(text(&line.render(20)[0]), "created: data/raw/a.csv #12");
-    }
-
-    #[test]
-    fn indents_the_rest_of_a_verdict_under_its_text() {
-        let line = ChangesLine::verdict(
-            1,
-            vec![
-                "in line:".green(),
-                Span::raw(" the file is fine and verylongwordhere"),
-            ],
-        );
-        let rows: Vec<String> = line.render(16).iter().map(text).collect();
-        assert_eq!(
-            rows,
-            [
-                " ↳ in line: the",
-                "   file is fine",
-                "   and",
-                "   verylongwordh",
-                "   ere"
-            ]
-        );
-    }
-
-    #[test]
-    fn puts_each_verdict_under_its_set_when_later_sets_came_during_the_review() {
-        let mut screen = screen();
-        let time = "2026-10-23T09:41:00Z".parse().unwrap();
-        // The rows, with the spinner's frame and seconds left out.
-        let apply = |screen: &mut Screen, event| {
-            screen.apply(Update::Session(Record { time, event }));
-            screen
-                .changes_rows(40)
-                .iter()
-                .map(text)
-                .map(|row| match row.contains("checking against the DMP") {
-                    true => "spinner".to_string(),
-                    false => row,
-                })
-                .collect::<Vec<_>>()
-        };
-        let in_line = |set| Event::Verdict {
-            set,
-            verdict: Verdict {
-                contradicts: false,
-                dmp_field: None,
-                explanation: "Results.".to_string(),
-            },
-        };
-        for event in [
-            Event::Changes {
-                set: 1,
-                changes: vec![Change::Created("results.csv".into())],
-                since_last_run: false,
-            },
-            Event::Reviewing { set: 1 },
-            Event::Changes {
-                set: 2,
-                changes: vec![Change::Changed("results.csv".into())],
-                since_last_run: false,
-            },
-        ] {
-            apply(&mut screen, event);
-        }
-        let reviewing_the_first = apply(
-            &mut screen,
-            Event::Changes {
-                set: 3,
-                changes: vec![Change::Deleted("results.csv".into())],
-                since_last_run: false,
-            },
-        );
-        apply(&mut screen, in_line(1));
-        let reviewing_the_second = apply(&mut screen, Event::Reviewing { set: 2 });
-
-        assert_eq!(
-            reviewing_the_first,
-            [
-                "created: results.csv                  #1",
-                "spinner",
-                "changed: results.csv                  #2",
-                "deleted: results.csv                  #3",
-            ]
-        );
-        assert_eq!(
-            reviewing_the_second,
-            [
-                "created: results.csv                  #1",
-                " ↳ in line with the DMP: Results.",
-                "changed: results.csv                  #2",
-                "spinner",
-                "deleted: results.csv                  #3",
-            ]
-        );
-    }
-
-    #[test]
-    fn keeps_the_latest_lines_and_the_verdicts_of_sets_it_dropped() {
-        let mut screen = screen();
-        let time = "2026-10-23T09:41:00Z".parse().unwrap();
-        let apply = |screen: &mut Screen, event| {
-            screen.apply(Update::Session(Record { time, event }));
-        };
-        // The first rows, with the spinner's frame and seconds left out.
-        let top = |screen: &mut Screen| -> Vec<String> {
-            screen.changes_rows(40)[..3]
-                .iter()
-                .map(text)
-                .map(|row| match row.contains("checking against the DMP") {
-                    true => "spinner".to_string(),
-                    false => row,
-                })
-                .collect()
-        };
-        let created = |set: usize| Event::Changes {
-            set,
-            changes: vec![Change::Created(format!("{set}.csv").into())],
-            since_last_run: false,
-        };
-        apply(&mut screen, created(1));
-        apply(&mut screen, Event::Reviewing { set: 1 });
-        for set in 2..=MAX_LINES + 1 {
-            apply(&mut screen, created(set));
-        }
-        let reviewing = top(&mut screen);
-        apply(
-            &mut screen,
-            Event::Verdict {
-                set: 1,
-                verdict: Verdict {
-                    contradicts: false,
-                    dmp_field: None,
-                    explanation: "Results.".to_string(),
-                },
-            },
-        );
-
-        assert_eq!(screen.changes.len(), MAX_LINES);
-        assert_eq!(
-            reviewing,
-            [
-                "Older lines are no longer shown.",
-                "spinner",
-                "created: 2.csv                        #2",
-            ]
-        );
-        assert_eq!(
-            top(&mut screen),
-            [
-                "Older lines are no longer shown.",
-                " ↳ in line with the DMP: Results.",
-                "created: 3.csv                        #3",
-            ]
-        );
-    }
-
-    #[test]
-    fn shows_only_what_the_last_attempt_at_a_set_came_to() {
-        let mut screen = screen();
-        let time = "2026-10-23T09:41:00Z".parse().unwrap();
-        // The rows, with the spinner's frame and seconds left out.
-        let mut apply = |event| {
-            screen.apply(Update::Session(Record { time, event }));
-            screen
-                .changes_rows(80)
-                .iter()
-                .map(text)
-                .map(|row| match row.contains("checking against the DMP") {
-                    true => "spinner".to_string(),
-                    false => row,
-                })
-                .collect::<Vec<_>>()
-        };
-        let failed = |attempt, retry_in_ms| Event::ReviewFailed {
-            set: 1,
-            error: "the API is down".to_string(),
-            attempt,
-            retry_in_ms,
-        };
-        let created = format!("{:<78}#1", "created: results.csv");
-        let later = format!("{:<78}#2", "created: notes.txt");
-
-        apply(Event::Changes {
-            set: 1,
-            changes: vec![Change::Created("results.csv".into())],
-            since_last_run: false,
-        });
-        apply(Event::Reviewing { set: 1 });
-        let waiting = apply(failed(1, Some(60_000)));
-        apply(Event::Changes {
-            set: 2,
-            changes: vec![Change::Created("notes.txt".into())],
-            since_last_run: false,
-        });
-        apply(Event::Reviewing { set: 2 });
-        apply(Event::Verdict {
-            set: 2,
-            verdict: Verdict {
-                contradicts: false,
-                dmp_field: None,
-                explanation: "Notes.".to_string(),
-            },
-        });
-        let again = apply(Event::Reviewing { set: 1 });
-        let given_up = apply(failed(6, None));
-        let settled = apply(Event::Settled { set: 1, by: 2 });
-
-        assert_eq!(
-            waiting,
-            [
-                created.clone(),
-                " ↳ review failed, trying again in 60 s: the API is down".to_string(),
-            ]
-        );
-        assert_eq!(
-            again,
-            [
-                created.clone(),
-                "spinner".to_string(),
-                later.clone(),
-                " ↳ in line with the DMP: Notes.".to_string(),
-            ]
-        );
-        assert_eq!(
-            given_up,
-            [
-                created.clone(),
-                " ↳ review failed, no more attempts until you pick another model (m) or start run"
-                    .to_string(),
-                "   again: the API is down".to_string(),
-                later.clone(),
-                " ↳ in line with the DMP: Notes.".to_string(),
-            ]
-        );
-        assert_eq!(
-            settled,
-            [
-                created,
-                " ↳ covered by the verdict on #2, so not checked on its own.".to_string(),
-                later,
-                " ↳ in line with the DMP: Notes.".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn says_which_set_holds_what_changed_since_the_last_run() {
-        let mut screen = screen();
-
-        screen.apply(Update::Session(Record {
-            time: "2026-11-07T10:00:00Z".parse().unwrap(),
-            event: Event::Changes {
-                set: 1,
-                changes: vec![
-                    Change::Deleted("old.csv".into()),
-                    Change::Created("new.csv".into()),
-                ],
-                since_last_run: true,
-            },
-        }));
-
-        assert_eq!(
-            screen.changes_rows(80).iter().map(text).collect::<Vec<_>>(),
-            [
-                format!("{:<78}#1", "since the last run:"),
-                format!("{:<78}#1", "deleted: old.csv"),
-                format!("{:<78}#1", "created: new.csv"),
-            ]
-        );
-    }
-
-    #[test]
     fn says_that_a_set_stays_away_where_nothing_brings_it_back() {
         assert_eq!(
             next_attempt(None, false),
@@ -1297,13 +770,13 @@ mod tests {
         );
         apply(&mut screen, Event::Reviewing { set: 1 });
         // Drawn once before the event, so that the rows it shows are rendered already.
-        screen.changes_rows(40);
+        screen.changes.rows(40);
 
         let error = "the project folder was moved or deleted".to_string();
         apply(&mut screen, Event::WatchStopped { error });
 
         assert_eq!(
-            screen.changes_rows(40).iter().map(text).collect::<Vec<_>>(),
+            screen.changes.rows(40).iter().map(text).collect::<Vec<_>>(),
             [
                 "created: results.csv                  #1",
                 "the project folder was moved or deleted",
