@@ -14,7 +14,7 @@ use crate::scenario::{Expected, Scenario};
 /// A model and effort that the API refused when the runner checked them, so that they did not
 /// run.
 #[derive(Debug, PartialEq, Serialize)]
-pub struct Refused {
+pub(crate) struct Refused {
     pub model: String,
     #[serde(skip_serializing_if = "Effort::is_default")]
     pub effort: Effort,
@@ -24,7 +24,7 @@ pub struct Refused {
 
 /// How a run of a scenario went.
 #[derive(Debug, Serialize)]
-pub struct RunOutcome {
+pub(crate) struct RunOutcome {
     pub name: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub description: String,
@@ -46,7 +46,7 @@ pub struct RunOutcome {
 
 /// How one change set went: its last attempt, which is what counts, and the earlier ones apart.
 #[derive(Debug, Serialize)]
-pub struct SetOutcome {
+pub(crate) struct SetOutcome {
     pub expected: Expected,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<Change>>,
@@ -82,7 +82,7 @@ pub struct SetOutcome {
 
 /// A review of a change set that failed before a later attempt or a newer set's verdict.
 #[derive(Debug, Serialize)]
-pub struct FailedAttempt {
+pub(crate) struct FailedAttempt {
     pub error: String,
     pub tokens_in: u64,
     pub tokens_out: u64,
@@ -92,7 +92,7 @@ pub struct FailedAttempt {
 
 /// How often a model at one effort gave the expected verdict, and what a review took.
 #[derive(Debug, PartialEq, Serialize)]
-pub struct Accuracy {
+pub(crate) struct Accuracy {
     pub model: String,
     #[serde(skip_serializing_if = "Effort::is_default")]
     pub effort: Effort,
@@ -119,11 +119,11 @@ pub struct Accuracy {
 }
 
 impl RunOutcome {
-    pub fn sets_passed(&self) -> usize {
+    pub(crate) fn sets_passed(&self) -> usize {
         self.sets.iter().filter(|set| set.passed()).count()
     }
 
-    pub fn sets_correct(&self) -> usize {
+    pub(crate) fn sets_correct(&self) -> usize {
         self.sets
             .iter()
             .filter(|set| set.correct == Some(true))
@@ -151,7 +151,7 @@ impl SetOutcome {
         }
     }
 
-    pub fn passed(&self) -> bool {
+    pub(crate) fn passed(&self) -> bool {
         self.problems.is_empty() && self.verdict.is_some()
     }
 
@@ -287,7 +287,7 @@ impl SetOutcome {
     }
 }
 
-pub fn judge(scenario: &Scenario, model: &Model, repeat: usize, ran: &Ran) -> RunOutcome {
+pub(crate) fn judge(scenario: &Scenario, model: &Model, repeat: usize, ran: &Ran) -> RunOutcome {
     let mut problems: Vec<String> = ran.error.iter().cloned().collect();
     let mut sets: Vec<SetOutcome> = scenario.sets.iter().cloned().map(SetOutcome::new).collect();
     for record in &ran.records {
@@ -340,7 +340,7 @@ pub fn judge(scenario: &Scenario, model: &Model, repeat: usize, ran: &Ran) -> Ru
 }
 
 /// The accuracy of each model and effort in `outcomes`, in the order they first come.
-pub fn accuracy(outcomes: &[RunOutcome]) -> Vec<Accuracy> {
+pub(crate) fn accuracy(outcomes: &[RunOutcome]) -> Vec<Accuracy> {
     let mut groups: Vec<(&str, &Effort, Vec<&SetOutcome>)> = Vec::new();
     for outcome in outcomes {
         let group = groups

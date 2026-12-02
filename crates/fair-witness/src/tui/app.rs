@@ -27,14 +27,14 @@ pub(super) const TICK: Duration = Duration::from_millis(100);
 /// From this width on, the debug pane sits beside the changes, not below.
 const SIDE_BY_SIDE_WIDTH: u16 = 140;
 
-pub enum Update {
+pub(crate) enum Update {
     Session(Record),
     NotifyFailed(String),
 }
 
 /// What comes after a review that failed, to follow a comma, given the event's `retry_in_ms` and
 /// whether the set comes back at the next start, which it does in a folder that is set up.
-pub fn next_attempt(retry_in_ms: Option<u64>, comes_back: bool) -> String {
+pub(crate) fn next_attempt(retry_in_ms: Option<u64>, comes_back: bool) -> String {
     match (retry_in_ms, comes_back) {
         (Some(wait), _) => format!("trying again in {}", spoken(Duration::from_millis(wait))),
         (None, true) => {
@@ -55,7 +55,7 @@ struct DmpHeader {
     warning: Option<String>,
 }
 
-pub struct Screen {
+pub(crate) struct Screen {
     root: PathBuf,
     dmp: Option<DmpHeader>,
     status: Vec<String>,
@@ -74,7 +74,7 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn new(
+    pub(crate) fn new(
         root: &Path,
         reviewing: Option<Reviewing>,
         status: Vec<String>,
@@ -109,7 +109,7 @@ impl Screen {
         }
     }
 
-    pub async fn run(mut self, updates: UnboundedReceiver<Update>) -> Result<()> {
+    pub(crate) async fn run(mut self, updates: UnboundedReceiver<Update>) -> Result<()> {
         let mut terminal = ratatui::init();
         let result = self.event_loop(&mut terminal, updates).await;
         ratatui::restore();

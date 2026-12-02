@@ -28,7 +28,7 @@ enum Focus {
     Effort,
 }
 
-pub enum PanelOutcome {
+pub(crate) enum PanelOutcome {
     Open,
     Closed,
     /// A choice to use, with why it could not be checked, if it could not.
@@ -59,7 +59,7 @@ impl Drop for CheckTask {
     }
 }
 
-pub struct ModelPanel {
+pub(crate) struct ModelPanel {
     reviewer: Arc<ModelReviewer>,
     current: ModelChoice,
     models: Models,
@@ -72,7 +72,7 @@ pub struct ModelPanel {
 }
 
 impl ModelPanel {
-    pub fn open(settings: &ModelSettings) -> Self {
+    pub(crate) fn open(settings: &ModelSettings) -> Self {
         let (sender, models) = oneshot::channel();
         let api = settings.api.clone();
         tokio::spawn(async move {
@@ -99,7 +99,7 @@ impl ModelPanel {
         }
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> PanelOutcome {
+    pub(crate) fn handle_key(&mut self, key: KeyEvent) -> PanelOutcome {
         match key.code {
             KeyCode::Esc => return PanelOutcome::Closed,
             // The choice being checked stays as it is until the API answers.
@@ -149,7 +149,7 @@ impl ModelPanel {
 
     /// What came of checking the choice: `Chosen` once the API took it or the check could not
     /// tell, and `Open` while it checks, after the API refused it, or before any check.
-    pub fn checked(&mut self) -> PanelOutcome {
+    pub(crate) fn checked(&mut self) -> PanelOutcome {
         let Check::Running {
             choice, checked, ..
         } = &mut self.check
@@ -229,7 +229,7 @@ impl ModelPanel {
         self.refilter();
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, area: Rect) {
+    pub(crate) fn draw(&mut self, frame: &mut Frame, area: Rect) {
         self.poll();
         let rows = self.visible().len().max(self.efforts.len()) as u16;
         let [area] = Layout::horizontal([Constraint::Max(72)])

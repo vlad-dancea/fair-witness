@@ -21,7 +21,7 @@ use crate::prompts::TerminalPrompts;
 use crate::{diagnostics, tui};
 
 #[derive(clap::Args)]
-pub struct Args {
+pub(super) struct Args {
     #[arg(
         long,
         conflicts_with = "dmp_file",
@@ -101,7 +101,7 @@ pub struct Args {
 }
 
 /// What `run` watches with, once it has everything it needs.
-pub struct Start {
+pub(crate) struct Start {
     pub project: Project,
     pub records: UnboundedReceiver<Record>,
     pub reviewing: Option<Reviewing>,
@@ -111,7 +111,7 @@ pub struct Start {
 }
 
 /// The DMP and the model of a run that checks changes, which a run has both of or neither.
-pub struct Reviewing {
+pub(crate) struct Reviewing {
     /// The DMP as the session started with it, which the session's events then take over from.
     pub dmp: Dmp,
     pub settings: ModelSettings,
@@ -137,7 +137,7 @@ struct Checking {
     unchecked: Option<String>,
 }
 
-pub async fn run(here: &Path, args: Args) -> Result<(), Failure> {
+pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     if !args.headless {
         let start = start(here, args).await.map_err(Failure::NotStarted)?;
         let state = start.state.clone();

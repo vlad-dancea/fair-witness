@@ -19,7 +19,7 @@ mod walk;
 const MAX_ENTRIES: usize = 200;
 const MAX_READ: u64 = 16 * 1024;
 
-pub struct Tools {
+pub(super) struct Tools {
     root: PathBuf,
     /// The project folder, opened once, so that a link in its place later is not followed.
     folder: Folder,
@@ -49,7 +49,7 @@ struct PageArgs {
 impl Tools {
     /// Tools that read only inside `root` and only what `filter` keeps, about the change set
     /// that `changes` lists.
-    pub fn new(root: &Path, filter: Filter, changes: Vec<String>) -> Result<Self> {
+    pub(super) fn new(root: &Path, filter: Filter, changes: Vec<String>) -> Result<Self> {
         let root = root
             .canonicalize()
             .with_context(|| format!("could not resolve {}", root.display()))?;
@@ -66,7 +66,7 @@ impl Tools {
         })
     }
 
-    pub fn definitions() -> Vec<Tool> {
+    pub(super) fn definitions() -> Vec<Tool> {
         let path_schema = |description: &str| {
             let description = format!(
                 "{description} Write names as the list of changes and list_dir show them, \
@@ -115,7 +115,7 @@ impl Tools {
         ]
     }
 
-    pub fn call(&self, name: &str, args: &Value) -> Result<String, String> {
+    pub(super) fn call(&self, name: &str, args: &Value) -> Result<String, String> {
         match name {
             "list_changes" => {
                 let PageArgs { offset } = arguments(args)?;

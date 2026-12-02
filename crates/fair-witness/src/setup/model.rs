@@ -9,7 +9,7 @@ use fair_witness_core::review::{self, Api, ChoiceCheck, ModelReviewer};
 const DEFAULT_URL: &str = "https://aqueduct.ai.datalab.tuwien.ac.at/v1";
 
 #[derive(Args)]
-pub struct ModelArgs {
+pub(crate) struct ModelArgs {
     #[arg(
         long,
         env = "FAIR_WITNESS_AI_URL",
@@ -36,7 +36,7 @@ pub struct ModelArgs {
 }
 
 /// Chooses the model, offering the `previous` one, and saves its API key in `project`.
-pub async fn setup(
+pub(crate) async fn setup(
     project: &Project,
     mut previous: Option<AiConfig>,
     args: ModelArgs,

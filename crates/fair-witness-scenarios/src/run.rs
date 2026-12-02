@@ -36,7 +36,7 @@ const SCRIPT_STEP: Duration = Duration::from_secs(5 * 60);
 const STOP: Duration = Duration::from_secs(10);
 
 /// fair-witness reads the API key from here, so that it is not on a command line.
-pub const API_KEY: &str = "FAIR_WITNESS_API_KEY";
+pub(crate) const API_KEY: &str = "FAIR_WITNESS_API_KEY";
 
 /// The line `wait_for_verdict` prints to hand the folder over for review.
 const WAIT: &str = "::fair-witness-scenarios::wait_for_verdict::";
@@ -44,7 +44,7 @@ const WAIT: &str = "::fair-witness-scenarios::wait_for_verdict::";
 const ENDED: &str = "::fair-witness-scenarios::ended::";
 
 /// How to run fair-witness for every scenario.
-pub struct Settings {
+pub(crate) struct Settings {
     pub binary: PathBuf,
     /// For the edge cases. Realistic scenarios run at fair-witness's own.
     pub debounce: Duration,
@@ -54,7 +54,7 @@ pub struct Settings {
 
 /// The model that reviews the change sets of a run.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Model {
+pub(crate) enum Model {
     /// The fake model from `testing.rs`, which makes the scenario's tool calls and hands in its
     /// expected verdict.
     Fake,
@@ -65,27 +65,27 @@ pub enum Model {
 /// Whether the runner reviews with the fake model, whose verdicts are the scenario's own, or
 /// with real models, whose verdicts it measures. One runner has one mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
+pub(crate) enum Mode {
     Fake,
     Real,
 }
 
 impl Model {
-    pub fn mode(&self) -> Mode {
+    pub(crate) fn mode(&self) -> Mode {
         match self {
             Model::Fake => Mode::Fake,
             Model::Real(_) => Mode::Real,
         }
     }
 
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         match self {
             Model::Fake => "fake",
             Model::Real(ai) => &ai.choice.model,
         }
     }
 
-    pub fn effort(&self) -> Effort {
+    pub(crate) fn effort(&self) -> Effort {
         match self {
             Model::Fake => Effort::default(),
             Model::Real(ai) => ai.choice.effort.clone(),
@@ -94,7 +94,7 @@ impl Model {
 
     /// The folder for the events of its runs, named after the model and effort with what a file
     /// name cannot hold, such as the `/` in `openai/gpt-5`, replaced.
-    pub fn folder(&self) -> String {
+    pub(crate) fn folder(&self) -> String {
         match self {
             Model::Fake => "fake".to_string(),
             Model::Real(ai) => format!(
@@ -130,7 +130,7 @@ impl Settings {
 /// Asks the API once whether it takes each real model at its effort, as fair-witness does when it
 /// starts, and gives back the ones it refused, which are not worth a run. Says on stderr which
 /// ones the check could not tell about, which run anyway.
-pub fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
+pub(crate) fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -172,14 +172,14 @@ pub fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
 
 /// What a run of a scenario produced: every event fair-witness printed and, when the run went
 /// wrong or stopped early, why.
-pub struct Ran {
+pub(crate) struct Ran {
     pub records: Vec<Record>,
     pub error: Option<String>,
 }
 
 /// Copies the scenario's files into a new folder, watches it with headless fair-witness and
 /// `model`, and runs the script, which stops after each change set until it is reviewed.
-pub fn run(scenario: &Scenario, model: &Model, settings: &Settings) -> Ran {
+pub(crate) fn run(scenario: &Scenario, model: &Model, settings: &Settings) -> Ran {
     let mut records = Vec::new();
     let error = run_into(scenario, model, settings, &mut records)
         .err()

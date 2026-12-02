@@ -37,6 +37,7 @@ You need a login for a DAMAP that holds a DMP for your project, and an AI model 
 - [Running from a script](docs/scripting.md): `fair-witness run --headless`, its events and its exit codes
 - [Troubleshooting](docs/troubleshooting.md): what the error messages mean and what to do
 - [Development](docs/development.md): the crates and their rules, tests, pull requests and releases
+- [Architecture](docs/architecture.md): how the crates divide the work and how a change becomes a verdict, for contributors
 
 ## License
 

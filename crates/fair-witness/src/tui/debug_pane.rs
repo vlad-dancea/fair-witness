@@ -109,7 +109,7 @@ fn indentation(text: &str) -> usize {
 }
 
 /// The debug pane: what each review sent to the AI and what came back.
-pub struct DebugPane {
+pub(crate) struct DebugPane {
     entries: Vec<Entry>,
     collapsed: bool,
     rendered: Option<(u16, Vec<Line<'static>>)>,
@@ -137,23 +137,23 @@ impl Default for DebugPane {
 }
 
 impl DebugPane {
-    pub fn collapsed(&self) -> bool {
+    pub(crate) fn collapsed(&self) -> bool {
         self.collapsed
     }
 
     /// Hides or shows the system prompt, the DMP and long tool output.
-    pub fn toggle_collapsed(&mut self) {
+    pub(crate) fn toggle_collapsed(&mut self) {
         self.collapsed = !self.collapsed;
         self.rendered = None;
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
     /// Takes what a session reports about its reviews, from a live run or its log alike, and
     /// skips the rest.
-    pub fn add(&mut self, record: &Record) {
+    pub(crate) fn add(&mut self, record: &Record) {
         match &record.event {
             Event::Reviewing { set } => {
                 let zoned = record.time.to_zoned(TimeZone::system());
@@ -290,7 +290,7 @@ impl DebugPane {
         self.rendered = None;
     }
 
-    pub fn lines(&mut self, width: u16) -> &[Line<'static>] {
+    pub(crate) fn lines(&mut self, width: u16) -> &[Line<'static>] {
         if self.rendered.as_ref().is_none_or(|(w, _)| *w != width) {
             let mut lines = Vec::new();
             for (i, entry) in self.entries.iter().enumerate() {

@@ -13,17 +13,17 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceConfig {
-    pub issuer: String,
+    pub(crate) issuer: String,
     #[serde(rename = "clientID")]
-    pub client_id: String,
-    pub scope: String,
-    pub app_title: Option<String>,
+    pub(crate) client_id: String,
+    pub(crate) scope: String,
+    pub(crate) app_title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct DmpListItem {
     pub id: i64,
-    pub title: Option<String>,
+    pub(crate) title: Option<String>,
     pub project: Option<DmpProject>,
     pub modified: Option<String>,
 }
@@ -31,7 +31,7 @@ pub struct DmpListItem {
 /// The research project a DMP in DAMAP's list is for, which `DmpListItem::name` can show.
 #[derive(Debug, Deserialize)]
 pub struct DmpProject {
-    pub title: Option<String>,
+    pub(crate) title: Option<String>,
 }
 
 impl DmpListItem {
@@ -72,7 +72,7 @@ impl Damap {
         self.url.as_str()
     }
 
-    pub fn set_access_token(&mut self, token: String) {
+    pub(crate) fn set_access_token(&mut self, token: String) {
         self.access_token = Some(token);
     }
 
@@ -100,7 +100,7 @@ impl Damap {
         self.get_json("/api/dmps/list").await
     }
 
-    pub async fn madmp(&self, id: i64) -> Result<serde_json::Value> {
+    pub(crate) async fn madmp(&self, id: i64) -> Result<serde_json::Value> {
         self.get_json(&format!("/api/madmp/{id}")).await
     }
 

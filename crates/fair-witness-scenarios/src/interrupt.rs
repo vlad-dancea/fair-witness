@@ -51,7 +51,7 @@ fn state() -> MutexGuard<'static, State> {
 /// Starts a script with `spawn`, which gives back what it started and the id of the process group
 /// the script leads. Fails once the runner is stopping. The lock is held while starting, so that
 /// the signal cannot miss the new group.
-pub fn start_script<T>(spawn: impl FnOnce() -> Result<(T, u32)>) -> Result<T> {
+pub(crate) fn start_script<T>(spawn: impl FnOnce() -> Result<(T, u32)>) -> Result<T> {
     let mut state = state();
     let Scripts::Running(groups) = &mut state.scripts else {
         bail!("the runner is stopping");
@@ -63,7 +63,7 @@ pub fn start_script<T>(spawn: impl FnOnce() -> Result<(T, u32)>) -> Result<T> {
 
 /// Kills the script of process group `group` and everything it started, while its leader has not
 /// been reaped yet. The lock is held, so that a signal in between cannot miss the group.
-pub fn kill_script(group: u32) {
+pub(crate) fn kill_script(group: u32) {
     let mut state = state();
     kill_group(group);
     if let Scripts::Running(groups) = &mut state.scripts {
@@ -73,13 +73,13 @@ pub fn kill_script(group: u32) {
 
 /// Whether a signal has stopped the scripts, so that a run that ends from here on may have been
 /// cut short.
-pub fn stopping() -> bool {
+pub(crate) fn stopping() -> bool {
     matches!(state().scripts, Scripts::Stopping)
 }
 
 /// Counts a run that has just ended as unsaved, unless a signal has stopped the scripts, which may
 /// have cut it short. Call `run_saved` once it is saved.
-pub fn run_ended() -> bool {
+pub(crate) fn run_ended() -> bool {
     let mut state = state();
     if matches!(state.scripts, Scripts::Stopping) {
         return false;
@@ -89,7 +89,7 @@ pub fn run_ended() -> bool {
 }
 
 /// Says that a run counted by `run_ended` is saved, or that saving it failed.
-pub fn run_saved() {
+pub(crate) fn run_saved() {
     state().unsaved -= 1;
     SAVED.notify_all();
 }
@@ -104,7 +104,7 @@ fn kill_group(group: u32) {
 /// When the runner is stopped, stops the scripts that are running, waits for the runs that ended
 /// to be saved, marks the results as interrupted and exits with the code of the signal.
 #[cfg(unix)]
-pub fn save_on_signal(output: Arc<Mutex<Output>>) -> Result<()> {
+pub(crate) fn save_on_signal(output: Arc<Mutex<Output>>) -> Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
     let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])

@@ -22,7 +22,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 pub use change::{Change, Kind};
 use effect::{Effect, arrived_at};
-pub use filter::Filter;
+pub(crate) use filter::Filter;
 use known::Known;
 use os::{Delivery, explain, not_started, start, unwatched};
 use set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set};
@@ -45,7 +45,7 @@ const MISSED: &str = "too many changes came at once and the system dropped some 
 
 /// What the watcher reports instead of a change set.
 #[derive(Debug)]
-pub enum WatchError {
+pub(crate) enum WatchError {
     /// Watching failed for some folders, or the system dropped events, and goes on. Each
     /// message says what goes unseen.
     Failed(Vec<String>),
@@ -97,7 +97,7 @@ pub struct FolderWatcher {
 impl FolderWatcher {
     /// Watches `root`, grouping changes until the folder has been quiet for `debounce`, or
     /// for 10 milliseconds when that is shorter.
-    pub fn new(root: &Path, debounce: Duration) -> Result<Self> {
+    pub(crate) fn new(root: &Path, debounce: Duration) -> Result<Self> {
         let filter = Filter::new(root)?;
         let (sender, events) = mpsc::unbounded_channel();
         let debounce = debounce.max(SHORTEST_DEBOUNCE);
@@ -134,7 +134,7 @@ impl FolderWatcher {
     /// How the folder looked when watching started, once the watches were up, so that any later
     /// change comes as an event. The walk that finds the known paths gives this without another
     /// look at each path, which can take a while on a network drive.
-    pub fn take_first_look(&mut self) -> FolderState {
+    pub(crate) fn take_first_look(&mut self) -> FolderState {
         mem::take(&mut self.first_look)
     }
 
@@ -214,7 +214,7 @@ impl FolderWatcher {
 
     /// The next change set, once the folder has been quiet for the debounce or the set's first
     /// change is 30 debounces old.
-    pub async fn next(&mut self) -> Report {
+    pub(crate) async fn next(&mut self) -> Report {
         loop {
             if mem::take(&mut self.missed) {
                 return Err(WatchError::Failed(vec![MISSED.to_string()]));
