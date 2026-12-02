@@ -140,11 +140,34 @@ struct SavedCredentials {
     damap: Option<DamapLogin>,
     #[serde(default)]
     ai: Option<ApiKey>,
-    /// Saved without the server it is for by earlier versions.
-    #[serde(default)]
-    refresh_token: Option<String>,
-    #[serde(default)]
-    api_key: Option<String>,
+    #[serde(default, rename = "refresh_token")]
+    legacy_refresh_token: Option<String>,
+    #[serde(default, rename = "api_key")]
+    legacy_api_key: Option<String>,
+}
+
+fn migrate_legacy_secrets(saved: SavedCredentials, config: Option<Config>) -> Credentials {
+    let mut credentials = Credentials {
+        damap: saved.damap,
+        ai: saved.ai,
+    };
+    if let (None, Some(refresh_token), Some(config)) =
+        (&credentials.damap, saved.legacy_refresh_token, &config)
+    {
+        credentials.damap = Some(DamapLogin {
+            url: config.damap.frontend_url.clone(),
+            login_server: None,
+            refresh_token,
+        });
+    }
+    if let (None, Some(key), Some(ai)) = (
+        &credentials.ai,
+        saved.legacy_api_key,
+        config.and_then(|config| config.ai),
+    ) {
+        credentials.ai = Some(ApiKey { url: ai.url, key });
+    }
+    credentials
 }
 
 /// A copy of a DMP with where it came from, since DAMAP's maDMP holds neither.
@@ -214,32 +237,13 @@ impl Project {
         let Some(saved) = read_toml::<SavedCredentials>(&self.dir().join(CREDENTIALS_FILE))? else {
             return Ok(Credentials::default());
         };
-        let mut credentials = Credentials {
-            damap: saved.damap,
-            ai: saved.ai,
-        };
-        if saved.refresh_token.is_none() && saved.api_key.is_none() {
-            return Ok(credentials);
-        }
-        // Earlier versions saved the secrets for the servers in config.toml. Saved with them
-        // once, they stay with them when config.toml changes later.
-        let config = self.config()?;
-        if let (None, Some(refresh_token), Some(config)) =
-            (&credentials.damap, saved.refresh_token, &config)
-        {
-            credentials.damap = Some(DamapLogin {
-                url: config.damap.frontend_url.clone(),
-                login_server: None,
-                refresh_token,
+        if saved.legacy_refresh_token.is_none() && saved.legacy_api_key.is_none() {
+            return Ok(Credentials {
+                damap: saved.damap,
+                ai: saved.ai,
             });
         }
-        if let (None, Some(key), Some(ai)) = (
-            &credentials.ai,
-            saved.api_key,
-            config.and_then(|config| config.ai),
-        ) {
-            credentials.ai = Some(ApiKey { url: ai.url, key });
-        }
+        let credentials = migrate_legacy_secrets(saved, self.config()?);
         self.save_credentials(&credentials)?;
         Ok(credentials)
     }
