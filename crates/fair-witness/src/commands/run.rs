@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::damap::Login;
-use fair_witness_core::damap::oidc::Notices;
+use fair_witness_core::damap::Notices;
 use fair_witness_core::dmp::{DamapDmp, Dmp, DmpSource, FileDmp};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{InTheClear, WebUrl, api_key_unencrypted};

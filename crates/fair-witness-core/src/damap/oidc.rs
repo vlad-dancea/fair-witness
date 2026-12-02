@@ -7,22 +7,8 @@ use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use super::Prompts;
 use crate::net::{self, SecretUrl, may_go_away, retry_after};
-
-/// How logging in to DAMAP tells the person in front of the screen how it goes.
-pub trait Notices: Sync {
-    /// Tells them how the login goes, such as which DAMAP it reached.
-    fn notice(&self, message: &str);
-}
-
-/// What logging in to DAMAP asks of the person in front of the screen.
-pub trait Prompts: Notices {
-    /// Asks them to confirm `code` at `link` in the browser.
-    fn confirm_code(&self, link: &str, code: &str);
-    fn username_and_password(&self) -> Result<(String, String)>;
-    /// Asks whether to keep the saved session, or to log in again, such as with another account.
-    fn stay_logged_in(&self) -> Result<bool>;
-}
 
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -38,9 +24,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const SECRETS: [&str; 4] = ["password", "refresh_token", "device_code", "token"];
 
 #[derive(Deserialize)]
-pub struct Tokens {
-    pub access_token: String,
-    pub refresh_token: Option<String>,
+pub(super) struct Tokens {
+    pub(super) access_token: String,
+    pub(super) refresh_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -197,7 +183,7 @@ async fn read<T: DeserializeOwned>(endpoint: &str, response: Response) -> Result
         .with_context(|| format!("{endpoint} answered {status} with something unexpected"))
 }
 
-pub struct Oidc {
+pub(super) struct Oidc {
     issuer: String,
     /// For the token endpoint, which may be on another machine than the issuer and so need
     /// another proxy setting.
@@ -210,7 +196,7 @@ pub struct Oidc {
 }
 
 impl Oidc {
-    pub async fn discover(issuer: &str, client_id: &str, scope: &str) -> Result<Self> {
+    pub(super) async fn discover(issuer: &str, client_id: &str, scope: &str) -> Result<Self> {
         // The issuer is asked where to log in, so an answer read and changed along the way could
         // send the login anywhere.
         let issuer_url = for_login(issuer)?;
@@ -245,11 +231,11 @@ impl Oidc {
     }
 
     /// The login server, as DAMAP named it.
-    pub fn issuer(&self) -> &str {
+    pub(super) fn issuer(&self) -> &str {
         &self.issuer
     }
 
-    pub async fn refresh(&self, refresh_token: &str) -> Result<Tokens> {
+    pub(super) async fn refresh(&self, refresh_token: &str) -> Result<Tokens> {
         let mut tokens = self
             .token_request(&[
                 ("grant_type", "refresh_token"),
@@ -266,7 +252,7 @@ impl Oidc {
     }
 
     /// Ends the session `refresh_token` belongs to at the login server, as RFC 7009 describes.
-    pub async fn revoke(&self, refresh_token: &str) -> Result<()> {
+    pub(super) async fn revoke(&self, refresh_token: &str) -> Result<()> {
         let Some(endpoint) = &self.revocation_endpoint else {
             bail!("the login server names no endpoint to end a session at");
         };
@@ -285,7 +271,7 @@ impl Oidc {
         }
     }
 
-    pub async fn login(&self, prompts: &dyn Prompts) -> Result<Tokens> {
+    pub(super) async fn login(&self, prompts: &dyn Prompts) -> Result<Tokens> {
         if let Some(endpoint) = &self.device_endpoint {
             match self.start_device_flow(endpoint).await? {
                 Ok(authorization) => {
@@ -417,6 +403,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
+    use super::super::Notices;
     use super::*;
     use crate::testing::{answer, fake_model, hang_up, page, too_many_requests};
 
