@@ -20,7 +20,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use super::debug_pane::DebugPane;
 use super::model_panel::{ModelPanel, PanelOutcome};
 use crate::commands::Reviewing;
-use crate::settings::ModelSettings;
+use crate::model_settings::ModelSettings;
 
 const TICK: Duration = Duration::from_millis(100);
 /// From this width on, the debug pane sits beside the changes, not below.
