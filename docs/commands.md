@@ -4,6 +4,7 @@
 |---|---|
 | `fair-witness setup` | Set up the current folder, or change its DAMAP login, DMP or model |
 | `fair-witness run` | Watch the folder and check each change set against the DMP |
+| `fair-witness replay` | Replay a git repository's history, one commit per change set, as JSON lines |
 | `fair-witness logout` | End the DAMAP session and forget the saved login for this folder |
 
 `fair-witness <command> --help` lists every option of a command.
@@ -31,15 +32,32 @@
 | `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, instead of the effort chosen with `m`. Any other name goes to the API as given, such as `low` or `xhigh`. [The model panel](#the-model-panel) explains `default` and `none` |
 | `--debounce-ms <ms>` | `FAIR_WITNESS_DEBOUNCE_MS` | How long the folder has to be quiet before its changes count as one set, in milliseconds (default 2000). A set ends at the latest 30 times this long after its first change |
 
+## `replay` options
+
+`replay <repo>` takes the history of a git repository instead of a folder, as [Replaying a git history](scripting.md#replaying-a-git-history) describes. It needs no project and writes nothing into the current folder or into the repository.
+
+| Flag | Environment variable | |
+|---|---|---|
+| `<repo>` | | The repository, as a path or as a URL that `git clone` takes. Required |
+| `--from <rev>` | | Replay the commits after this one. Without it, the replay starts at the first commit |
+| `--to <rev>` | | Replay up to and including this commit. Without it, the replay ends at `HEAD` |
+| `--dmp-file <path>` | | Check against the [maDMP JSON](how-reviews-work.md#what-the-model-reads) in this file. It needs a model too |
+| `--ai-url` | `FAIR_WITNESS_AI_URL` | Base URL of the OpenAI-compatible API |
+| `--api-key` | `FAIR_WITNESS_API_KEY` | API key for the API at `--ai-url`. Needs `--ai-url` |
+| `--model` | `FAIR_WITNESS_MODEL` | Model to use. It needs `--ai-url` and `--dmp-file` |
+| `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, as for `run` |
+
+With `--dmp-file`, `--ai-url` and `--model`, `replay` checks each set. With none of them, it prints the sets only. With some of them, it cannot start and says which flag is missing.
+
 ## Exit codes
 
 | Code | When |
 |---|---|
-| `0` | `setup` or `logout` finished, or `run` was stopped |
-| `1` | `run` failed while watching, such as when nothing reads its events, or `setup` or `logout` failed |
-| `2` | `run` could not start, such as in a folder that is not set up or with a model or effort the API refuses. Any command exits with 2 on an option it does not accept or when it cannot read the current folder |
+| `0` | `setup` or `logout` finished, `run` was stopped, or `replay` replayed every commit or was stopped |
+| `1` | `run` or `replay` failed while it went on, such as when nothing reads its events or when `replay` cannot read a commit, or `setup` or `logout` failed |
+| `2` | `run` or `replay` could not start, such as in a folder that is not set up, with a model or effort the API refuses, or for a repository that cannot be cloned. Any command exits with 2 on an option it does not accept or when it cannot read the current folder |
 
-[Stopping and exit codes](scripting.md#stopping-and-exit-codes) describes when `run --headless` stops.
+[Stopping and exit codes](scripting.md#stopping-and-exit-codes) describes when `run --headless` stops, and [Replaying a git history](scripting.md#replaying-a-git-history) when `replay` does.
 
 ## `logout`
 

@@ -57,6 +57,17 @@ flowchart LR
 8. The verdict becomes an event. `ReviewLoop::run` calls `StateKeeper::decided`, sends `Event::Verdict` and calls `FailedSets::settle`. When the review fails, `FailedSets::add` keeps the set for a retry and returns the `Event::ReviewFailed` that the loop sends. `Events::send` in [`session/event.rs`](../crates/fair-witness-core/src/session/event.rs) stamps the time, appends a line of JSON to the events log and sends the `Record` to the binary.
 9. The binary shows the record. On the screen, `show` in [`tui/mod.rs`](../crates/fair-witness/src/tui/mod.rs) passes each record to `notifications::show` and to `Screen` in [`tui/app.rs`](../crates/fair-witness/src/tui/app.rs), which updates the changes pane and the debug pane. With `--headless`, `print` in [`headless.rs`](../crates/fair-witness/src/headless.rs) writes each record as one line of JSON, which [scripting.md](scripting.md) documents.
 
+## Replaying a history
+
+`fair-witness replay` builds a `Replay` in [`commands/replay.rs`](../crates/fair-witness/src/commands/replay.rs) and calls `Replay::start` in [`session/replay.rs`](../crates/fair-witness-core/src/session/replay.rs). It has no watcher, no queue and no state. `History::open` in [`history.rs`](../crates/fair-witness-core/src/history.rs) runs the git binary to clone the repository into a temporary folder and to list the first-parent commits. The task `start` spawns takes the commits in order and, for each one:
+
+1. `History::check_out` makes the work folder hold the commit, and `History::changes` turns its diff against the first parent into `Change` values.
+2. The `Filter` drops the paths that `run` also skips. A commit with nothing left gets no set.
+3. The task sends `Event::Changes` with the commit's id and the next set number.
+4. `ReviewLoop::decide` reviews the set to its end, with the retries that `FailedSets` allows, and sends the verdict. The task checks out the next commit only after that, since a review reads the folder.
+
+`ReviewLoop::run` cannot do this. It reviews newer sets while an older failed set waits, and a newer verdict settles older failed sets. Both assume a folder that only moves forward. `decide` shares `review_set` and the waits with it, and leaves no failed set behind. The binary prints the events with `headless::print_replay`, and the receiver closing after the last set means the replay is done. The task drops the `History` before the events end, and `Replaying::stopped` lets the binary wait for that when a stop comes, so no signal leaves a clone behind.
+
 ## Two layers of retries
 
 A failed request and a failed review retry separately:
@@ -92,7 +103,8 @@ A failed request and a failed review retry separately:
 
 - Unit tests sit in a `#[cfg(test)] mod tests` beside the code they cover. The session keeps its tests in [`session/tests.rs`](../crates/fair-witness-core/src/session/tests.rs).
 - [`testing.rs`](../crates/fair-witness-core/src/testing.rs) has `fake_model`, an HTTP server on `127.0.0.1` that answers like an OpenAI-compatible API with scripted replies and returns the requests it got. `fake_damap` does the same for DAMAP and its login server. Other crates get both through the `testing` feature.
-- [`tests/headless/`](../crates/fair-witness/tests/headless/) starts the real binary with `run --headless` in a temporary folder and reads its JSON lines. [`tests/setup.rs`](../crates/fair-witness/tests/setup.rs) runs `setup` without a terminal.
+- `GitRepo` in `testing.rs` builds a git repository with the git binary, with fixed authors and dates, for the tests of `History`, `Replay` and `replay`.
+- [`tests/headless/`](../crates/fair-witness/tests/headless/) starts the real binary with `run --headless` or `replay` in a temporary folder and reads its JSON lines. [`tests/setup.rs`](../crates/fair-witness/tests/setup.rs) runs `setup` without a terminal.
 - Snapshot tests draw the screen and the model panel with insta. The snapshots are in [`tui/snapshots/`](../crates/fair-witness/src/tui/snapshots).
 - The scenario runner copies a scenario's files to a temporary folder and starts `run --headless` against `fake_model`, or against a real model with `--model`. It then runs the scenario's `script.sh` and compares the change sets and verdicts with `scenario.toml`. [scenarios/README.md](../scenarios/README.md) describes the format.
 
@@ -106,6 +118,7 @@ A failed request and a failed review retry separately:
 | Headless output | [`headless.rs`](../crates/fair-witness/src/headless.rs) |
 | Desktop notifications | [`notifications.rs`](../crates/fair-witness/src/notifications.rs) |
 | Which changes form a set | [`watcher/`](../crates/fair-witness-core/src/watcher) |
+| Replaying a git history | [`history.rs`](../crates/fair-witness-core/src/history.rs) and [`session/replay.rs`](../crates/fair-witness-core/src/session/replay.rs) |
 | What is ignored | [`watcher/filter.rs`](../crates/fair-witness-core/src/watcher/filter.rs) |
 | The review queue, events and set retries | [`session/`](../crates/fair-witness-core/src/session) |
 | The prompt and the model's answers | [`review/agent.rs`](../crates/fair-witness-core/src/review/agent.rs) and [`review/prompt.md`](../crates/fair-witness-core/src/review/prompt.md) |
