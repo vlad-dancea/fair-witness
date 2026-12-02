@@ -724,7 +724,7 @@ mod tests {
 
     use fair_witness_core::dmp::{DmpOrigin, DmpVersion};
     use fair_witness_core::project::Project;
-    use fair_witness_core::review::{ModelStep, Trace, Verdict};
+    use fair_witness_core::review::{ModelReviewer, Trace, Verdict};
     use fair_witness_core::testing::api;
     use fair_witness_core::watcher::Change;
     use ratatui::Terminal;
@@ -742,7 +742,7 @@ mod tests {
         };
         let settings = ModelSettings {
             project: Project::new(root.to_path_buf()),
-            reviewer: Arc::new(ModelStep::new(&api, choice).unwrap()),
+            reviewer: Arc::new(ModelReviewer::new(&api, choice).unwrap()),
             api,
         };
         let status = "Comparing changes with project #7 - Sleep and screen time.".to_string();

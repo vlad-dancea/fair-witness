@@ -64,7 +64,7 @@ mod tests {
 
     use fair_witness_core::model::{Effort, ModelChoice};
     use fair_witness_core::project::Project;
-    use fair_witness_core::review::{ModelStep, Trace};
+    use fair_witness_core::review::{ModelReviewer, Trace};
     use fair_witness_core::session::Session;
     use fair_witness_core::testing::{api, empty_dmp, failure, fake_model};
 
@@ -82,10 +82,10 @@ mod tests {
             model: "test".to_string(),
             effort: Effort::default(),
         };
-        let reviewer = ModelStep::new(&api(&endpoint, Some("sk-test")), choice).unwrap();
+        let reviewer = ModelReviewer::new(&api(&endpoint, Some("sk-test")), choice).unwrap();
         let mut records = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![Arc::new(reviewer)])
+            .reviewing(empty_dmp(), Arc::new(reviewer))
             .start()
             .unwrap();
         fs::write(root.path().join("notes.txt"), "Ask about consent").unwrap();
