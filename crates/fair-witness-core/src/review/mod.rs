@@ -13,7 +13,6 @@ use crate::model::ModelChoice;
 pub use agent::{ChoiceCheck, ModelReviewer, spoken};
 pub use prompt::first_message;
 pub use provider::list_models;
-pub(crate) use provider::retry_after;
 pub use reviewer::{Input, Refused, ReviewFuture, Reviewer};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
