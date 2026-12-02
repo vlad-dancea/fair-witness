@@ -92,7 +92,7 @@ A failed request and a failed review retry separately:
 
 - Unit tests sit in a `#[cfg(test)] mod tests` beside the code they cover. The session keeps its tests in [`session/tests.rs`](../crates/fair-witness-core/src/session/tests.rs).
 - [`testing.rs`](../crates/fair-witness-core/src/testing.rs) has `fake_model`, an HTTP server on `127.0.0.1` that answers like an OpenAI-compatible API with scripted replies and returns the requests it got. `fake_damap` does the same for DAMAP and its login server. Other crates get both through the `testing` feature.
-- The tests in [`tests/headless/`](../crates/fair-witness/tests/headless) start the real binary with `run --headless` in a temporary folder and read its JSON lines. [`tests/setup.rs`](../crates/fair-witness/tests/setup.rs) runs `setup` without a terminal.
+- [`tests/headless/`](../crates/fair-witness/tests/headless/) starts the real binary with `run --headless` in a temporary folder and reads its JSON lines. [`tests/setup.rs`](../crates/fair-witness/tests/setup.rs) runs `setup` without a terminal.
 - Snapshot tests draw the screen and the model panel with insta. The snapshots are in [`tui/snapshots/`](../crates/fair-witness/src/tui/snapshots).
 - The scenario runner copies a scenario's files to a temporary folder and starts `run --headless` against `fake_model`, or against a real model with `--model`. It then runs the scenario's `script.sh` and compares the change sets and verdicts with `scenario.toml`. [scenarios/README.md](../scenarios/README.md) describes the format.
 
