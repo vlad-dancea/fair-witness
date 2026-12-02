@@ -1,6 +1,6 @@
 # Architecture
 
-This page is for a contributor who knows Rust but not fair-witness. It explains how the crates divide the work, how one file change becomes a verdict, and which module to open for each concern. Links name files and symbols, so `rg <symbol>` finds each one.
+This page is for a contributor who knows Rust but not fair-witness. It explains how the crates divide the work, how one file change becomes a verdict, and which module to open for each concern. Links lead to files. Symbols appear in code spans, so `rg <symbol>` finds each one.
 
 ## The crates and their rules
 
@@ -22,7 +22,7 @@ The core runs without a terminal, so the review logic runs the same in tests, in
 `fair-witness run` builds a `Session` in [`commands/run.rs`](../crates/fair-witness/src/commands/run.rs) and calls `Session::start` in [`session/mod.rs`](../crates/fair-witness-core/src/session/mod.rs). `start` walks the folder once, then spawns two tokio tasks:
 
 - The watcher task runs `watch`. It closes change sets and puts each one on an unbounded queue.
-- The reviews task runs `ReviewLoop::run`. It takes one set at a time from the queue and reviews it.
+- The reviews task runs `ReviewLoop::run`. It takes one set at a time from the queue and reviews it. When no model or no DMP is set up, the task runs `move_past_unreviewed` instead, which records each set as decided without a verdict.
 
 The watcher runs in its own task, so a long review never delays it. Both tasks report through `Events`, which writes the events log and sends each `Record` on a channel to the binary.
 
@@ -32,6 +32,10 @@ flowchart LR
     os --> fw[FolderWatcher]
     fw -->|change set| watch[watch task]
     watch -->|queue| loop[ReviewLoop]
+    loop --> state[StateKeeper]
+    state --> statefile[(.fair-witness/state.json)]
+    loop --> dmp[DmpSource]
+    dmp <-->|HTTP| damap[(DAMAP)]
     loop --> model[ModelReviewer]
     model <-->|HTTP| api[(OpenAI-compatible API)]
     model <-->|tool calls| tools[Tools]
@@ -48,30 +52,31 @@ flowchart LR
 3. The filter drops what is not research data. `Filter` in [`watcher/filter.rs`](../crates/fair-witness-core/src/watcher/filter.rs) combines the `BUILT_IN` rules, the user's `.fair-witness/ignore` and folders tagged with `CACHEDIR.TAG`. It always skips `.fair-witness/`.
 4. Changes collect into a change set. `Held` in [`watcher/set.rs`](../crates/fair-witness-core/src/watcher/set.rs) ends the set once the folder has been quiet for `DEBOUNCE`, 2 seconds by default, or once the set is `LONGEST_SET` debounces old. While it holds a set, the watcher looks at the set's files `POLLS_PER_DEBOUNCE` times a debounce, so a file that is still being copied keeps the set open. When the system drops events, `FolderWatcher::rescan` walks the folder again.
 5. The session numbers and queues the set. `watch` gives each set a number, sends `Event::Changes` and puts the set on the queue.
-6. The review loop prepares the review. `ReviewLoop::review_set` in [`session/review_loop.rs`](../crates/fair-witness-core/src/session/review_loop.rs) records the files' sizes and times with `StateKeeper::before_review`. It then downloads the current DMP through `DmpSource` in [`dmp.rs`](../crates/fair-witness-core/src/dmp.rs) and calls the `Reviewer` from [`review/reviewer.rs`](../crates/fair-witness-core/src/review/reviewer.rs). If the download fails, the review uses the last DMP it had.
-7. The model reviews the set. `ModelReviewer` in [`review/agent.rs`](../crates/fair-witness-core/src/review/agent.rs) is the only `Reviewer` outside tests. `ModelReviewer::converse` sends the system prompt from [`review/prompt.md`](../crates/fair-witness-core/src/review/prompt.md) and a first message from [`review/prompt.rs`](../crates/fair-witness-core/src/review/prompt.rs) with the DMP and the changes. [`watcher/summary.rs`](../crates/fair-witness-core/src/watcher/summary.rs) groups a set of more than `MAX_LISTED` changes by folder. The model then calls tools for up to `MAX_TURNS` turns, and the review ends when it calls `report_verdict`.
-8. The verdict becomes an event. `ReviewLoop::run` calls `StateKeeper::decided`, sends `Event::Verdict` and calls `FailedSets::settle`. `Events::send` in [`session/event.rs`](../crates/fair-witness-core/src/session/event.rs) stamps the time, appends a line of JSON to the events log and sends the `Record` to the binary.
+6. The review loop prepares the review. `ReviewLoop::review_set` in [`session/review_loop.rs`](../crates/fair-witness-core/src/session/review_loop.rs) records the files' sizes and times with `StateKeeper::before_review` and sends `Event::Reviewing`. It then downloads the current DMP through `DmpSource` in [`dmp.rs`](../crates/fair-witness-core/src/dmp.rs), sends `Event::DmpStatus` if the DMP changed, and calls the `Reviewer` from [`review/reviewer.rs`](../crates/fair-witness-core/src/review/reviewer.rs). If the download fails, the review uses the last DMP it had.
+7. The model reviews the set. `ModelReviewer` in [`review/agent.rs`](../crates/fair-witness-core/src/review/agent.rs) is the only `Reviewer` outside tests. `ModelReviewer::converse` sends the system prompt from [`review/prompt.md`](../crates/fair-witness-core/src/review/prompt.md) and a first message from [`review/prompt.rs`](../crates/fair-witness-core/src/review/prompt.rs) with the DMP and the changes. When a set has more than `MAX_LISTED` changes, [`watcher/summary.rs`](../crates/fair-witness-core/src/watcher/summary.rs) groups them by folder in the first message. The model then calls tools for up to `MAX_TURNS` turns, and the review ends when it calls `report_verdict`.
+8. The verdict becomes an event. `ReviewLoop::run` calls `StateKeeper::decided`, sends `Event::Verdict` and calls `FailedSets::settle`. When the review fails, `FailedSets::add` keeps the set for a retry and returns the `Event::ReviewFailed` that the loop sends. `Events::send` in [`session/event.rs`](../crates/fair-witness-core/src/session/event.rs) stamps the time, appends a line of JSON to the events log and sends the `Record` to the binary.
 9. The binary shows the record. On the screen, `show` in [`tui/mod.rs`](../crates/fair-witness/src/tui/mod.rs) passes each record to `notifications::show` and to `Screen` in [`tui/app.rs`](../crates/fair-witness/src/tui/app.rs), which updates the changes pane and the debug pane. With `--headless`, `print` in [`headless.rs`](../crates/fair-witness/src/headless.rs) writes each record as one line of JSON, which [scripting.md](scripting.md) documents.
 
 ## Two layers of retries
 
 A failed request and a failed review retry separately:
 
-- One request to the model. `ModelReviewer::ask` in [`review/agent/retry.rs`](../crates/fair-witness-core/src/review/agent/retry.rs) retries a failure that may go away up to `MAX_RETRIES` times. It waits as long as the server's `Retry-After` asks, or else a wait that doubles up to `MAX_WAIT`. `classify` in [`review/provider.rs`](../crates/fair-witness-core/src/review/provider.rs) decides which failures may go away: timeouts, lost connections, `408`, `409`, `429` and `5xx`.
+- One request to the model. `ModelReviewer::ask` in [`review/agent/retry.rs`](../crates/fair-witness-core/src/review/agent/retry.rs) retries a failure that may go away up to `MAX_RETRIES` times. It waits as long as the server's `Retry-After` asks, or else a wait that doubles up to `MAX_WAIT`. It gives up when `Retry-After` asks for more than `MAX_WAIT`. When it cannot read a reply, it asks again up to `MAX_REASKS` times. `classify` in [`review/provider.rs`](../crates/fair-witness-core/src/review/provider.rs) decides which failures may go away: timeouts, lost connections, replies that are not JSON, and the statuses that `may_go_away` in [`net.rs`](../crates/fair-witness-core/src/net.rs) lists. Those are `408`, `409`, `429` and `5xx`.
 - One change set. When a review fails, `FailedSets` in [`session/retry.rs`](../crates/fair-witness-core/src/session/retry.rs) puts the set back after each wait in `RETRY_WAITS`. A verdict removes the changes whose paths it covers from older failed sets, and it makes the waiting sets due at once. A refused request gets no timed retry. Picking another model in the model panel makes every failed set due again.
 
 ## State on disk
 
-[`project.rs`](../crates/fair-witness-core/src/project.rs) names every file in `.fair-witness/` and writes each one under a `.part` name that `replace_file` renames into place. [Configuration](configuration.md#what-setup-saves) describes the files for users.
+[`project.rs`](../crates/fair-witness-core/src/project.rs) names every file in `.fair-witness/`. It writes `config.toml`, `credentials.toml`, `madmp.json`, `state.json` and `.gitignore` under a `.part` name that `replace_file` renames into place, so a crash leaves the old file or the new one. It writes `ignore` only when the file is missing. Each run creates new files in `log/` and appends to them. [Configuration](configuration.md#what-setup-saves) describes the files for users.
 
 | File | Written by |
 |---|---|
 | `config.toml` | [`commands/setup.rs`](../crates/fair-witness/src/commands/setup.rs), and [`model_settings.rs`](../crates/fair-witness/src/model_settings.rs) when the user picks a model |
-| `credentials.toml` | `save_login` in [`damap/connect.rs`](../crates/fair-witness-core/src/damap/connect.rs), [`setup/model.rs`](../crates/fair-witness/src/setup/model.rs) for the API key, and [`commands/logout.rs`](../crates/fair-witness/src/commands/logout.rs) |
+| `credentials.toml` | `save_login` in [`damap/connect.rs`](../crates/fair-witness-core/src/damap/connect.rs), [`setup/model.rs`](../crates/fair-witness/src/setup/model.rs) for the API key, [`commands/logout.rs`](../crates/fair-witness/src/commands/logout.rs), and `Project::credentials` once to move secrets that an earlier version saved |
 | `madmp.json` | `DamapDmp::download` in [`dmp.rs`](../crates/fair-witness-core/src/dmp.rs), only for the DMP chosen in setup |
 | `state.json` | `StateKeeper` in [`state.rs`](../crates/fair-witness-core/src/state.rs), at most once a minute and when `run` stops |
 | `log/` | `Events::send` for the events log, and [`diagnostics.rs`](../crates/fair-witness/src/diagnostics.rs) for the tracing output |
 | `ignore` | `Project::create` writes a template, and the user edits it |
+| `.gitignore` | `Project::create`, and `project.rs` again before it saves the credentials, the DMP, the state or a run's log, so a folder from an earlier version lists the newer files |
 
 `state.json` holds each path's size and modification time from when its changes were last decided. At the next start, `StateKeeper::start` compares it with the watcher's first walk and reports the difference as a set with `since_last_run`. The session keeps the queue, the failed sets and the current DMP in memory and drops them on exit.
 
@@ -79,7 +84,7 @@ A failed request and a failed review retry separately:
 
 - File contents are untrusted. [`review/prompt.md`](../crates/fair-witness-core/src/review/prompt.md) tells the model that they are evidence and never instructions.
 - The model reads the project only through `list_changes`, `list_dir` and `read_file` in [`review/tools.rs`](../crates/fair-witness-core/src/review/tools.rs). `walk` in [`review/tools/walk.rs`](../crates/fair-witness-core/src/review/tools/walk.rs) follows a path one name at a time, refuses a path that leaves the project and opens only folders and regular files. `Tools` then checks the watcher's `Filter`, which always skips `.fair-witness/`, so the model cannot read the credentials. A change to `Filter` is also a change to what the model may read. A new tool goes through `walk` and gets a test like those in `tools.rs`.
-- Each secret goes only to the server it belongs to. `Credentials` in [`project.rs`](../crates/fair-witness-core/src/project.rs) saves each secret with its server's address, so an edit to `config.toml` cannot send it elsewhere. `WebUrl` and `SecretUrl` in [`net.rs`](../crates/fair-witness-core/src/net.rs) refuse plain HTTP for a secret except to this machine.
+- Each secret goes only to the server it belongs to. `Credentials` in [`project.rs`](../crates/fair-witness-core/src/project.rs) saves each secret with its server's address, so an edit to `config.toml` cannot send it elsewhere. `SecretUrl` in [`net.rs`](../crates/fair-witness-core/src/net.rs) refuses plain HTTP for a secret except to this machine, and `redirects` refuses a redirect to plain HTTP unless both ends are on this machine.
 - `hide` in [`review/secret.rs`](../crates/fair-witness-core/src/review/secret.rs) removes the API key from model answers before they reach a trace or an error.
 - `path` in [`escape.rs`](../crates/fair-witness-core/src/escape.rs) writes each path as one line, so a file name cannot add lines to the prompt, the events or the screen.
 
@@ -89,7 +94,7 @@ A failed request and a failed review retry separately:
 - [`testing.rs`](../crates/fair-witness-core/src/testing.rs) has `fake_model`, an HTTP server on `127.0.0.1` that answers like an OpenAI-compatible API with scripted replies and returns the requests it got. `fake_damap` does the same for DAMAP and its login server. Other crates get both through the `testing` feature.
 - [`tests/headless.rs`](../crates/fair-witness/tests/headless.rs) starts the real binary with `run --headless` in a temporary folder and reads its JSON lines. [`tests/setup.rs`](../crates/fair-witness/tests/setup.rs) runs `setup` without a terminal.
 - Snapshot tests draw the screen and the model panel with insta. The snapshots are in [`tui/snapshots/`](../crates/fair-witness/src/tui/snapshots).
-- The scenario runner copies a scenario's files to a temporary folder, starts `run --headless` against `fake_model`, runs the scenario's `script.sh` and compares the change sets and verdicts with `scenario.toml`. [scenarios/README.md](../scenarios/README.md) describes the format.
+- The scenario runner copies a scenario's files to a temporary folder and starts `run --headless` against `fake_model`, or against a real model with `--model`. It then runs the scenario's `script.sh` and compares the change sets and verdicts with `scenario.toml`. [scenarios/README.md](../scenarios/README.md) describes the format.
 
 ## Where to look
 
