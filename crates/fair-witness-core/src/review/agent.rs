@@ -13,9 +13,7 @@ use serde_json::json;
 use tokio::sync::Notify;
 
 use super::prompt::{self, SYSTEM_PROMPT};
-use super::provider::{
-    Api, asks_to_allow_effort, blip, openai_compatible, refused, timed_out, why_failed,
-};
+use super::provider::{Api, Failure, classify, message, openai_compatible, timed_out, why_failed};
 use super::reviewer::{Input, Refused, ReviewFuture, Reviewer};
 use super::tools::Tools;
 use super::{Trace, Verdict};
@@ -233,7 +231,7 @@ impl ModelReviewer {
                 answered => answered,
             }
         };
-        let checked = tokio::time::timeout(CHECK_WAIT, asked)
+        let check = tokio::time::timeout(CHECK_WAIT, asked)
             .await
             .unwrap_or_else(|_| {
                 ChoiceCheck::Unknown(format!(
@@ -241,7 +239,7 @@ impl ModelReviewer {
                     CHECK_WAIT.as_secs()
                 ))
             });
-        match checked {
+        match check {
             ChoiceCheck::Accepted => ChoiceCheck::Accepted,
             ChoiceCheck::Refused(message) => ChoiceCheck::Refused(self.reportable(message)),
             ChoiceCheck::Unknown(why) => ChoiceCheck::Unknown(self.reportable(why)),
@@ -269,74 +267,59 @@ impl ModelReviewer {
         turn: usize,
         trace: &(dyn Fn(Trace) + Sync),
     ) -> Result<(ChatResponse, Duration)> {
-        let mut retry = 0;
+        let mut retries = 0;
         let mut reasks = 0;
         loop {
             let e = match self.send(model, request, options, turn, trace).await {
                 Ok(replied) => return Ok(replied),
                 Err(e) => e,
             };
-            let why = if timed_out(&e) {
+            let failure = classify(&e);
+            let why = self.reportable(if timed_out(&e) {
                 format!(
                     "the API did not answer within {}",
                     spoken(self.request_timeout)
                 )
             } else {
                 why_failed(&e)
-            };
-            let why = self.reportable(why);
-            let failed = match blip(&e) {
-                None => format!("the model {model} failed"),
-                Some(blip) => {
-                    let answered = blip
-                        .status
-                        .map_or("failed".to_string(), |status| format!("answered {status}"));
-                    // Without a hint, the waits grow from 2 seconds.
-                    let wait = blip
-                        .retry_after
-                        .unwrap_or_else(|| Duration::from_secs(2 << retry.min(5)).min(MAX_WAIT));
-                    if retry == MAX_RETRIES {
-                        format!("the model {model} still {answered} after {MAX_RETRIES} retries")
-                    } else if wait > MAX_WAIT {
-                        format!(
-                            "the model {model} {answered} and asks to wait {} s, longer than \
-                             fair-witness waits ({} s)",
-                            wait.as_secs(),
-                            MAX_WAIT.as_secs()
-                        )
-                    } else {
-                        retry += 1;
-                        let wait_ms = millis(wait);
-                        trace(if blip.status == Some(StatusCode::TOO_MANY_REQUESTS) {
-                            Trace::RateLimited {
-                                turn,
-                                retry,
-                                wait_ms,
-                                body: self.reportable(blip.body),
-                            }
-                        } else {
-                            Trace::Retrying {
-                                turn,
-                                retry,
-                                wait_ms,
-                                why,
-                            }
-                        });
-                        tokio::time::sleep(wait).await;
-                        continue;
-                    }
+            });
+            match next(model, &failure, retries, reasks) {
+                Next::Wait(wait) => {
+                    retries += 1;
+                    let (retry, wait_ms) = (retries, millis(wait));
+                    trace(match failure {
+                        Failure::Transient {
+                            status: Some(StatusCode::TOO_MANY_REQUESTS),
+                            body,
+                            ..
+                        } => Trace::RateLimited {
+                            turn,
+                            retry,
+                            wait_ms,
+                            body: self.reportable(body),
+                        },
+                        _ => Trace::Retrying {
+                            turn,
+                            retry,
+                            wait_ms,
+                            why,
+                        },
+                    });
+                    tokio::time::sleep(wait).await;
                 }
-            };
-            trace(Trace::Failed(why.clone()));
-            if matches!(e, genai::Error::ChatResponseGeneration { .. }) && reasks < MAX_REASKS {
-                reasks += 1;
-                continue;
+                Next::Again => {
+                    reasks += 1;
+                    trace(Trace::Failed(why));
+                }
+                Next::GiveUp(failed) => {
+                    trace(Trace::Failed(why.clone()));
+                    let cause = match failure {
+                        Failure::Refused { .. } => anyhow::Error::new(Refused(why)),
+                        _ => anyhow!(why),
+                    };
+                    return Err(cause.context(failed));
+                }
             }
-            let cause = match refused(&e) {
-                Some(_) => anyhow::Error::new(Refused(why)),
-                None => anyhow!(why),
-            };
-            return Err(cause.context(failed));
         }
     }
 
@@ -380,7 +363,10 @@ impl ModelReviewer {
             };
             if effort
                 && !allowing
-                && let Some(body) = asks_to_allow_effort(&e)
+                && let Failure::Refused {
+                    body,
+                    asks_to_allow_effort: true,
+                } = classify(&e)
             {
                 self.allowing_effort
                     .lock()
@@ -422,15 +408,61 @@ impl Reviewer for ModelReviewer {
     }
 }
 
+/// What `ask` does after a request failed.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Send the request again after this long.
+    Wait(Duration),
+    /// Send the request again at once.
+    Again,
+    /// Fail with this message, above the cause.
+    GiveUp(String),
+}
+
+/// What to do after `failure` of a request to `model`, which went again `retries` times after a
+/// failure that may go away and `reasks` times after a reply that could not be read.
+fn next(model: &str, failure: &Failure, retries: usize, reasks: usize) -> Next {
+    match failure {
+        Failure::Transient {
+            status,
+            retry_after,
+            ..
+        } => {
+            let answered =
+                status.map_or("failed".to_string(), |status| format!("answered {status}"));
+            // Without a hint, the waits grow from 2 seconds.
+            let wait = retry_after
+                .unwrap_or_else(|| Duration::from_secs(2 << retries.min(5)).min(MAX_WAIT));
+            if retries == MAX_RETRIES {
+                Next::GiveUp(format!(
+                    "the model {model} still {answered} after {MAX_RETRIES} retries"
+                ))
+            } else if wait > MAX_WAIT {
+                Next::GiveUp(format!(
+                    "the model {model} {answered} and asks to wait {} s, longer than \
+                     fair-witness waits ({} s)",
+                    wait.as_secs(),
+                    MAX_WAIT.as_secs()
+                ))
+            } else {
+                Next::Wait(wait)
+            }
+        }
+        Failure::Unreadable if reasks < MAX_REASKS => Next::Again,
+        _ => Next::GiveUp(format!("the model {model} failed")),
+    }
+}
+
 /// What the answer to a check says of the model and effort.
 fn checked(answer: genai::Result<(ChatResponse, Duration)>) -> ChoiceCheck {
     match answer {
-        // genai could not read a reply that came with a success status, which a reply cut off
-        // after one token, such as in the middle of a tool call, need not be.
-        Ok(_) | Err(genai::Error::ChatResponseGeneration { .. }) => ChoiceCheck::Accepted,
-        Err(e) => match refused(&e) {
-            Some(message) => ChoiceCheck::Refused(message),
-            None => ChoiceCheck::Unknown(why_failed(&e)),
+        Ok(_) => ChoiceCheck::Accepted,
+        Err(e) => match classify(&e) {
+            // genai could not read a reply that came with a success status, which a reply cut off
+            // after one token, such as in the middle of a tool call, need not be.
+            Failure::Unreadable => ChoiceCheck::Accepted,
+            Failure::Refused { body, .. } => ChoiceCheck::Refused(message(&body)),
+            _ => ChoiceCheck::Unknown(why_failed(&e)),
         },
     }
 }
@@ -837,6 +869,92 @@ mod tests {
             "report_verdict",
             json!({ "contradicts": false, "explanation": "A log file." }),
         )
+    }
+
+    #[test]
+    fn decides_what_to_do_about_each_failure() {
+        let transient = |status: Option<u16>, retry_after: Option<u64>| Failure::Transient {
+            status: status.map(|code| StatusCode::from_u16(code).unwrap()),
+            retry_after: retry_after.map(Duration::from_secs),
+            body: String::new(),
+        };
+        let wait = |seconds| Next::Wait(Duration::from_secs(seconds));
+        let give_up = |why: &str| Next::GiveUp(why.to_string());
+        let refused = || Failure::Refused {
+            body: String::new(),
+            asks_to_allow_effort: false,
+        };
+        // Each: the failure, how often the request went again after one that may go away and
+        // after an unreadable reply, and what happens next.
+        let cases = [
+            (transient(Some(503), None), 0, 0, wait(2)),
+            (transient(Some(503), None), 1, 0, wait(4)),
+            (transient(None, None), 2, 0, wait(8)),
+            (transient(Some(503), None), 3, 0, wait(16)),
+            (transient(Some(503), None), 4, 0, wait(32)),
+            (transient(Some(503), None), 5, 0, wait(60)),
+            (transient(Some(503), None), 9, 0, wait(60)),
+            (transient(Some(429), Some(0)), 0, 0, wait(0)),
+            (transient(Some(429), Some(1)), 7, 0, wait(1)),
+            (transient(Some(503), Some(60)), 0, 0, wait(60)),
+            (
+                transient(Some(503), Some(61)),
+                0,
+                0,
+                give_up(
+                    "the model test answered 503 Service Unavailable and asks to wait 61 s, \
+                     longer than fair-witness waits (60 s)",
+                ),
+            ),
+            (
+                transient(None, Some(86_400)),
+                0,
+                0,
+                give_up(
+                    "the model test failed and asks to wait 86400 s, longer than fair-witness \
+                     waits (60 s)",
+                ),
+            ),
+            (
+                transient(Some(429), Some(0)),
+                MAX_RETRIES,
+                0,
+                give_up("the model test still answered 429 Too Many Requests after 10 retries"),
+            ),
+            (
+                transient(None, None),
+                MAX_RETRIES,
+                0,
+                give_up("the model test still failed after 10 retries"),
+            ),
+            // The limit on retries comes before the one on the wait.
+            (
+                transient(Some(503), Some(86_400)),
+                MAX_RETRIES,
+                0,
+                give_up("the model test still answered 503 Service Unavailable after 10 retries"),
+            ),
+            (Failure::Unreadable, 0, 0, Next::Again),
+            (
+                Failure::Unreadable,
+                MAX_RETRIES,
+                MAX_REASKS - 1,
+                Next::Again,
+            ),
+            (
+                Failure::Unreadable,
+                0,
+                MAX_REASKS,
+                give_up("the model test failed"),
+            ),
+            (refused(), 0, 0, give_up("the model test failed")),
+            (Failure::Other, 0, 0, give_up("the model test failed")),
+        ];
+
+        for (failure, retries, reasks, expected) in cases {
+            let case = format!("{failure:?} after {retries} retries and {reasks} reasks");
+            assert_eq!(next("test", &failure, retries, reasks), expected, "{case}");
+        }
     }
 
     #[tokio::test]
