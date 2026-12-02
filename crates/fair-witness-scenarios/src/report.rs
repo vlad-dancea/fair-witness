@@ -8,7 +8,7 @@ use fair_witness_core::watcher::Change;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::run::{Model, Ran};
+use crate::run::{Mode, Model, Ran};
 use crate::scenario::{Expected, Scenario};
 
 /// A model and effort that the API refused when the runner checked them, so that they did not
@@ -229,8 +229,8 @@ impl SetOutcome {
     /// tool calls and verdict are the scenario's own, so with it a failed call, a failed review
     /// or another verdict is a mistake in the scenario or a broken tool. A real model's are what
     /// the run measures.
-    fn compare(&mut self, finished: bool, fake: bool) {
-        if fake {
+    fn compare(&mut self, finished: bool, mode: Mode) {
+        if mode == Mode::Fake {
             self.problems.append(&mut self.failed_calls);
         }
         let expected = &self.expected;
@@ -247,7 +247,7 @@ impl SetOutcome {
             (_, None) if finished || decided => self.problems.push("no change set".to_string()),
             _ => {}
         }
-        if fake {
+        if mode == Mode::Fake {
             let failed = self.earlier_attempts.len();
             if failed != expected.fake_failures {
                 let errors: Vec<&str> = self
@@ -276,7 +276,7 @@ impl SetOutcome {
         };
         let correct = expected.accepts(verdict);
         self.correct = Some(correct);
-        if fake && !correct {
+        if mode == Mode::Fake && !correct {
             self.problems.push(format!(
                 "expected {}, but the verdict is {}: {:?}",
                 describe(expected.contradicts, &expected.dmp_field),
@@ -290,7 +290,6 @@ impl SetOutcome {
 /// Compares the events of run `repeat` of a scenario with `model` with what the scenario
 /// expects of each change set.
 pub fn judge(scenario: &Scenario, model: &Model, repeat: usize, ran: &Ran) -> RunOutcome {
-    let fake = *model == Model::Fake;
     let mut problems: Vec<String> = ran.error.iter().cloned().collect();
     let mut sets: Vec<SetOutcome> = scenario.sets.iter().cloned().map(SetOutcome::new).collect();
     for record in &ran.records {
@@ -327,7 +326,7 @@ pub fn judge(scenario: &Scenario, model: &Model, repeat: usize, ran: &Ran) -> Ru
         }
     }
     for set in &mut sets {
-        set.compare(ran.error.is_none(), fake);
+        set.compare(ran.error.is_none(), model.mode());
     }
     RunOutcome {
         name: scenario.name.clone(),

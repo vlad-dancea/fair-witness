@@ -9,10 +9,20 @@ use std::thread;
 use serde_json::{Value, json};
 
 use crate::dmp::{Dmp, DmpOrigin};
+use crate::net::WebUrl;
+use crate::review::Api;
 
 /// The head and the body of a request the fake model received, as JSON or else as a string,
 /// such as for a form.
 pub type Request = (String, Value);
+
+pub fn api(url: &str, key: Option<&str>) -> Api {
+    let url = WebUrl::parse(url).unwrap();
+    match key {
+        Some(key) => Api::with_key(url.for_secrets().unwrap(), key.to_string()),
+        None => Api::without_key(url),
+    }
+}
 
 /// A reply in which the model calls the tool `name` with `arguments`.
 pub fn tool_call(name: &str, arguments: Value) -> Value {
