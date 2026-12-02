@@ -25,9 +25,20 @@ run = [
   "cargo run --locked -p fair-witness-scenarios --",
 ]
 
+[tasks."check:layers"]
+description = "Check that fair-witness-core depends on no terminal crate"
+run = """
+crates=$(cargo tree --locked -p fair-witness-core -e normal,build --prefix none --format '{p}') || exit 1
+found=$(echo "$crates" | awk '{print $1}' | grep -xE 'ratatui|crossterm|dialoguer|notify-rust' | sort -u)
+if [ -n "$found" ]; then
+  echo "fair-witness-core depends on a terminal crate: $found. The core must not depend on terminal crates, so move that code to the fair-witness binary crate." >&2
+  exit 1
+fi
+"""
+
 [tasks.check]
-description = "Everything CI checks: formatting, clippy, tests, scenarios"
-depends = ["format:check", "lint", "test", "scenarios"]
+description = "Everything CI checks: formatting, clippy, layers, tests, scenarios"
+depends = ["format:check", "lint", "check:layers", "test", "scenarios"]
 
 [tasks.dev]
 description = "Run fair-witness from source, with arguments after --, such as `mise run dev -- setup`"
