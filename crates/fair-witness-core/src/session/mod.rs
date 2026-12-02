@@ -1,5 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,27 +9,19 @@ use tokio::time::Instant;
 
 use crate::dmp::{Dmp, DmpSource, kept_warning};
 use crate::project::{self, Project};
-use crate::review::{Input, Refused, Reviewer, Trace, Verdict, spoken};
+use crate::review::{Input, Reviewer, Trace, Verdict, spoken};
 use crate::state::{FolderState, StateKeeper};
-use crate::watcher::{self, Change, Filter, FolderWatcher, WatchError};
+use crate::watcher::{self, Filter, FolderWatcher, WatchError};
 
 mod event;
 #[cfg(test)]
 mod fixtures;
+mod retry;
 
 use event::Events;
 pub use event::{Event, Record};
-
-/// How long a change set whose review failed waits before each further attempt. Its reviews have
-/// already waited out what goes away within minutes, so these outlast an API that is down for
-/// half an hour, without asking again and again one that stays down.
-pub const RETRY_WAITS: [Duration; 5] = [
-    Duration::from_secs(60),
-    Duration::from_secs(2 * 60),
-    Duration::from_secs(5 * 60),
-    Duration::from_secs(15 * 60),
-    Duration::from_secs(15 * 60),
-];
+pub use retry::RETRY_WAITS;
+use retry::{FailedSets, Undecided};
 
 /// How long asking for the DMP may hold up a review, for all its requests together, since each has
 /// a limit of 15 s of its own.
@@ -312,116 +303,6 @@ async fn sleep_until(due: Option<Instant>) {
     }
 }
 
-/// A change set on its way to a verdict.
-struct Undecided {
-    /// What is left of it, without what a newer set's verdict covered.
-    changes: Vec<Change>,
-    /// Whether the changes were made since the last run, as the model is told.
-    since_last_run: bool,
-    /// How many of its reviews failed.
-    failures: usize,
-    /// How many of the waits it has had.
-    waited: usize,
-    /// When it goes again by itself, if it does.
-    due: Option<Instant>,
-}
-
-impl Undecided {
-    fn new(changes: Vec<Change>, since_last_run: bool) -> Self {
-        Self {
-            changes,
-            since_last_run,
-            failures: 0,
-            waited: 0,
-            due: None,
-        }
-    }
-}
-
-/// The change sets whose reviews failed, oldest first, which never merge, so that each number
-/// keeps one verdict.
-struct FailedSets {
-    waits: Vec<Duration>,
-    sets: BTreeMap<usize, Undecided>,
-}
-
-impl FailedSets {
-    fn new(waits: Vec<Duration>) -> Self {
-        Self {
-            waits,
-            sets: BTreeMap::new(),
-        }
-    }
-
-    /// Takes the oldest set that is due at `now`.
-    fn take_due(&mut self, now: Instant) -> Option<(usize, Undecided)> {
-        let set = self
-            .sets
-            .iter()
-            .find(|(_, undecided)| undecided.due.is_some_and(|due| due <= now))
-            .map(|(set, _)| *set)?;
-        self.sets.remove_entry(&set)
-    }
-
-    fn next_due(&self) -> Option<Instant> {
-        self.sets.values().filter_map(|set| set.due).min()
-    }
-
-    /// Keeps `set` for its next attempt after a review that failed with `error`, and gives the
-    /// event that says so. A refusal gets no timed attempts, since it would only come back.
-    fn add(&mut self, set: usize, mut undecided: Undecided, error: &anyhow::Error) -> Event {
-        undecided.failures += 1;
-        let wait = match error.downcast_ref::<Refused>() {
-            Some(_) => None,
-            None => self.waits.get(undecided.waited).copied(),
-        };
-        undecided.waited += usize::from(wait.is_some());
-        undecided.due = wait.map(|wait| Instant::now() + wait);
-        let attempt = undecided.failures;
-        self.sets.insert(set, undecided);
-        Event::ReviewFailed {
-            set,
-            error: format!("{error:#}"),
-            attempt,
-            retry_in_ms: wait.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
-        }
-    }
-
-    /// Takes in the verdict on the set `by`, for `changes`. A review reads the folder as it is
-    /// then, so the verdict also covers those paths in older sets, and it shows that the API
-    /// works again, so the waits end. A refusal stays, since a verdict does not lift it.
-    fn settle(&mut self, by: usize, changes: &[Change], events: &Events) {
-        let covered: HashSet<&Path> = changes.iter().flat_map(Change::paths).collect();
-        self.sets.retain(|&set, undecided| {
-            if set > by {
-                return true;
-            }
-            undecided
-                .changes
-                .retain(|change| !change.paths().iter().all(|path| covered.contains(path)));
-            if undecided.changes.is_empty() {
-                events.send(Event::Settled { set, by });
-            }
-            !undecided.changes.is_empty()
-        });
-        let now = Instant::now();
-        for undecided in self.sets.values_mut() {
-            if undecided.due.is_some() {
-                undecided.due = Some(now);
-            }
-        }
-    }
-
-    /// Makes every set due at once, with all its waits still to come.
-    fn start_over(&mut self) {
-        let now = Instant::now();
-        for undecided in self.sets.values_mut() {
-            undecided.waited = 0;
-            undecided.due = Some(now);
-        }
-    }
-}
-
 /// Saves the state now and then, and says when that fails. It never ends.
 async fn save_state_when_due(state: Option<Arc<StateKeeper>>, events: &Events) {
     match state {
@@ -500,6 +381,7 @@ async fn watch(
 mod tests {
     use std::collections::VecDeque;
     use std::fs;
+    use std::path::Path;
     use std::sync::Mutex;
 
     use serde_json::json;
@@ -509,11 +391,12 @@ mod tests {
     use crate::dmp::{DamapDmp, DmpFuture, DmpOrigin, DmpVersion};
     use crate::model::{Effort, ModelChoice};
     use crate::project::{Credentials, DamapLogin};
-    use crate::review::{ModelReviewer, ReviewFuture};
+    use crate::review::{ModelReviewer, Refused, ReviewFuture};
     use crate::testing::{
         Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer,
         too_many_requests, tool_call,
     };
+    use crate::watcher::Change;
 
     /// Long enough for the watcher to wait out its debounce and the review to finish.
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -1029,36 +912,6 @@ mod tests {
         let prompt = requests[2].1["messages"][1]["content"].as_str().unwrap();
         assert!(prompt.ends_with("created: notes.txt"), "{prompt}");
         assert!(!prompt.contains("results.csv"), "{prompt}");
-    }
-
-    #[test]
-    fn covers_a_rename_only_with_both_its_names() {
-        let changed = |path: &str| Change::Changed(path.into());
-        let renamed = Change::Renamed {
-            from: "a.csv".into(),
-            to: "b.csv".into(),
-        };
-        let (sender, mut received) = mpsc::unbounded_channel();
-        let events = Events::new(sender, None);
-        let mut failed = FailedSets::new(Vec::new());
-        failed.add(
-            2,
-            Undecided::new(vec![renamed.clone()], false),
-            &anyhow::anyhow!("down"),
-        );
-
-        failed.settle(3, &[changed("b.csv")], &events);
-        assert_eq!(failed.sets[&2].changes, [renamed]);
-        // A verdict on an older set covers nothing of a newer one.
-        failed.settle(1, &[changed("a.csv"), changed("b.csv")], &events);
-        assert!(received.try_recv().is_err());
-
-        failed.settle(3, &[changed("a.csv"), changed("b.csv")], &events);
-        assert!(failed.sets.is_empty());
-        assert_eq!(
-            received.try_recv().unwrap().event,
-            Event::Settled { set: 2, by: 3 }
-        );
     }
 
     /// A reviewer that gives `answers` in turn and then fails, and notes when it was asked about what.
