@@ -3,9 +3,7 @@
 | Command | Does |
 |---|---|
 | `fair-witness setup` | Set up the current folder, or change its DAMAP login, DMP or model |
-| `fair-witness run` | Watch the folder and check changes against the DMP |
-| `fair-witness run --dmp <id>` | Check against another DMP this time only, without changing the saved choice |
-| `fair-witness run --headless` | Print what happens as lines of JSON instead of drawing the screen, see [Running from a script](scripting.md) |
+| `fair-witness run` | Watch the folder and check each change set against the DMP |
 | `fair-witness logout` | End the DAMAP session and forget the saved login for this folder |
 
 `fair-witness <command> --help` lists every option of a command.
@@ -24,28 +22,30 @@
 | Flag | Environment variable | |
 |---|---|---|
 | `--dmp <id>` | | Check against the DMP with this id this time only, without changing the saved choice |
-| `--dmp-file <path>` | | Check against the maDMP JSON in this file instead of downloading the DMP from DAMAP. It is read again before each review |
-| `--project <dir>` | | Run in this folder instead of the current one. As there, the project is the nearest folder upwards that is set up, or this folder itself if none is |
-| `--headless` | | Print each event as one line of JSON on stdout instead of drawing the screen |
+| `--dmp-file <path>` | | Check against the [maDMP JSON](how-reviews-work.md#what-the-model-reads) in this file instead of downloading the DMP from DAMAP. `run` reads the file again before each review |
+| `--project <dir>` | | Run in this folder instead of the current one. The project is the nearest folder at or above it that is set up, or this folder if none is |
+| `--headless` | | Print each event as one line of JSON on stdout instead of drawing the screen, as [Running from a script](scripting.md) describes |
 | `--ai-url` | `FAIR_WITNESS_AI_URL` | Base URL of the OpenAI-compatible API, instead of the one chosen in `setup` |
 | `--api-key` | `FAIR_WITNESS_API_KEY` | API key for the API at `--ai-url`. Needs `--ai-url` |
 | `--model` | `FAIR_WITNESS_MODEL` | Model to use, instead of the one chosen in `setup` |
-| `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, instead of the effort chosen with `m`: a name the model takes, such as `low` or `xhigh`, which goes to the API as given. `default` sends no effort, so the model uses its own, and `none` asks for no reasoning, which some models ignore |
-| `--debounce-ms <ms>` | `FAIR_WITNESS_DEBOUNCE_MS` | How long the folder has to be quiet before its changes count as one set, in milliseconds (default 2000). A set ends 30 times as long after its first change at the latest |
+| `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, instead of the effort chosen with `m`. Any other name goes to the API as given, such as `low` or `xhigh`. [The model panel](#the-model-panel) explains `default` and `none` |
+| `--debounce-ms <ms>` | `FAIR_WITNESS_DEBOUNCE_MS` | How long the folder has to be quiet before its changes count as one set, in milliseconds (default 2000). A set ends at the latest 30 times this long after its first change |
 
 ## Exit codes
 
 | Code | When |
 |---|---|
-| `0` | `setup` or `logout` finished, or `run` was stopped. With `--headless`, `run` stops when stdin closes or it gets `Ctrl+C` or SIGTERM |
+| `0` | `setup` or `logout` finished, or `run` was stopped |
 | `1` | `run` failed while watching, such as when nothing reads its events, or `setup` or `logout` failed |
-| `2` | `run` could not start, such as in a folder that is not set up or with a model or effort the API refuses. Any command exits with 2 on an option it does not take or when it cannot read the current folder |
+| `2` | `run` could not start, such as in a folder that is not set up or with a model or effort the API refuses. Any command exits with 2 on an option it does not accept or when it cannot read the current folder |
 
-[Stopping and exit codes](scripting.md#stopping-and-exit-codes) describes when `--headless` stops.
+[Stopping and exit codes](scripting.md#stopping-and-exit-codes) describes when `run --headless` stops.
 
 ## `logout`
 
-`logout` asks the login server of the DAMAP the session was saved for to end it before it forgets the login, also when `config.toml` names another DAMAP since, so a copy of `credentials.toml` with the same login stops working too. A copy from before a later login holds another session, which `logout` cannot end. When DAMAP or its login server cannot be reached, or refuses, `logout` forgets the login anyway and says that the session stays valid until it expires.
+`logout` ends the DAMAP session and then forgets the saved login. It asks the login server of the DAMAP that the session was saved for to end the session. It does so even when `config.toml` has named another DAMAP since. A copy of `credentials.toml` with the same login then stops working too. A copy from before a later login holds another session, which `logout` cannot end.
+
+When DAMAP or its login server cannot be reached or refuses, `logout` still forgets the login. It then says that the session stays valid until it expires.
 
 ## Keys
 
@@ -63,7 +63,8 @@
 ## The model panel
 
 - Type to filter the model list, and use `↑↓` to choose.
-- `Tab` switches to the **effort** column for models that support reasoning effort: `default`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. `default` sends no effort, so the model uses its own, and `none` asks for no reasoning, which some models ignore. Each model takes only some of these names, and its API refuses, ignores or rounds the others. The list also holds an effort given with `--effort` that it does not offer.
-- `Enter` first asks the API once whether it takes the model and effort, as `run` does when it starts. If the API refuses them, the panel stays open with its message, which often names the efforts the model takes. Otherwise the choice is used from the next review on, sets that wait after a failed review go again with it, and it is saved to `config.toml`, unless `--ai-url` named another API than the one chosen in `setup`. When the check cannot tell, such as when the API answers `429 Too Many Requests`, the Changes pane says so. `Esc` cancels, also while the panel checks.
+- `Tab` switches to the **effort** column for models that support reasoning effort. It offers `default`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. `default` sends no effort, so the model uses its own. `none` asks for no reasoning, which some models ignore. Each model accepts only some of these names, and its API refuses, ignores or rounds the others. The column also holds an effort given with `--effort` that the panel does not offer.
+- `Enter` first asks the API once whether it accepts the model and effort, as [`run` does when it starts](how-reviews-work.md#when-run-starts). If the API refuses them, the panel stays open with the API's message, which often names the efforts the model accepts. Otherwise the next review uses the choice, and fair-witness reviews the sets that wait after a failed review again with it. fair-witness also saves the choice to `config.toml`, unless `--ai-url` named another API than the one chosen in `setup`. When the check cannot tell, such as when the API answers `429 Too Many Requests`, the Changes pane says so.
+- `Esc` cancels, even while the panel checks.
 
 To use a different API or key, quit and run `fair-witness setup`.
