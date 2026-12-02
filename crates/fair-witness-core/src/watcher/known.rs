@@ -18,9 +18,7 @@ use crate::state::FolderState;
 /// come in a later one. The debouncer hands on each event once it is a debounce old, a tick at a
 /// time, so it can split one sequence of changes over batches anywhere.
 struct Doubt {
-    /// Whether a rename landed on the file, as `Doubt::replaced` says, rather than the path
-    /// missing from its folder, as `Doubt::missing` says.
-    replaced: bool,
+    kind: DoubtKind,
     /// When the events that raised it happened, which puts what it finds in their set.
     at: Instant,
     /// A debounce and a half after the batch that raised it was handled, as for a set's end, by
@@ -28,27 +26,26 @@ struct Doubt {
     due: Instant,
 }
 
-impl Doubt {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DoubtKind {
     /// A rename landed on the file at the path, which it replaced unless the file there was
     /// renamed away within the debounce. The debouncer joins the steps of a swap through a
     /// temporary name into renames that seem to land on known files, each in its own batch or
     /// both in one.
-    fn replaced(at: Instant, debounce: Duration) -> Self {
-        Self {
-            replaced: true,
-            at,
-            due: Instant::now() + debounce * 3 / 2,
-        }
-    }
-
+    Replaced,
     /// The path was missing from its folder after a batch, which deleted it unless its remove or
     /// rename is still to come. The debouncer drops the remove of a file that a rename lands on
     /// and that moves on within the debounce, unless it had events of its own, so no event may
     /// ever say.
-    fn missing(at: Instant, debounce: Duration) -> Self {
+    Missing,
+}
+
+impl Doubt {
+    fn new(kind: DoubtKind, at: Instant, debounce: Duration) -> Self {
         Self {
-            replaced: false,
-            ..Self::replaced(at, debounce)
+            kind,
+            at,
+            due: Instant::now() + debounce * 3 / 2,
         }
     }
 }
@@ -185,7 +182,7 @@ impl Known {
         // A file renamed over another replaces it, which the rename alone does not say, and
         // whether it did can wait for a later batch.
         if self.paths.contains(to) && !to_dir {
-            let doubt = Doubt::replaced(at, self.debounce);
+            let doubt = Doubt::new(DoubtKind::Replaced, at, self.debounce);
             self.doubts.insert(to.to_path_buf(), doubt);
         }
         let moved_to = |old: &Path| {
@@ -237,7 +234,7 @@ impl Known {
             let Some(doubt) = self.doubts.get(path) else {
                 continue;
             };
-            if doubt.replaced {
+            if doubt.kind == DoubtKind::Replaced {
                 let swapped = renames && index == 0 && event.time <= doubt.at + self.debounce;
                 if !swapped {
                     changes.push(Change::Changed(path.clone()));
@@ -250,7 +247,7 @@ impl Known {
     }
 
     /// Doubts each path the watcher knows right inside `folder` that is not there, as
-    /// `Doubt::missing` says, with when the events that touched the folder happened.
+    /// `DoubtKind::Missing` says, with when the events that touched the folder happened.
     fn doubt_missing(&mut self, folder: &Path, at: Instant) {
         let Ok(entries) = fs::read_dir(folder) else {
             return;
@@ -258,7 +255,7 @@ impl Known {
         let names: HashSet<OsString> = entries.flatten().map(|entry| entry.file_name()).collect();
         for path in children(&self.paths, folder) {
             if !path.file_name().is_some_and(|name| names.contains(name)) {
-                let doubt = Doubt::missing(at, self.debounce);
+                let doubt = Doubt::new(DoubtKind::Missing, at, self.debounce);
                 self.doubts.entry(path).or_insert(doubt);
             }
         }
@@ -282,7 +279,7 @@ impl Known {
             let before = changes.len();
             if fs::symlink_metadata(&path).is_err_and(|e| missing(&e)) {
                 self.forget(&path, &mut changes);
-            } else if doubt.replaced && !self.filter.skips(&path, false) {
+            } else if doubt.kind == DoubtKind::Replaced && !self.filter.skips(&path, false) {
                 changes.push(Change::Changed(path));
             }
             if changes.len() > before {
