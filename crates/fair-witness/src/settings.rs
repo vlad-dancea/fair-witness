@@ -3,12 +3,12 @@ use std::sync::Arc;
 use anyhow::Result;
 use fair_witness_core::model::ModelChoice;
 use fair_witness_core::project::Project;
-use fair_witness_core::review::{Api, ModelStep};
+use fair_witness_core::review::{Api, ModelReviewer};
 
 /// The model `run` reviews with, which the model panel can change while it watches.
 pub struct ModelSettings {
     pub project: Project,
-    pub reviewer: Arc<ModelStep>,
+    pub reviewer: Arc<ModelReviewer>,
     pub api: Api,
 }
 
@@ -54,7 +54,7 @@ mod tests {
         let other = api("http://localhost:11434/v1", None);
         let settings = ModelSettings {
             project: project.clone(),
-            reviewer: Arc::new(ModelStep::new(&other, small).unwrap()),
+            reviewer: Arc::new(ModelReviewer::new(&other, small).unwrap()),
             api: other,
         };
         let large = ModelChoice {
