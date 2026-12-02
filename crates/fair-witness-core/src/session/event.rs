@@ -63,9 +63,9 @@ pub enum Event {
         set: usize,
         errors: Vec<String>,
     },
-    /// Watching ended for good, such as when the project folder was moved or deleted, and the
-    /// session ends with it, dropping the reviews still to come. Only a `LogStopped` can follow,
-    /// when this event could not be logged.
+    /// Watching ended for good, such as when the project folder was moved or deleted, or when a
+    /// replay could not read a commit, and the session ends with it, dropping the reviews still to
+    /// come. Only a `LogStopped` can follow, when this event could not be logged.
     WatchStopped {
         error: String,
     },

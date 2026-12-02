@@ -33,6 +33,29 @@ pub(super) struct ReviewLoop {
 }
 
 impl ReviewLoop {
+    /// A loop that keeps no state, asks no other DMP source and has no other model to choose, as
+    /// a replay needs it.
+    pub(super) fn new(
+        reviewer: Arc<dyn Reviewer>,
+        dmp: Dmp,
+        root: PathBuf,
+        filter: Filter,
+        events: Arc<Events>,
+        retry_waits: Vec<Duration>,
+    ) -> Self {
+        Self {
+            reviewer,
+            dmp,
+            dmp_source: None,
+            root,
+            filter,
+            events,
+            state: None,
+            failed: FailedSets::new(retry_waits),
+            another_model: Arc::default(),
+        }
+    }
+
     // Reviews run one after another, so a review that newer changes make moot still finishes, and
     // the sets that came meanwhile wait in `queued`. A failed set that is due goes first, the
     // oldest of them, and until then it holds up nothing. A review stays limited by its timeout,
@@ -80,6 +103,26 @@ impl ReviewLoop {
                     self.failed.settle(set, &undecided.changes, &self.events);
                 }
                 Err(e) => self.events.send(self.failed.add(set, undecided, &e)),
+            }
+        }
+    }
+
+    /// Reviews `set` until it has a verdict or a failure leaves no further attempt, so that no
+    /// failed set is left to be reviewed again once it returns.
+    pub(super) async fn decide(&mut self, set: usize, mut undecided: Undecided) {
+        loop {
+            let error = match self.review_set(set, &undecided).await {
+                Ok(verdict) => {
+                    self.events.send(Event::Verdict { set, verdict });
+                    return;
+                }
+                Err(error) => error,
+            };
+            let (failed, wait) = self.failed.count_failure(set, &mut undecided, &error);
+            self.events.send(failed);
+            match wait {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => return,
             }
         }
     }

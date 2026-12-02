@@ -1,0 +1,301 @@
+//! A git repository's first-parent history, turned into the change sets that a replay reviews.
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use anyhow::{Context, Result, anyhow, bail};
+use tempfile::TempDir;
+
+use crate::watcher::Change;
+
+/// What git reads as an empty file.
+#[cfg(windows)]
+const NULL_DEVICE: &str = "NUL";
+#[cfg(not(windows))]
+const NULL_DEVICE: &str = "/dev/null";
+
+/// What git reads besides the repository. A user's configuration and attributes files can change
+/// how git checks files out, such as to CRLF line ends, and what it reports, so that two machines
+/// would replay one repository differently. `XDG_CONFIG_HOME` is where git looks for the user's
+/// attributes file, which `GIT_CONFIG_GLOBAL` does not cover.
+const FIXED_ENVIRONMENT: [(&str, &str); 6] = [
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_CONFIG_GLOBAL", NULL_DEVICE),
+    ("GIT_ATTR_NOSYSTEM", "1"),
+    ("XDG_CONFIG_HOME", NULL_DEVICE),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("LC_ALL", "C"),
+];
+
+/// What a git process that runs fair-witness, such as a hook, sets to point its children at its own
+/// repository, index or configuration, which a replay must not touch or read.
+const INHERITED_ENVIRONMENT: [&str; 9] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+];
+
+/// The mode that git lists for a submodule.
+const SUBMODULE: &str = "160000";
+
+/// The commits that `git rev-list --first-parent from..to` lists, which is every commit on the
+/// first-parent line after `from` up to and including `to`.
+#[derive(Debug, Clone, Default)]
+pub struct Range {
+    /// Where the replay starts, after this commit, or at the first commit of the history without
+    /// one.
+    pub from: Option<String>,
+    /// Where the replay ends, at this commit, or at `HEAD` without one.
+    pub to: Option<String>,
+}
+
+/// A git repository's first-parent history, cloned into a temporary folder of its own, with a
+/// folder that the commits are checked out in.
+pub struct History {
+    /// Holds `git`, the bare clone, and `work`, where a commit is checked out. The work folder has
+    /// no `.git`, so a model that reads it cannot read the history or the commits to come.
+    temp: TempDir,
+    /// Oldest first.
+    commits: Vec<Commit>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Commit {
+    pub(crate) id: String,
+    /// The first parent, which the changes are measured against, so that a merge shows what it
+    /// brought in. A root commit has none.
+    parent: Option<String>,
+}
+
+impl History {
+    /// Blocks while git clones `source`, a path or URL that `git clone` takes, and lists the
+    /// commits in `range`.
+    pub fn open(source: &str, range: &Range) -> Result<Self> {
+        let temp = tempfile::tempdir().context("could not make a folder for the history")?;
+        std::fs::create_dir(temp.path().join("work"))
+            .context("could not make a folder for the history")?;
+        let clone = temp.path().join("git");
+        let mut command = git();
+        command
+            .args(["clone", "--bare", "--quiet", "--"])
+            .arg(source)
+            .arg(&clone);
+        run(&format!("clone {source}"), command)?;
+
+        let to = commit_of(&clone, source, range.to.as_deref().unwrap_or("HEAD"))?;
+        let from = range
+            .from
+            .as_deref()
+            .map(|from| commit_of(&clone, source, from))
+            .transpose()?;
+        let mut list = git_in(&clone);
+        list.args(["rev-list", "--first-parent", "--reverse", "--parents"])
+            .arg(&to);
+        if let Some(from) = from {
+            list.arg(format!("^{from}"));
+        }
+        let listed = run(&format!("list the commits of {source}"), list)?;
+        let commits = parse_commits(&listed)?;
+        Ok(Self { temp, commits })
+    }
+
+    /// The folder that each commit is checked out in, which is the project folder of its review.
+    pub(crate) fn root(&self) -> PathBuf {
+        self.temp.path().join("work")
+    }
+
+    pub fn commit_count(&self) -> usize {
+        self.commits.len()
+    }
+
+    pub(crate) fn commits(&self) -> &[Commit] {
+        &self.commits
+    }
+
+    /// Makes `root` hold `commit` and nothing else that git put there before.
+    pub(crate) fn check_out(&self, commit: &Commit) -> Result<()> {
+        let mut checkout = git_in(&self.temp.path().join("git"));
+        checkout
+            .arg("--work-tree")
+            .arg(self.root())
+            .args(["checkout", "--quiet", "--force", "--detach"])
+            .arg(&commit.id)
+            .arg("--");
+        run(&format!("check out commit {}", short(&commit.id)), checkout)?;
+        Ok(())
+    }
+
+    /// The changes of `commit` against its first parent, or against nothing for a root commit, in
+    /// git's order and before any filter.
+    pub(crate) fn changes(&self, commit: &Commit) -> Result<Vec<Change>> {
+        let mut diff = git_in(&self.temp.path().join("git"));
+        // Pinned, since the renames git finds depend on its limit and its settings.
+        diff.args([
+            "diff-tree",
+            "-r",
+            "-z",
+            "--raw",
+            "--no-commit-id",
+            "-M50%",
+            "-l1000",
+        ]);
+        match &commit.parent {
+            Some(parent) => diff.arg(parent),
+            None => diff.arg("--root"),
+        };
+        diff.arg(&commit.id);
+        let raw = run(
+            &format!("list the changes of commit {}", short(&commit.id)),
+            diff,
+        )?;
+        parse_changes(&raw).with_context(|| {
+            format!(
+                "could not read the changes of commit {} from git",
+                short(&commit.id)
+            )
+        })
+    }
+}
+
+fn short(id: &str) -> &str {
+    id.get(..12).unwrap_or(id)
+}
+
+/// A git command that reads nothing from the user's setup and asks nothing.
+fn git() -> Command {
+    let mut command = Command::new("git");
+    for name in INHERITED_ENVIRONMENT {
+        command.env_remove(name);
+    }
+    command
+        .envs(FIXED_ENVIRONMENT)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn git_in(clone: &Path) -> Command {
+    let mut command = git();
+    command.arg("--git-dir").arg(clone);
+    command
+}
+
+/// Runs `command`, which `what` describes, and gives what it wrote to stdout.
+fn run(what: &str, mut command: Command) -> Result<Vec<u8>> {
+    let output = capture(&mut command)?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let said = said.trim();
+    if said.is_empty() {
+        bail!("could not {what}: git exited with {}", output.status);
+    }
+    bail!("could not {what}: {said}");
+}
+
+fn capture(command: &mut Command) -> Result<Output> {
+    command.output().map_err(|e| match e.kind() {
+        ErrorKind::NotFound => anyhow!(
+            "`replay` needs git, which is not installed or not on the PATH; install it and try \
+             again"
+        ),
+        _ => anyhow::Error::new(e).context("could not run git"),
+    })
+}
+
+/// The full id of the commit that `rev` names in the clone, so that nothing the user typed reaches
+/// another git command.
+fn commit_of(clone: &Path, source: &str, rev: &str) -> Result<String> {
+    let mut resolve = git_in(clone);
+    resolve
+        .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
+        .arg(format!("{rev}^{{commit}}"));
+    let output = capture(&mut resolve)?;
+    if !output.status.success() {
+        bail!("`{rev}` is not a commit in {source}");
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Reads the lines of `git rev-list --parents`, which hold a commit and then its parents.
+fn parse_commits(listed: &[u8]) -> Result<Vec<Commit>> {
+    let listed = std::str::from_utf8(listed).context("git listed commits in an unexpected form")?;
+    Ok(listed
+        .lines()
+        .filter_map(|line| {
+            let mut ids = line.split_whitespace();
+            Some(Commit {
+                id: ids.next()?.to_string(),
+                parent: ids.next().map(str::to_string),
+            })
+        })
+        .collect())
+}
+
+/// Reads the output of `git diff-tree -r -z --raw`, which holds for each file a line
+/// `:oldmode newmode oldid newid status`, then the path, and for a rename a second path, each
+/// ended by a NUL byte.
+fn parse_changes(raw: &[u8]) -> Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    let mut parts = raw.split(|byte| *byte == 0);
+    while let Some(line) = parts.next() {
+        if line.is_empty() {
+            continue;
+        }
+        let line = std::str::from_utf8(line).context("a line is not text")?;
+        let fields: Vec<&str> = line
+            .strip_prefix(':')
+            .unwrap_or_default()
+            .split(' ')
+            .collect();
+        let [old_mode, new_mode, _old_id, _new_id, status] = fields[..] else {
+            bail!("unexpected line {line:?}");
+        };
+        let from = path(parts.next().context("a path is missing")?)?;
+        let kind = status.chars().next();
+        let to = if kind == Some('R') {
+            path(parts.next().context("a path is missing")?)?
+        } else {
+            from.clone()
+        };
+        // A checkout leaves the path of a submodule as an empty folder, so no file changes.
+        if old_mode == SUBMODULE || new_mode == SUBMODULE {
+            continue;
+        }
+        changes.push(match kind {
+            Some('A') => Change::Created(to),
+            Some('M' | 'T') => Change::Changed(to),
+            Some('D') => Change::Deleted(from),
+            Some('R') => Change::Renamed { from, to },
+            _ => bail!("unexpected status {status} for {}", to.display()),
+        });
+    }
+    Ok(changes)
+}
+
+#[cfg(unix)]
+fn path(bytes: &[u8]) -> Result<PathBuf> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    Ok(PathBuf::from(OsStr::from_bytes(bytes)))
+}
+
+#[cfg(not(unix))]
+fn path(bytes: &[u8]) -> Result<PathBuf> {
+    Ok(PathBuf::from(
+        std::str::from_utf8(bytes).context("a path is not UTF-8")?,
+    ))
+}
+
+#[cfg(test)]
+mod tests;

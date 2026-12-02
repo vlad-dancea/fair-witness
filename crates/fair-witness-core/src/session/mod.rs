@@ -15,13 +15,15 @@ use crate::watcher::{self, Change, FolderWatcher, WatchError};
 mod event;
 #[cfg(test)]
 mod fixtures;
+mod replay;
 mod retry;
 mod review_loop;
 
 use event::Events;
 pub use event::{Event, Record};
+pub use replay::{Replay, Replaying};
 pub use retry::RETRY_WAITS;
-use retry::{FailedSets, Undecided};
+use retry::Undecided;
 use review_loop::{ReviewLoop, move_past_unreviewed};
 
 /// Watches a project folder and, given a DMP, reviews each change set against it.
@@ -140,15 +142,17 @@ impl Session {
         let events = Arc::new(Events::new(sender, log));
         let (queue, queued) = mpsc::unbounded_channel();
         let review_loop = review.map(|ReviewSettings { dmp, reviewer }| ReviewLoop {
-            reviewer,
-            dmp,
             dmp_source,
-            root: project.root().to_path_buf(),
-            filter: filter.clone(),
-            events: events.clone(),
             state: state.clone(),
-            failed: FailedSets::new(retry_waits),
             another_model,
+            ..ReviewLoop::new(
+                reviewer,
+                dmp,
+                project.root().to_path_buf(),
+                filter.clone(),
+                events.clone(),
+                retry_waits,
+            )
         });
         let reviews = tokio::spawn({
             let events = events.clone();

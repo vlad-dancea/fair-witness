@@ -73,28 +73,41 @@ impl FailedSets {
     }
 
     /// Keeps `set` for its next attempt after a review that failed with `error`, and gives the
-    /// event that says so. A refusal gets no timed attempts, since it would only come back.
+    /// event that says so.
     pub(super) fn add(
         &mut self,
         set: usize,
         mut undecided: Undecided,
         error: &anyhow::Error,
     ) -> Event {
+        let (event, wait) = self.count_failure(set, &mut undecided, error);
+        undecided.due = wait.map(|wait| Instant::now() + wait);
+        self.sets.insert(set, undecided);
+        event
+    }
+
+    /// Counts a review of `undecided` that failed with `error`, and gives the event that says so
+    /// and how long to wait before the next attempt, if there is one. A refusal gets no timed
+    /// attempts, since it would only come back.
+    pub(super) fn count_failure(
+        &self,
+        set: usize,
+        undecided: &mut Undecided,
+        error: &anyhow::Error,
+    ) -> (Event, Option<Duration>) {
         undecided.failures += 1;
         let wait = match error.downcast_ref::<Refused>() {
             Some(_) => None,
             None => self.waits.get(undecided.waited).copied(),
         };
         undecided.waited += usize::from(wait.is_some());
-        undecided.due = wait.map(|wait| Instant::now() + wait);
-        let attempt = undecided.failures;
-        self.sets.insert(set, undecided);
-        Event::ReviewFailed {
+        let event = Event::ReviewFailed {
             set,
             error: format!("{error:#}"),
-            attempt,
+            attempt: undecided.failures,
             retry_in_ms: wait.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
-        }
+        };
+        (event, wait)
     }
 
     /// Takes in the verdict on the set `by`, for `changes`. A review reads the folder as it is
