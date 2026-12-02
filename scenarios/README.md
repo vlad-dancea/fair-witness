@@ -7,8 +7,6 @@ The scenarios are in two folders, one for each kind:
 - `edge-cases/` try to break the watcher, the change sets and the model's tools. Their changes are picked to strain fair-witness, not because a researcher is likely to make them. Examples are thousands of files at once, odd file names, files moved in and out, files renamed twice, and files created and deleted at once. They run at a short debounce and only with the fake model.
 - `realistic/` are a researcher's everyday work at the pace they do it. Examples are downloading and extracting data, copying files from instruments, writing a script while pressing Ctrl+S, and working in a notebook that autosaves. They run at fair-witness's own debounce. With `--model`, they run against real models to measure how long reviews take, what they cost and how often a model gives the expected verdict. They are made up, so their verdicts give at best a rough idea of accuracy.
 
-The sections before the [reference](#reference) show how to run and add scenarios. The reference describes the files of a scenario and the results of a run.
-
 ## Run the scenarios
 
 ```sh
@@ -110,27 +108,8 @@ Only the maintainer runs real models, with their API key. A run costs tokens and
 - A model's verdicts vary, so each scenario runs 5 times with each model and effort. `--repeats` changes that number.
 - The runs take turns between the models. As many run at once as with the fake model. On Aqueduct, where some models allow 12.5 requests a minute, pass `--jobs 4`. With it, 30 reviews of `glm-5.3-744b-experimental` took under 4 minutes, and the 12 requests that Aqueduct refused all went through on their first retry.
 
-### The model check
+The reference describes the [model check](#model-check), [the API key](#api-key) and [rate limits and retries](#rate-limits-and-retries).
 
-Before the runs, the runner asks the API once whether it accepts each model and effort. The request is like the first request of a review, but cut off after one token. `fair-witness run` makes the same check when it starts.
-
-- The runner does not run a model and effort that the API refuses. It lists them under "Refused by the API" with the API's message, keeps them in `refused` in `results.json` and exits with 1.
-- When a check cannot tell, such as when the API answers `429 Too Many Requests`, the runner says so on stderr and runs the model anyway.
-- Every run gets the hidden `--skip-model-check` option of `fair-witness run`. So the runner checks each model and effort once, not in every run, and the fake model needs no check.
-
-### How the runner handles the API key
-
-- The runner sends the key to the API for its checks. It hands the key to fair-witness in the environment, never on a command line or to the script.
-- It replaces the key with `[API key]` in the answers to its checks. It does the same in everything it keeps from fair-witness, such as an error that the API sends back. It finds the key however JSON escapes it. When nested escapes leave the position of the key unclear, it replaces the whole message.
-- It accepts only a key of printable ASCII characters without a backslash. It can find such a key behind every escape that JSON has for those characters.
-
-### Rate limits and retries
-
-An API limits how many requests each model gets a minute, and a review usually takes 2 or 3 requests.
-
-- When the API answers `429 Too Many Requests`, fair-witness waits as long as the API asks and sends the request again, up to 10 times. The seconds that the review took include those waits. Its events hold a `rate_limited` trace for each wait.
-- fair-witness retries other failures that may go away, such as `503 Service Unavailable` or a dropped connection, in the same way. They count toward the same 10 retries, with a `retrying` trace that says what happened.
-- When a review still fails, fair-witness reviews its set again after the waits it gives a researcher, up to 38 minutes in all. The runner waits for the last outcome of the set.
 
 ## Reference
 
@@ -153,18 +132,18 @@ The runner rejects a key that is not in these tables.
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `description` | string | yes | What the researcher does, in a sentence or two. Only people read it. |
-| `[[set]]` | table | at least one | One change set, in the order that the script makes them. The keys of each set follow. |
+| `[[set]]` | array of tables | at least one | One change set, in the order that the script makes them. The keys of each set follow. |
 
 Each `[[set]]` has these keys:
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
 | `changes` | list of changes | no | The changes that fair-witness should report, in any order, as its `changes` events give them. Leave it out to skip the comparison, such as for a bulk import. |
-| `contradicts` | boolean | yes | Whether the changes contradict the DMP. |
-| `dmp_field` | string or list of strings | no | The DMP field that the changes contradict, such as `dataset[0].personal_data`, or each field that a careful reviewer could name. Allowed only when `contradicts` is true. Left out, any field counts. |
-| `explanation` | string | yes | Why this verdict is right, for the person who checks the scenario. The runner does not compare it with a real model's explanation. |
+| `contradicts` | boolean | yes | Whether the changes contradict the DMP. The fake model hands it in as its verdict. |
+| `dmp_field` | string or list of strings | no | The DMP field that the changes contradict, such as `dataset[0].personal_data`, or each field that a careful reviewer could name. Allowed only when `contradicts` is true. Left out, any field counts. A verdict's field counts when it is one of these fields or a field inside one, with or without a leading `dmp.`, so `dataset[0].distribution[0].format[0]` counts for `dataset[0].distribution[0].format`. The fake model names the first field. |
+| `explanation` | string | yes | Why this verdict is right, for the person who checks the scenario. The fake model hands it in as its explanation. The runner does not compare it with a real model's explanation. |
 | `fake_tool_calls` | list of tool calls | no | The tools that the fake model calls before its verdict, in order. A real model chooses its own. |
-| `fake_failures` | integer | no | How many reviews of this set the fake model fails first. Default 0. A real model fails only by itself. |
+| `fake_failures` | integer | no | How many reviews of this set the fake model fails first, each with `429 Too Many Requests` and a wait of a day. Default 0. The fake model answers requests in the order of the file, so the script waits for the verdict of such a set before it makes the next set. A real model fails only by itself. |
 
 A change is one of these tables:
 
@@ -184,14 +163,6 @@ A tool call has these keys:
 |---|---|---|---|
 | `tool` | string | yes | The tool name, such as `read_file`. It must not be `report_verdict`, because the fake model hands in the verdict on its own. |
 | `arguments` | table | no | The tool's arguments, such as `{ path = "data/patients.csv" }`. Default `{}`. |
-
-How the fake model uses the keys:
-
-- It hands in `contradicts`, the first `dmp_field` and `explanation` as its verdict.
-- For `fake_failures`, it answers `429 Too Many Requests` and asks to wait a day. Then it makes its tool calls and hands in its verdict.
-- It answers requests in the order of the file. So the script has to wait for the verdict of a set with `fake_failures` before it makes the next set.
-
-A verdict's field counts when it is one of the `dmp_field` entries or a field inside one, with or without a leading `dmp.`. For example, `dataset[0].distribution[0].format[0]` counts for `dataset[0].distribution[0].format`.
 
 ### script.sh
 
@@ -229,6 +200,28 @@ A scenario passes when every set passes and nothing else went wrong. Examples ar
 
 With a real model, the verdicts and tool calls are the model's own. A wrong verdict or a failed review is what the run measures, so it fails nothing. The runner lists the runs that went wrong in other ways and exits with 1 if there were any.
 
+### Model check
+
+Before the runs, the runner asks the API once whether it accepts each model and effort. The request is like the first request of a review, but cut off after one token. `fair-witness run` makes the same check when it starts.
+
+- The runner does not run a model and effort that the API refuses. It lists them under "Refused by the API" with the API's message, keeps them in `refused` in `results.json` and exits with 1.
+- When a check cannot tell, such as when the API answers `429 Too Many Requests`, the runner says so on stderr and runs the model anyway.
+- Every run gets the hidden `--skip-model-check` option of `fair-witness run`. So the runner checks each model and effort once, not in every run, and the fake model needs no check.
+
+### API key
+
+- The runner sends the key to the API for its checks. It hands the key to fair-witness in the environment, never on a command line or to the script.
+- It replaces the key with `[API key]` in the answers to its checks. It does the same in everything it keeps from fair-witness, such as an error that the API sends back. It finds the key however JSON escapes it. When nested escapes leave the position of the key unclear, it replaces the whole message.
+- It accepts only a key of printable ASCII characters without a backslash. It can find such a key behind every escape that JSON has for those characters.
+
+### Rate limits and retries
+
+An API limits how many requests each model gets a minute, and a review usually takes 2 or 3 requests.
+
+- When the API answers `429 Too Many Requests`, fair-witness waits as long as the API asks and sends the request again, up to 10 times. The seconds that the review took include those waits. Its events hold a `rate_limited` trace for each wait.
+- fair-witness retries other failures that may go away, such as `503 Service Unavailable` or a dropped connection, in the same way. They count toward the same 10 retries, with a `retrying` trace that says what happened.
+- When a review still fails, fair-witness reviews its set again after the waits it gives a researcher, up to 38 minutes in all. The runner waits for the last outcome of the set.
+
 ### Results
 
 Before the first run, the runner creates a new folder in `target/scenarios/` with a `results.json`. While the runs go on, the runner says on stderr which folder it writes to and how each run ended. As each run ends, the runner writes the events of the run to a file and adds the run to `results.json`. So the runs that ended are on disk at any time.
@@ -255,7 +248,7 @@ After runs with a real model, the runner prints these tables:
 
 - One row for each model and effort, with the columns below.
 - How often each change set got the expected verdict from each model and effort. A set that was settled in every run shows as `-`.
-- The mean tokens in, tokens out and seconds of the last attempt at each change set.
+- The mean tokens in, tokens out and seconds of each change set.
 - Why reviews failed, such as a wrong key or too many requests.
 - Why attempts failed before a set got a later outcome.
 
@@ -272,6 +265,4 @@ A verdict is right when its answer to whether the changes contradict the DMP mat
 | `accuracy` | `right` divided by the sets that are not settled. |
 | `attempts` | Reviews that ended, with a verdict or a failure. More than `sets` when fair-witness reviewed some sets again. |
 | `tokens in`, `tokens out` | The mean tokens of the last attempt of each set. |
-| `seconds` | The mean length of the last attempt of each set, including waits for rate limits. |
-
-The tokens and seconds are those of the last attempt, so failed attempts cost more than the tables show.
+| `seconds` | The mean length of the last attempt of each set, including waits for rate limits. Failed attempts before the last one are left out of these three columns, so a set costs more than they show. |
