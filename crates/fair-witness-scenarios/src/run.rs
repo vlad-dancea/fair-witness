@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::project::AiConfig;
-use fair_witness_core::review::{Api, ChoiceCheck, ModelStep};
+use fair_witness_core::review::{Api, ChoiceCheck, ModelReviewer};
 use fair_witness_core::secret::hide;
 use fair_witness_core::session::{Event, Record};
 use fair_witness_core::testing::fake_model;
@@ -125,7 +125,7 @@ pub fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
         .context("could not start checking the models")?;
     let key = settings.api.key();
     // One reviewer for each API, which remembers the models it asked to allow an effort for.
-    let mut reviewers: HashMap<&str, ModelStep> = HashMap::new();
+    let mut reviewers: HashMap<&str, ModelReviewer> = HashMap::new();
     let mut refused = Vec::new();
     for model in models {
         let Model::Real(ai) = model else {
@@ -133,7 +133,9 @@ pub fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
         };
         let reviewer = match reviewers.entry(&ai.url) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(ModelStep::new(&settings.api, ai.choice.clone())?),
+            Entry::Vacant(entry) => {
+                entry.insert(ModelReviewer::new(&settings.api, ai.choice.clone())?)
+            }
         };
         let ModelChoice {
             model: name,

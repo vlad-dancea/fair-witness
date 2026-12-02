@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use fair_witness_core::model::{Effort, ModelChoice};
-use fair_witness_core::review::{self, ChoiceCheck, ModelStep};
+use fair_witness_core::review::{self, ChoiceCheck, ModelReviewer};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Flex, Layout, Margin, Rect};
@@ -60,7 +60,7 @@ impl Drop for CheckTask {
 }
 
 pub struct ModelPanel {
-    reviewer: Arc<ModelStep>,
+    reviewer: Arc<ModelReviewer>,
     current: ModelChoice,
     models: Models,
     filter: String,
@@ -435,7 +435,7 @@ mod tests {
         };
         let settings = ModelSettings {
             project: Project::new(PathBuf::from("/home/researcher/sleep-study")),
-            reviewer: Arc::new(ModelStep::new(&api(&url, None), choice).unwrap()),
+            reviewer: Arc::new(ModelReviewer::new(&api(&url, None), choice).unwrap()),
             api: api(&url, None),
         };
         let mut panel = ModelPanel::open(&settings);
@@ -603,7 +603,7 @@ mod tests {
             model: "qwen3:8b".to_string(),
             effort: "medium".parse().unwrap(),
         };
-        panel.reviewer = Arc::new(ModelStep::new(&testing::api(&url, None), choice).unwrap());
+        panel.reviewer = Arc::new(ModelReviewer::new(&testing::api(&url, None), choice).unwrap());
         for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter] {
             panel.handle_key(key.into());
         }

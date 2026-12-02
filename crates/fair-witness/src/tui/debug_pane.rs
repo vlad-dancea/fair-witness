@@ -756,7 +756,7 @@ mod tests {
 
     use fair_witness_core::model::Effort;
     use fair_witness_core::project::Project;
-    use fair_witness_core::review::ModelStep;
+    use fair_witness_core::review::ModelReviewer;
     use fair_witness_core::session::Session;
     use fair_witness_core::testing::{api, empty_dmp, fake_model, tool_call};
     use jiff::Timestamp;
@@ -1042,9 +1042,7 @@ mod tests {
             .debounce(Duration::from_millis(50))
             .reviewing(
                 empty_dmp(),
-                vec![Arc::new(
-                    ModelStep::new(&api(&endpoint, None), choice).unwrap(),
-                )],
+                Arc::new(ModelReviewer::new(&api(&endpoint, None), choice).unwrap()),
             )
             .logging_to(log.clone())
             .start()
