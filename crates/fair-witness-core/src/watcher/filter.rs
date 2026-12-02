@@ -48,7 +48,7 @@ const BUILT_IN: &[&str] = &[
 
 /// The file that marks a folder as a cache, as the Cache Directory Tagging
 /// Specification (https://bford.info/cachedir/) describes.
-pub const CACHE_TAG: &str = "CACHEDIR.TAG";
+pub(super) const CACHE_TAG: &str = "CACHEDIR.TAG";
 /// A tag only counts when it starts with this, so that a file that happens to
 /// have the name does not hide a folder.
 const CACHE_TAG_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";

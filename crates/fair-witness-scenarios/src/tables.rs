@@ -6,7 +6,7 @@ use crate::report::{Accuracy, Refused, RunOutcome, SetOutcome};
 use crate::run::Mode;
 
 /// Names the run of a scenario. `one_each` says that each scenario ran once.
-pub fn label(outcome: &RunOutcome, mode: Mode, one_each: bool) -> String {
+pub(crate) fn label(outcome: &RunOutcome, mode: Mode, one_each: bool) -> String {
     match mode {
         Mode::Fake if one_each => outcome.name.clone(),
         Mode::Fake => format!("{}, run {}", outcome.name, outcome.repeat),
@@ -21,7 +21,7 @@ pub fn label(outcome: &RunOutcome, mode: Mode, one_each: bool) -> String {
 }
 
 /// Which runs of the fake model passed. `one_each` says that each scenario ran once.
-pub fn passed(outcomes: &[RunOutcome], one_each: bool) -> String {
+pub(crate) fn passed(outcomes: &[RunOutcome], one_each: bool) -> String {
     let labels: Vec<String> = outcomes
         .iter()
         .map(|outcome| label(outcome, Mode::Fake, one_each))
@@ -47,7 +47,7 @@ pub fn passed(outcomes: &[RunOutcome], one_each: bool) -> String {
 
 /// How often each real model and effort gave the expected verdict, overall and for each change
 /// set, and why reviews failed.
-pub fn accuracy(outcomes: &[RunOutcome], accuracy: &[Accuracy]) -> String {
+pub(crate) fn accuracy(outcomes: &[RunOutcome], accuracy: &[Accuracy]) -> String {
     let mut rows = vec![
         [
             "model",
@@ -280,7 +280,7 @@ fn without_numbers(error: &str) -> String {
 }
 
 /// The models and efforts the API refused, with what it said, which did not run.
-pub fn refused(refused: &[Refused]) -> String {
+pub(crate) fn refused(refused: &[Refused]) -> String {
     let mut text = String::new();
     if !refused.is_empty() {
         text.push_str("\nRefused by the API, so not run:\n");
@@ -298,7 +298,7 @@ pub fn refused(refused: &[Refused]) -> String {
 }
 
 /// What went wrong in each run that did not go as expected.
-pub fn problems(outcomes: &[RunOutcome], mode: Mode, one_each: bool) -> String {
+pub(crate) fn problems(outcomes: &[RunOutcome], mode: Mode, one_each: bool) -> String {
     let mut text = String::new();
     for outcome in outcomes.iter().filter(|outcome| !outcome.passed) {
         let _ = writeln!(text, "\n{}:", label(outcome, mode, one_each));

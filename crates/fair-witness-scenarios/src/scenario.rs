@@ -12,13 +12,13 @@ use serde_json::{Value, json};
 use crate::run::Mode;
 
 const FILE: &str = "scenario.toml";
-pub const DMP: &str = "dmp.json";
-pub const SCRIPT: &str = "script.sh";
-pub const FILES: &str = "files";
+pub(crate) const DMP: &str = "dmp.json";
+pub(crate) const SCRIPT: &str = "script.sh";
+pub(crate) const FILES: &str = "files";
 
 /// A DMP, the files a project starts with, a script of what the researcher does and the
 /// verdict expected for each change set the script makes.
-pub struct Scenario {
+pub(crate) struct Scenario {
     pub name: String,
     pub kind: Kind,
     pub dir: PathBuf,
@@ -28,7 +28,7 @@ pub struct Scenario {
 
 /// What a scenario is for, by the folder it is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     /// Changes picked to strain the watcher and the review, however unlikely, which run only
     /// with the fake model.
     EdgeCase,
@@ -37,9 +37,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 2] = [Kind::EdgeCase, Kind::Realistic];
+    pub(crate) const ALL: [Kind; 2] = [Kind::EdgeCase, Kind::Realistic];
 
-    pub fn folder(self) -> &'static str {
+    pub(crate) fn folder(self) -> &'static str {
         match self {
             Kind::EdgeCase => "edge-cases",
             Kind::Realistic => "realistic",
@@ -58,7 +58,7 @@ struct ScenarioFile {
 /// What a change set should hold and the verdict a correct review gives it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Expected {
+pub(crate) struct Expected {
     /// The changes the watcher should report, in any order. Left out, they are not compared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<Change>>,
@@ -83,7 +83,7 @@ pub struct Expected {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ToolCall {
+pub(crate) struct ToolCall {
     pub tool: String,
     #[serde(default = "no_arguments")]
     pub arguments: Value,
@@ -111,7 +111,7 @@ impl Expected {
     /// Whether `verdict` gives the expected answer and, for a contradiction, names one of the
     /// expected fields or a field inside one, such as `dataset[0].distribution[0].format[0]`
     /// for `dataset[0].distribution[0].format`.
-    pub fn accepts(&self, verdict: &Verdict) -> bool {
+    pub(crate) fn accepts(&self, verdict: &Verdict) -> bool {
         if verdict.contradicts != self.contradicts {
             return false;
         }
@@ -163,7 +163,7 @@ fn path_continues(mut rest: &str) -> bool {
 
 /// The folders in each kind's folder of `root` that hold a scenario, edge cases first and then
 /// by name, as absolute paths, since the script runs in another folder.
-pub fn find(root: &Path) -> Result<Vec<(Kind, PathBuf)>> {
+pub(crate) fn find(root: &Path) -> Result<Vec<(Kind, PathBuf)>> {
     let root = root
         .canonicalize()
         .with_context(|| format!("could not find {}", root.display()))?;
@@ -202,7 +202,7 @@ pub fn find(root: &Path) -> Result<Vec<(Kind, PathBuf)>> {
 /// The scenarios in `root` whose names contain one of `names`, or all of them without names,
 /// and only the realistic ones unless the `mode` is fake, since the edge cases measure nothing.
 /// One that cannot be read stops the runner before anything runs.
-pub fn select(root: &Path, names: &[String], mode: Mode) -> Result<Vec<Scenario>> {
+pub(crate) fn select(root: &Path, names: &[String], mode: Mode) -> Result<Vec<Scenario>> {
     let found = find(root)?;
     let mut seen = HashSet::new();
     for (_, dir) in &found {
@@ -263,7 +263,7 @@ pub fn select(root: &Path, names: &[String], mode: Mode) -> Result<Vec<Scenario>
 }
 
 impl Scenario {
-    pub fn load(kind: Kind, dir: &Path) -> Result<Self> {
+    pub(crate) fn load(kind: Kind, dir: &Path) -> Result<Self> {
         let path = dir.join(FILE);
         let text = fs::read_to_string(&path)
             .with_context(|| format!("could not read {}", path.display()))?;
@@ -314,7 +314,7 @@ impl Scenario {
 
     /// What the fake model answers, one reply per request: the tool calls of each set, then
     /// its expected verdict with the first of its fields.
-    pub fn fake_replies(&self) -> Vec<Reply> {
+    pub(crate) fn fake_replies(&self) -> Vec<Reply> {
         let mut replies: Vec<Reply> = Vec::new();
         for set in &self.sets {
             for _ in 0..set.fake_failures {

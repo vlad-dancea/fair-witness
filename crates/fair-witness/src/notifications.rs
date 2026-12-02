@@ -6,7 +6,7 @@ use crate::tui::app::{Update, next_attempt};
 
 /// Shows a desktop notification for a contradiction or a change set whose review failed, and tells
 /// the screen when that fails. `comes_back` says whether a failed set returns at the next start.
-pub fn show(event: &Event, comes_back: bool, updates: &UnboundedSender<Update>) {
+pub(crate) fn show(event: &Event, comes_back: bool, updates: &UnboundedSender<Update>) {
     let Some((summary, body)) = content(event, comes_back) else {
         return;
     };

@@ -20,7 +20,7 @@ const WAITING_LINES: usize = 1_000;
 const READ_WITHIN: Duration = Duration::from_secs(30);
 
 /// Writes the login's notices to stderr, keeping stdout for events.
-pub struct ErrorOutput;
+pub(crate) struct ErrorOutput;
 
 impl Notices for ErrorOutput {
     fn notice(&self, message: &str) {
@@ -29,7 +29,7 @@ impl Notices for ErrorOutput {
 }
 
 /// Resolves when stdin closes, on Ctrl+C or on SIGTERM.
-pub fn stop_requested() -> Result<impl Future<Output = ()>> {
+pub(crate) fn stop_requested() -> Result<impl Future<Output = ()>> {
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let interrupted = tokio::signal::ctrl_c();
@@ -50,7 +50,7 @@ pub fn stop_requested() -> Result<impl Future<Output = ()>> {
 
 /// Prints each event with its time as a line of JSON on stdout, as the log holds it, until
 /// `stopped` resolves.
-pub async fn print(start: Start, stopped: impl Future<Output = ()>) -> Result<()> {
+pub(crate) async fn print(start: Start, stopped: impl Future<Output = ()>) -> Result<()> {
     let Start {
         project,
         records,

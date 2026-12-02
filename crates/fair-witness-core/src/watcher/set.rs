@@ -9,13 +9,13 @@ use super::Change;
 
 /// A folder that never stays quiet for the debounce, such as during a long copy, still gets a
 /// change set once its first change is this many debounces old.
-pub const LONGEST_SET: u32 = 30;
+pub(super) const LONGEST_SET: u32 = 30;
 /// How often per debounce the watcher polls the files of a held set for writes.
-pub const POLLS_PER_DEBOUNCE: u32 = 4;
+pub(super) const POLLS_PER_DEBOUNCE: u32 = 4;
 
 /// Changes found together, with when the first and the last of the events behind them happened.
 /// The watcher holds them with the set that they join or begin.
-pub struct Batch {
+pub(super) struct Batch {
     pub changes: Vec<Change>,
     pub first: Instant,
     pub last: Instant,
@@ -23,7 +23,7 @@ pub struct Batch {
 
 /// Changes held back until no more can join them, with when the first and the last of the
 /// events behind them happened.
-pub struct Held {
+pub(super) struct Held {
     pub changes: Vec<Change>,
     pub first: Instant,
     last: Instant,
@@ -37,7 +37,7 @@ pub struct Held {
 }
 
 impl Held {
-    pub fn new(batch: Batch, next_poll: Instant) -> Self {
+    pub(super) fn new(batch: Batch, next_poll: Instant) -> Self {
         let mut paths = BTreeSet::new();
         for change in &batch.changes {
             follow(&mut paths, change);
@@ -54,11 +54,11 @@ impl Held {
 
     /// Whether changes from events that began at `first` join the set, which they do unless the
     /// folder was quiet for `debounce` before them or the set has grown for its longest.
-    pub fn takes(&self, first: Instant, debounce: Duration) -> bool {
+    pub(super) fn takes(&self, first: Instant, debounce: Duration) -> bool {
         first <= self.last + debounce && first < self.first + debounce * LONGEST_SET
     }
 
-    pub fn add(&mut self, batch: Batch) {
+    pub(super) fn add(&mut self, batch: Batch) {
         // The debouncer drops a write after a create only while it still holds the create, so
         // a file written again comes in a later batch.
         for change in &batch.changes {
@@ -76,7 +76,12 @@ impl Held {
     /// a write that bridged the pause can be hidden behind a later one by then, so that much later
     /// still counts. Only files the watcher still knows count, so not those in a folder tagged as a
     /// cache since, and only when `Seen::written_since` says they were written.
-    pub fn note_writes(&mut self, root: &Path, known: &BTreeSet<PathBuf>, debounce: Duration) {
+    pub(super) fn note_writes(
+        &mut self,
+        root: &Path,
+        known: &BTreeSet<PathBuf>,
+        debounce: Duration,
+    ) {
         let mut files: BTreeSet<&PathBuf> = BTreeSet::new();
         for path in &self.paths {
             let path = root.join(path);
@@ -107,7 +112,7 @@ impl Held {
     }
 
     /// When the debouncer has handed on every event that could still join the set.
-    pub fn completes_at(&self, debounce: Duration) -> Instant {
+    pub(super) fn completes_at(&self, debounce: Duration) -> Instant {
         let end = (self.last + debounce).min(self.first + debounce * LONGEST_SET);
         // It hands on an event once the event is a debounce old and checks for such events
         // every quarter debounce, so this leaves a quarter to spare for a late check.
@@ -117,7 +122,7 @@ impl Held {
 
 /// Adds `new` to the changes of a set, leaving out a `changed` for a file the set already has as
 /// created or changed, because the model would read it as one more change.
-pub fn extend_set(set: &mut Vec<Change>, new: impl IntoIterator<Item = Change>) {
+pub(super) fn extend_set(set: &mut Vec<Change>, new: impl IntoIterator<Item = Change>) {
     let mut written = BTreeSet::new();
     // Going through the set again keeps all of it, because a `changed` left out never changes
     // `written`.
@@ -166,7 +171,7 @@ fn follow(paths: &mut BTreeSet<PathBuf>, change: &Change) {
 
 /// Removes `root` and the paths under it from `paths` and gives them back, in a time that grows
 /// with how many there are, not with all of `paths`.
-pub fn take_under(paths: &mut BTreeSet<PathBuf>, root: &Path) -> Vec<PathBuf> {
+pub(super) fn take_under(paths: &mut BTreeSet<PathBuf>, root: &Path) -> Vec<PathBuf> {
     let under: Vec<PathBuf> = paths
         .range::<Path, _>((Bound::Included(root), Bound::Unbounded))
         .take_while(|path| path.starts_with(root))
@@ -180,7 +185,7 @@ pub fn take_under(paths: &mut BTreeSet<PathBuf>, root: &Path) -> Vec<PathBuf> {
 
 /// When the file at `path` was last written, as an instant, or none for a folder, a path that is
 /// gone or a time ahead of the clock, which says nothing about when the file was written.
-pub fn written_at(path: &Path) -> Option<Instant> {
+pub(super) fn written_at(path: &Path) -> Option<Instant> {
     file_written(path).map(|(at, _)| at)
 }
 

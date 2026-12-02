@@ -10,7 +10,7 @@ const DEFAULT_URL: &str = "https://damap.it.tuwien.ac.at";
 /// Logs `project` in to the DAMAP at `url`, or the one asked for, offering the DAMAP and login
 /// of the project `around` it. Gives back the settings for `setup` to save once it has them all:
 /// those `project` has, for that DAMAP, and with its DMP only if it is the same DAMAP.
-pub async fn setup(
+pub(crate) async fn setup(
     around: Option<&Project>,
     project: &Project,
     url: Option<String>,
