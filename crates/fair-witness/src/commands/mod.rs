@@ -10,6 +10,8 @@ use fair_witness_core::project::Project;
 
 use crate::setup::model;
 
+pub(crate) use run::{Reviewing, Start};
+
 #[derive(Parser)]
 #[command(
     version,
@@ -80,6 +82,10 @@ impl From<anyhow::Error> for Failure {
 
 pub async fn run() -> Result<(), Failure> {
     let command = Cli::parse().command;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place the working directory is read, once at startup"
+    )]
     let here = env::current_dir()
         .context("could not determine the current directory")
         .map_err(Failure::NotStarted)?;

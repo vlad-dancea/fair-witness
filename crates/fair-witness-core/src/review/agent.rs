@@ -14,13 +14,12 @@ use tokio::sync::Notify;
 
 use super::prompt::{self, SYSTEM_PROMPT};
 use super::provider::{
-    asks_to_allow_effort, blip, openai_compatible, refused, timed_out, why_failed,
+    Api, asks_to_allow_effort, blip, openai_compatible, refused, timed_out, why_failed,
 };
-use super::steps::{Input, Refused, Step, StepFuture, StepOutcome};
+use super::reviewer::{Input, Refused, ReviewFuture, Reviewer};
 use super::tools::Tools;
 use super::{Trace, Verdict};
 use crate::model::{Effort, ModelChoice};
-use crate::project::AiConfig;
 use crate::secret;
 
 const MAX_TURNS: usize = 12;
@@ -51,7 +50,7 @@ const CHECK_MESSAGE: &str = "Nothing changed. This request only checks that the 
 /// gateway may answer with a whole web page.
 const MAX_ANSWER: usize = 1_000;
 
-pub struct ModelStep {
+pub struct ModelReviewer {
     client: Client,
     choice: Mutex<ModelChoice>,
     choice_changed: Arc<Notify>,
@@ -79,24 +78,24 @@ pub enum ChoiceCheck {
     Unknown(String),
 }
 
-impl ModelStep {
-    pub fn new(config: &AiConfig, api_key: Option<String>) -> Result<Self> {
-        Self::with_timeouts(config, api_key, REQUEST_TIMEOUT, REVIEW_TIMEOUT)
+impl ModelReviewer {
+    pub fn new(api: &Api, choice: ModelChoice) -> Result<Self> {
+        Self::with_timeouts(api, choice, REQUEST_TIMEOUT, REVIEW_TIMEOUT)
     }
 
-    /// A model step that gives up on a request after `request` and on a review after `review`.
+    /// A model reviewer that gives up on a request after `request` and on a review after `review`.
     pub(crate) fn with_timeouts(
-        config: &AiConfig,
-        api_key: Option<String>,
+        api: &Api,
+        choice: ModelChoice,
         request: Duration,
         review: Duration,
     ) -> Result<Self> {
         Ok(Self {
-            client: openai_compatible(&config.url, api_key.clone(), request)?,
-            choice: Mutex::new(config.choice.clone()),
+            client: openai_compatible(api, request)?,
+            choice: Mutex::new(choice),
             choice_changed: Arc::default(),
             allowing_effort: Mutex::default(),
-            api_key,
+            api_key: api.key().map(str::to_string),
             request_timeout: request,
             review_timeout: review,
         })
@@ -120,23 +119,6 @@ impl ModelStep {
         self.choice_changed.clone()
     }
 
-    pub async fn run(&self, input: &Input<'_>, trace: &(dyn Fn(Trace) + Sync)) -> Result<Verdict> {
-        let choice = self.choice();
-        let reviewed = self.converse(input, &choice, trace);
-        match tokio::time::timeout(self.review_timeout, reviewed).await {
-            Ok(reviewed) => reviewed,
-            Err(_) => {
-                let why = format!(
-                    "the model {} gave no verdict within {}",
-                    choice.model,
-                    spoken(self.review_timeout)
-                );
-                trace(Trace::Failed(why.clone()));
-                Err(anyhow!(why))
-            }
-        }
-    }
-
     /// Talks with the model about the changes until it hands in a verdict.
     async fn converse(
         &self,
@@ -149,8 +131,7 @@ impl ModelStep {
         // it would keep the review's timeout from firing.
         let (root, changes) = (input.root.to_path_buf(), input.changes.to_vec());
         let gone = tokio::task::spawn_blocking(move || prompt::gone(&root, &changes)).await?;
-        let about_changes =
-            prompt::about_changes(input.changes, input.since_last_run, &gone, input.found);
+        let about_changes = prompt::about_changes(input.changes, input.since_last_run, &gone);
         let lines = input
             .changes
             .iter()
@@ -416,13 +397,28 @@ impl ModelStep {
     }
 }
 
-impl Step for ModelStep {
-    fn decide<'a>(
+impl Reviewer for ModelReviewer {
+    fn review<'a>(
         &'a self,
         input: &'a Input<'a>,
         trace: &'a (dyn Fn(Trace) + Sync),
-    ) -> StepFuture<'a> {
-        Box::pin(async move { Ok(StepOutcome::Decided(self.run(input, trace).await?)) })
+    ) -> ReviewFuture<'a> {
+        Box::pin(async move {
+            let choice = self.choice();
+            let reviewed = self.converse(input, &choice, trace);
+            match tokio::time::timeout(self.review_timeout, reviewed).await {
+                Ok(reviewed) => reviewed,
+                Err(_) => {
+                    let why = format!(
+                        "the model {} gave no verdict within {}",
+                        choice.model,
+                        spoken(self.review_timeout)
+                    );
+                    trace(Trace::Failed(why.clone()));
+                    Err(anyhow!(why))
+                }
+            }
+        })
     }
 }
 
@@ -515,8 +511,9 @@ mod tests {
 
     use super::*;
     use crate::testing::{
-        EFFORT_NOT_ALLOWED, EFFORT_REFUSED, Reply, asking_to_wait, bad_request, cut_off, failure,
-        fake_model, hang_up, no_answer, one_token, page, redirect, too_many_requests, tool_call,
+        EFFORT_NOT_ALLOWED, EFFORT_REFUSED, Reply, api, asking_to_wait, bad_request, cut_off,
+        failure, fake_model, hang_up, no_answer, one_token, page, redirect, too_many_requests,
+        tool_call,
     };
     use crate::watcher::{Change, Filter};
 
@@ -528,20 +525,16 @@ mod tests {
             dmp,
             changes,
             since_last_run: false,
-            found: &[],
         }
     }
 
-    fn reviewer(url: String) -> ModelStep {
-        ModelStep::new(
-            &AiConfig {
-                url,
-                choice: ModelChoice {
-                    model: "test".to_string(),
-                    effort: "low".parse().unwrap(),
-                },
+    fn reviewer(url: String) -> ModelReviewer {
+        ModelReviewer::new(
+            &api(&url, Some("sk-test")),
+            ModelChoice {
+                model: "test".to_string(),
+                effort: "low".parse().unwrap(),
             },
-            Some("sk-test".to_string()),
         )
         .unwrap()
     }
@@ -566,7 +559,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let verdict = reviewer
-            .run(
+            .review(
                 &input(
                     root.path(),
                     r#"{"dmp": {"dataset": [{"personal_data": "no"}]}}"#,
@@ -643,19 +636,16 @@ mod tests {
         let mut bodies = Vec::new();
         for effort in ["default", "ultra"] {
             let (url, server) = fake_model(vec![verdict()]);
-            let reviewer = ModelStep::new(
-                &AiConfig {
-                    url,
-                    choice: ModelChoice {
-                        model: "qwen3-max".to_string(),
-                        effort: effort.parse().unwrap(),
-                    },
+            let reviewer = ModelReviewer::new(
+                &api(&url, None),
+                ModelChoice {
+                    model: "qwen3-max".to_string(),
+                    effort: effort.parse().unwrap(),
                 },
-                None,
             )
             .unwrap();
             reviewer
-                .run(&input(root.path(), "{}", &[]), &|_| {})
+                .review(&input(root.path(), "{}", &[]), &|_| {})
                 .await
                 .unwrap();
             let mut body = server.join().unwrap().remove(0).1;
@@ -678,20 +668,17 @@ mod tests {
     async fn sends_newer_gpt_models_only_the_fields_any_compatible_api_takes() {
         let root = tempfile::tempdir().unwrap();
         let (url, server) = fake_model(vec![verdict()]);
-        let reviewer = ModelStep::new(
-            &AiConfig {
-                url,
-                choice: ModelChoice {
-                    model: "gpt-5.6".to_string(),
-                    effort: Effort::default(),
-                },
+        let reviewer = ModelReviewer::new(
+            &api(&url, None),
+            ModelChoice {
+                model: "gpt-5.6".to_string(),
+                effort: Effort::default(),
             },
-            None,
         )
         .unwrap();
 
         reviewer
-            .run(&input(root.path(), "{}", &[]), &|_| {})
+            .review(&input(root.path(), "{}", &[]), &|_| {})
             .await
             .unwrap();
 
@@ -725,7 +712,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         reviewer(endpoint)
-            .run(
+            .review(
                 &input(root.path(), "{}", &[Change::Created("log.txt".into())]),
                 &|trace| traces.lock().unwrap().push(trace),
             )
@@ -777,7 +764,7 @@ mod tests {
             .collect();
 
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &changes), &|_| {})
+            .review(&input(root.path(), "{}", &changes), &|_| {})
             .await
             .unwrap();
 
@@ -813,7 +800,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &changes), &|trace| {
+            .review(&input(root.path(), "{}", &changes), &|trace| {
                 traces.lock().unwrap().push(trace);
             })
             .await
@@ -862,7 +849,7 @@ mod tests {
         let traces = Mutex::new(Vec::new());
         let asked = Instant::now();
         let verdict = reviewer(endpoint)
-            .run(
+            .review(
                 &input(root.path(), "{}", &[Change::Created("log.txt".into())]),
                 &|trace| traces.lock().unwrap().push(trace),
             )
@@ -900,16 +887,13 @@ mod tests {
     }
 
     /// A reviewer that gives up on a request after `request` and on a review after `review`.
-    fn timed_reviewer(url: String, request: Duration, review: Duration) -> ModelStep {
-        ModelStep::with_timeouts(
-            &AiConfig {
-                url,
-                choice: ModelChoice {
-                    model: "test".to_string(),
-                    effort: Effort::default(),
-                },
+    fn timed_reviewer(url: String, request: Duration, review: Duration) -> ModelReviewer {
+        ModelReviewer::with_timeouts(
+            &api(&url, None),
+            ModelChoice {
+                model: "test".to_string(),
+                effort: Effort::default(),
             },
-            None,
             request,
             review,
         )
@@ -980,7 +964,7 @@ mod tests {
                     let (url, server) = fake_model(vec![reply, verdict().into()]);
                     let traces = Mutex::new(Vec::new());
                     let verdict = timed_reviewer(url, Duration::from_secs(1), REVIEW_TIMEOUT)
-                        .run(&input(&root, "{}", &[]), &|trace| {
+                        .review(&input(&root, "{}", &[]), &|trace| {
                             traces.lock().unwrap().push(trace);
                         })
                         .await
@@ -1029,7 +1013,7 @@ mod tests {
         let traces = Mutex::new(Vec::new());
         let asked = Instant::now();
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace);
             })
             .await
@@ -1068,7 +1052,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace);
             })
             .await
@@ -1113,7 +1097,7 @@ mod tests {
             let (endpoint, server) = fake_model(vec![failure(status, message)]);
             let traces = Mutex::new(Vec::new());
             let e = reviewer(endpoint)
-                .run(&input(root.path(), "{}", &[]), &|trace| {
+                .review(&input(root.path(), "{}", &[]), &|trace| {
                     traces.lock().unwrap().push(trace);
                 })
                 .await
@@ -1139,22 +1123,19 @@ mod tests {
         let (endpoint, server) = fake_model(redirects);
         let endless = reviewer(endpoint);
         // No key can go in a header with a line break, so the request is never sent.
-        let unsendable = ModelStep::new(
-            &AiConfig {
-                url: "http://127.0.0.1:9/v1".to_string(),
-                choice: ModelChoice {
-                    model: "test".to_string(),
-                    effort: Effort::default(),
-                },
+        let unsendable = ModelReviewer::new(
+            &api("http://127.0.0.1:9/v1", Some("sk-test\n")),
+            ModelChoice {
+                model: "test".to_string(),
+                effort: Effort::default(),
             },
-            Some("sk-test\n".to_string()),
         )
         .unwrap();
 
         for reviewer in [endless, unsendable] {
             let traces = Mutex::new(Vec::new());
             let e = reviewer
-                .run(&input(root.path(), "{}", &[]), &|trace| {
+                .review(&input(root.path(), "{}", &[]), &|trace| {
                     traces.lock().unwrap().push(trace);
                 })
                 .await
@@ -1188,7 +1169,7 @@ mod tests {
             let (endpoint, server) = fake_model(replies);
             let traces = Mutex::new(Vec::new());
             let e = reviewer(endpoint)
-                .run(&input(root.path(), "{}", &[]), &|trace| {
+                .review(&input(root.path(), "{}", &[]), &|trace| {
                     traces.lock().unwrap().push(trace);
                 })
                 .await
@@ -1225,7 +1206,7 @@ mod tests {
         let traces = Mutex::new(Vec::new());
         let asked = Instant::now();
         let e = reviewer
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace);
             })
             .await
@@ -1263,13 +1244,13 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let verdict = reviewer
-            .run(&input(root.path(), "{}", &changes), &|trace| {
+            .review(&input(root.path(), "{}", &changes), &|trace| {
                 traces.lock().unwrap().push(trace)
             })
             .await
             .unwrap();
         reviewer
-            .run(&input(root.path(), "{}", &changes), &|_| {})
+            .review(&input(root.path(), "{}", &changes), &|_| {})
             .await
             .unwrap();
         reviewer.set_choice(ModelChoice {
@@ -1277,7 +1258,7 @@ mod tests {
             effort: "low".parse().unwrap(),
         });
         reviewer
-            .run(&input(root.path(), "{}", &changes), &|_| {})
+            .review(&input(root.path(), "{}", &changes), &|_| {})
             .await
             .unwrap();
         reviewer.set_choice(ModelChoice {
@@ -1285,7 +1266,7 @@ mod tests {
             effort: Effort::default(),
         });
         reviewer
-            .run(&input(root.path(), "{}", &changes), &|_| {})
+            .review(&input(root.path(), "{}", &changes), &|_| {})
             .await
             .unwrap();
 
@@ -1354,7 +1335,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let e = reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace)
             })
             .await
@@ -1383,7 +1364,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let e = reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace)
             })
             .await
@@ -1429,7 +1410,7 @@ mod tests {
             let (endpoint, server) = fake_model(vec![reply]);
 
             let e = reviewer(endpoint)
-                .run(&input(root.path(), "{}", &[]), &|_| {})
+                .review(&input(root.path(), "{}", &[]), &|_| {})
                 .await
                 .unwrap_err();
 
@@ -1464,7 +1445,7 @@ mod tests {
             let (endpoint, server) = fake_model(replies);
             let traces = Mutex::new(Vec::new());
             let e = reviewer(endpoint)
-                .run(
+                .review(
                     &input(
                         root.path(),
                         r#"{"dmp": {"title": "Consent study"}}"#,
@@ -1503,7 +1484,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let verdict = reviewer(endpoint)
-            .run(
+            .review(
                 &input(root.path(), "{}", &[Change::Created("data/a.csv".into())]),
                 &|trace| traces.lock().unwrap().push(trace),
             )
@@ -1548,7 +1529,7 @@ mod tests {
 
             let traces = Mutex::new(Vec::new());
             let e = reviewer
-                .run(&input(root.path(), "{}", &[]), &|trace| {
+                .review(&input(root.path(), "{}", &[]), &|trace| {
                     traces.lock().unwrap().push(trace);
                 })
                 .await
@@ -1578,7 +1559,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace)
             })
             .await

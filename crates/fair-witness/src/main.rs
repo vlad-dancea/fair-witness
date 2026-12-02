@@ -1,5 +1,6 @@
 mod commands;
 mod diagnostics;
+mod headless;
 mod notifications;
 mod settings;
 mod setup;

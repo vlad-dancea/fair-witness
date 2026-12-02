@@ -5,19 +5,19 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::project::AiConfig;
-use fair_witness_core::review::{ChoiceCheck, ModelStep};
+use fair_witness_core::review::{Api, ChoiceCheck, ModelReviewer};
 use fair_witness_core::secret::hide;
 use fair_witness_core::session::{Event, Record};
 use fair_witness_core::testing::fake_model;
 use fair_witness_core::watcher;
 
+use crate::interrupt;
 use crate::report::Refused;
 use crate::scenario::{DMP, FILES, Kind, SCRIPT, Scenario};
 
@@ -43,16 +43,13 @@ const WAIT: &str = "::fair-witness-scenarios::wait_for_verdict::";
 /// Starts the line that gives the script's exit code once it has ended.
 const ENDED: &str = "::fair-witness-scenarios::ended::";
 
-/// The process groups of the scripts that are running, or none once the runner is stopping.
-static GROUPS: Mutex<Option<Vec<u32>>> = Mutex::new(Some(Vec::new()));
-
 /// How to run fair-witness for every scenario.
 pub struct Settings {
     pub binary: PathBuf,
     /// For the edge cases. Realistic scenarios run at fair-witness's own.
     pub debounce: Duration,
-    /// The key for the API of the real models, which only the checks and fair-witness get.
-    pub api_key: Option<String>,
+    /// The API of the real models.
+    pub api: Api,
 }
 
 /// The model that reviews the change sets of a run.
@@ -65,7 +62,22 @@ pub enum Model {
     Real(AiConfig),
 }
 
+/// Whether the runner reviews with the fake model, whose verdicts are the scenario's own, or
+/// with real models, whose verdicts it measures. One runner has one mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Fake,
+    Real,
+}
+
 impl Model {
+    pub fn mode(&self) -> Mode {
+        match self {
+            Model::Fake => Mode::Fake,
+            Model::Real(_) => Mode::Real,
+        }
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Model::Fake => "fake",
@@ -123,9 +135,9 @@ pub fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
         .enable_all()
         .build()
         .context("could not start checking the models")?;
-    let key = settings.api_key.as_deref();
+    let key = settings.api.key();
     // One reviewer for each API, which remembers the models it asked to allow an effort for.
-    let mut reviewers: HashMap<&str, ModelStep> = HashMap::new();
+    let mut reviewers: HashMap<&str, ModelReviewer> = HashMap::new();
     let mut refused = Vec::new();
     for model in models {
         let Model::Real(ai) = model else {
@@ -133,7 +145,9 @@ pub fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
         };
         let reviewer = match reviewers.entry(&ai.url) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(ModelStep::new(ai, settings.api_key.clone())?),
+            Entry::Vacant(entry) => {
+                entry.insert(ModelReviewer::new(&settings.api, ai.choice.clone())?)
+            }
         };
         let ModelChoice {
             model: name,
@@ -194,7 +208,7 @@ fn run_into(
     let mut witness = Process::start(
         "fair-witness",
         &mut witness_command(scenario, folder.path(), &url, model, settings),
-        settings.api_key.clone(),
+        settings.api.key().map(str::to_string),
     )
     .with_context(|| format!("could not start {}", settings.binary.display()))?;
     witness.until_watching()?;
@@ -275,10 +289,10 @@ fn witness_command(
             "--debounce-ms={}",
             settings.debounce_for(scenario).as_millis()
         ));
-    if *model == Model::Fake {
+    if model.mode() == Mode::Fake {
         command.arg(format!("--retry-wait-ms={}", FAKE_RETRY_WAIT.as_millis()));
     }
-    match (model, &settings.api_key) {
+    match (model, settings.api.key()) {
         (Model::Real(_), Some(key)) => command.env(API_KEY, key),
         // A key meant for a real model must not go to the fake one.
         _ => command.env_remove(API_KEY),
@@ -330,31 +344,6 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Stops every script that is running, with what it started, and any script that would start
-/// later, for a runner that is being stopped.
-pub fn stop_scripts() {
-    let groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner).take();
-    for group in groups.into_iter().flatten() {
-        kill_group(group);
-    }
-}
-
-/// Whether `stop_scripts` has run, so that a run that ends from here on may have been cut short.
-pub fn stopping() -> bool {
-    GROUPS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_none()
-}
-
-/// Kills the process group `group` and everything in it.
-fn kill_group(group: u32) {
-    let _ = Command::new("kill")
-        .args(["-s", "KILL", "--", &format!("-{group}")])
-        .stderr(Stdio::null())
-        .status();
-}
-
 /// A child process whose output is read line by line. It is killed when dropped, so a scenario
 /// that goes wrong leaves nothing running.
 struct Process {
@@ -392,22 +381,18 @@ impl Process {
     }
 
     /// Starts `command` in a process group of its own, so that `stop_group` stops what it starts
-    /// in the background too. Ctrl+C in the terminal does not reach the group, so `stop_scripts`
-    /// stops it instead.
+    /// in the background too. Ctrl+C in the terminal does not reach the group, so the `interrupt`
+    /// module stops it instead.
     fn start_group(name: &'static str, command: &mut Command) -> Result<Self> {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
-        // Held while starting, so that `stop_scripts` cannot miss the new group.
-        let mut groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(groups) = groups.as_mut() else {
-            bail!("the runner is stopping");
-        };
-        let mut process = Self::start(name, command, None)?;
-        // The leader's process id is the id of its group.
-        let group = process.child.id();
-        groups.push(group);
-        process.group = Some(group);
-        Ok(process)
+        interrupt::start_script(|| {
+            let mut process = Self::start(name, command, None)?;
+            // The leader's process id is the id of its group.
+            let group = process.child.id();
+            process.group = Some(group);
+            Ok((process, group))
+        })
     }
 
     /// Kills the process group, if the process leads one. It must not have been reaped yet.
@@ -415,12 +400,7 @@ impl Process {
         let Some(group) = self.group.take() else {
             return;
         };
-        // Killed while the lock is held, so that a `stop_scripts` in between cannot miss it.
-        let mut groups = GROUPS.lock().unwrap_or_else(PoisonError::into_inner);
-        kill_group(group);
-        if let Some(groups) = groups.as_mut() {
-            groups.retain(|running| *running != group);
-        }
+        interrupt::kill_script(group);
     }
 
     /// Waits for fair-witness to say that it watches the folder, which it does once its
@@ -624,7 +604,7 @@ fn left(deadline: Instant) -> Duration {
 mod tests {
     use std::io::Cursor;
 
-    use fair_witness_core::testing::{EFFORT_REFUSED, bad_request, one_token};
+    use fair_witness_core::testing::{EFFORT_REFUSED, api, bad_request, one_token};
 
     use super::*;
 
@@ -761,7 +741,7 @@ mod tests {
         let settings = Settings {
             binary: PathBuf::from("fair-witness"),
             debounce: Duration::from_millis(500),
-            api_key: Some("sk-secret".to_string()),
+            api: api("https://api.example.org/v1", Some("sk-secret")),
         };
         let real = Model::Real(AiConfig {
             url: "https://api.example.org/v1".to_string(),
@@ -837,7 +817,7 @@ mod tests {
         let settings = Settings {
             binary: PathBuf::from("fair-witness"),
             debounce: Duration::from_millis(500),
-            api_key: Some("sk-secret".to_string()),
+            api: api(&url, Some("sk-secret")),
         };
 
         let refused = check(
