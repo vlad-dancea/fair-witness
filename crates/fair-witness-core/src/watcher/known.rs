@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use notify_debouncer_full::DebouncedEvent;
-use notify_debouncer_full::notify::EventKind;
-use notify_debouncer_full::notify::event::{ModifyKind, RenameMode};
+use notify_debouncer_full::notify::event::RenameMode;
 
+use super::effect::{Effect, arrived_at};
 use super::filter::CACHE_TAG;
 use super::set::{Held, LOOKS, extend_set, take_under, written_at};
 use super::{Change, Filter, missing, walk};
@@ -107,13 +107,13 @@ impl Known {
 
     fn apply(&mut self, event: &DebouncedEvent, changes: &mut Vec<Change>) {
         let paths = &event.paths;
-        match event.kind {
-            EventKind::Create(_) => paths.iter().for_each(|path| self.arrive(path, changes)),
-            EventKind::Remove(_) => paths.iter().for_each(|path| self.forget(path, changes)),
-            EventKind::Modify(ModifyKind::Name(RenameMode::Both)) if paths.len() == 2 => {
+        match Effect::of(&event.kind) {
+            Effect::Create => paths.iter().for_each(|path| self.arrive(path, changes)),
+            Effect::Remove => paths.iter().for_each(|path| self.forget(path, changes)),
+            Effect::Rename(RenameMode::Both) if paths.len() == 2 => {
                 self.rename(&paths[0], &paths[1], event.time, changes)
             }
-            EventKind::Modify(ModifyKind::Name(_)) => {
+            Effect::Rename(_) => {
                 for path in paths {
                     if fs::symlink_metadata(path).is_ok() {
                         self.arrive(path, changes);
@@ -122,8 +122,8 @@ impl Known {
                     }
                 }
             }
-            EventKind::Modify(ModifyKind::Metadata(_)) => {}
-            EventKind::Modify(_) => {
+            Effect::Metadata | Effect::Other => {}
+            Effect::Write | Effect::Unclassified => {
                 for path in paths {
                     if !self.paths.contains(path) {
                         self.discover(path, changes);
@@ -136,7 +136,6 @@ impl Known {
                     }
                 }
             }
-            _ => {}
         }
     }
 
@@ -232,8 +231,8 @@ impl Known {
     /// event itself reports nothing, as a write to a path that is gone by now. A missing path is
     /// settled by an event that creates, removes or renames it.
     fn settle_by(&mut self, event: &DebouncedEvent, changes: &mut Vec<Change>) {
-        let renames = matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
-        let moves = renames || event.kind.is_create() || event.kind.is_remove();
+        let effect = Effect::of(&event.kind);
+        let renames = matches!(effect, Effect::Rename(_));
         for (index, path) in event.paths.iter().enumerate() {
             let Some(doubt) = self.doubts.get(path) else {
                 continue;
@@ -243,7 +242,7 @@ impl Known {
                 if !swapped {
                     changes.push(Change::Changed(path.clone()));
                 }
-            } else if !moves {
+            } else if !effect.moves() {
                 continue;
             }
             self.doubts.remove(path);
@@ -303,16 +302,7 @@ impl Known {
         // every read would cause another.
         let tagged: Vec<&Path> = events
             .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind,
-                    EventKind::Create(_)
-                        | EventKind::Remove(_)
-                        | EventKind::Modify(
-                            ModifyKind::Any | ModifyKind::Data(_) | ModifyKind::Name(_)
-                        )
-                )
-            })
+            .filter(|event| Effect::of(&event.kind).writes_tag())
             .flat_map(|event| &event.paths)
             .filter(|path| path.file_name() == Some(OsStr::new(CACHE_TAG)))
             .filter_map(|path| path.parent())
@@ -344,7 +334,7 @@ impl Known {
             if replaced {
                 continue;
             }
-            if can_change(&event.kind) {
+            if Effect::of(&event.kind).can_change() {
                 self.settle_by(event, &mut changes);
             }
             self.apply(event, &mut changes);
@@ -362,11 +352,7 @@ impl Known {
         // batch would take long in a large one.
         let touched: BTreeSet<&Path> = events
             .iter()
-            .filter(|event| {
-                event.kind.is_create()
-                    || event.kind.is_remove()
-                    || matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)))
-            })
+            .filter(|event| Effect::of(&event.kind).moves())
             .flat_map(|event| &event.paths)
             .filter_map(|path| path.parent())
             .filter(|folder| *folder == self.root || self.paths.contains(*folder))
@@ -493,26 +479,11 @@ fn children(paths: &BTreeSet<PathBuf>, folder: &Path) -> Vec<PathBuf> {
     children
 }
 
-/// Where a create or a rename put a file or a folder.
-pub(super) fn arrived_at(event: &DebouncedEvent) -> Option<PathBuf> {
-    match event.kind {
-        EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {
-            event.paths.first().cloned()
-        }
-        EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => event.paths.get(1).cloned(),
-        _ => None,
-    }
-}
-
-/// Whether `Known::apply` can make a change of an event of this kind, which it cannot
-/// of a read or of a change to a file's metadata.
-pub(super) fn can_change(kind: &EventKind) -> bool {
-    !matches!(kind, EventKind::Modify(ModifyKind::Metadata(_)))
-        && (kind.is_create() || kind.is_remove() || kind.is_modify())
-}
-
 #[cfg(test)]
 mod tests {
+    use notify_debouncer_full::notify::EventKind;
+    use notify_debouncer_full::notify::event::ModifyKind;
+
     use super::super::fixtures::{CARGO_TAG, DEBOUNCE, write};
     use super::*;
 

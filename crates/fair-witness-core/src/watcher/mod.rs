@@ -1,4 +1,5 @@
 mod change;
+mod effect;
 mod filter;
 #[cfg(test)]
 mod fixtures;
@@ -15,16 +16,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use notify_debouncer_full::file_id::{self, FileId};
-use notify_debouncer_full::notify::event::ModifyKind;
-use notify_debouncer_full::notify::{
-    self, EventKind, RecommendedWatcher, Watcher as _, WatcherKind,
-};
+use notify_debouncer_full::notify::{self, RecommendedWatcher, Watcher as _, WatcherKind};
 use notify_debouncer_full::{DebouncedEvent, Debouncer, RecommendedCache};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 pub use change::{Change, Kind};
+use effect::{Effect, arrived_at};
 pub use filter::Filter;
-use known::{Known, arrived_at, can_change};
+use known::Known;
 use os::{Batch, explain, not_started, start, unwatched};
 use set::{Held, LOOKS, extend_set};
 pub use summary::{Listed, summarize};
@@ -194,12 +193,10 @@ impl FolderWatcher {
     /// longer where the later events name it, or another one is. A folder that cannot be looked
     /// at, as when a folder above it is closed to the user for a while, is still there.
     fn gone(&self, events: &[DebouncedEvent]) -> bool {
-        let moved_or_removed = |kind: &EventKind| {
-            kind.is_remove() || matches!(kind, EventKind::Modify(ModifyKind::Name(_)))
-        };
-        let on_root = events
-            .iter()
-            .any(|event| moved_or_removed(&event.kind) && event.paths.contains(&self.root));
+        let on_root = events.iter().any(|event| {
+            matches!(Effect::of(&event.kind), Effect::Remove | Effect::Rename(_))
+                && event.paths.contains(&self.root)
+        });
         on_root
             || match file_id::get_file_id(&self.root) {
                 Ok(id) => id != self.root_id,
@@ -299,7 +296,7 @@ impl FolderWatcher {
         // no set open. The events that were dropped made changes, though.
         let times = events
             .iter()
-            .filter(|event| can_change(&event.kind) || event.need_rescan())
+            .filter(|event| Effect::of(&event.kind).can_change() || event.need_rescan())
             .map(|event| event.time);
         let (Some(mut first), Some(last)) = (times.clone().min(), times.max()) else {
             return None;
@@ -400,8 +397,8 @@ mod tests {
     use std::process::Command;
     use std::time::SystemTime;
 
-    use notify_debouncer_full::notify::RecursiveMode;
-    use notify_debouncer_full::notify::event::RenameMode;
+    use notify_debouncer_full::notify::event::{ModifyKind, RenameMode};
+    use notify_debouncer_full::notify::{EventKind, RecursiveMode};
 
     use super::fixtures::{CARGO_TAG, DEBOUNCE, write};
     use super::set::LONGEST_SET;
