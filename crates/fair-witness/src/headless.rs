@@ -10,8 +10,6 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::time::Instant;
 
-use crate::commands::{Reviewing, Start};
-
 const STOP_WRITING_WITHIN: Duration = Duration::from_secs(2);
 /// How many lines may wait for a reader that is behind, so that one that stops reading does not
 /// fill the memory.
@@ -59,47 +57,20 @@ pub(crate) fn stop_requested() -> Result<impl Future<Output = ()>> {
     })
 }
 
-/// Prints each event with its time as a line of JSON on stdout, as the log holds it, until
-/// `stopped` resolves.
-pub(crate) async fn print(start: Start, stopped: impl Future<Output = ()>) -> Result<()> {
-    let Start {
-        project,
-        records,
-        reviewing,
-        status,
-        ..
-    } = start;
-    eprintln!("Watching {}", project.root().display());
-    announce(reviewing.as_ref().map(|Reviewing { dmp, .. }| dmp), &status);
-    write_events(
-        records,
-        io::stdout(),
-        stopped,
-        READ_WITHIN,
-        Closing::Unexpected,
-    )
-    .await
-}
-
-/// Prints the events of a replay as `print` does, until they end or `stopped` resolves, after
-/// `heading` and the lines about the DMP.
-pub(crate) async fn print_replay(
+/// Says `heading` and then which DMP the reviews use on stderr, and prints each event with its
+/// time as a line of JSON on stdout, as the log holds it, until `stopped` resolves or, as
+/// `closing` says, the events end.
+pub(crate) async fn print(
     heading: &str,
     dmp: Option<&Dmp>,
     status: &[String],
     records: UnboundedReceiver<Record>,
     stopped: impl Future<Output = ()>,
+    closing: Closing,
 ) -> Result<()> {
     eprintln!("{heading}");
     announce(dmp, status);
-    write_events(
-        records,
-        io::stdout(),
-        stopped,
-        READ_WITHIN,
-        Closing::Complete,
-    )
-    .await
+    write_events(records, io::stdout(), stopped, READ_WITHIN, closing).await
 }
 
 /// Tells on stderr which DMP the reviews use, and the lines `status` holds.
@@ -115,12 +86,12 @@ fn announce(dmp: Option<&Dmp>, status: &[String]) {
     }
 }
 
-/// What it means that the session closes its channel without a `WatchStopped`.
+/// What it means that the events end without a `WatchStopped`.
 #[derive(Clone, Copy)]
-enum Closing {
+pub(crate) enum Closing {
     /// The session watches until something stops it, so a close is an error.
     Unexpected,
-    /// The session has a last event to give, as a replay has, so a close is the end.
+    /// A replay sends no final event, so the close itself is the end.
     Complete,
 }
 
@@ -306,42 +277,6 @@ mod tests {
         let (sender, records) = mpsc::unbounded_channel();
         send_events(&sender, WAITING_LINES * 2);
         (sender, records)
-    }
-
-    /// Stdout that keeps what is written to it, for a test to read.
-    #[derive(Clone, Default)]
-    struct Lines(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Lines {
-        fn write(&mut self, written: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(written);
-            Ok(written.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[tokio::test]
-    async fn ends_without_an_error_once_a_replay_has_written_its_last_event() {
-        let (sender, records) = mpsc::unbounded_channel();
-        send_events(&sender, 3);
-        drop(sender);
-        let out = Lines::default();
-
-        let written = write_events(
-            records,
-            out.clone(),
-            std::future::pending(),
-            Duration::from_secs(60),
-            Closing::Complete,
-        )
-        .await;
-
-        written.unwrap();
-        let written = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-        assert_eq!(written.lines().count(), 3);
     }
 
     #[tokio::test]

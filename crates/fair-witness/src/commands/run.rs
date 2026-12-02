@@ -14,7 +14,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::Failure;
 use super::ai::{Ai, AiArgs, ai, check_model};
-use crate::headless::{self, ErrorOutput};
+use crate::headless::{self, Closing, ErrorOutput};
 use crate::model_settings::ModelSettings;
 use crate::prompts::TerminalPrompts;
 use crate::{diagnostics, tui};
@@ -103,7 +103,22 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         () = &mut stopped => return Ok(()),
     };
     let state = start.state.clone();
-    let printed = headless::print(start, stopped).await;
+    let Start {
+        project,
+        records,
+        reviewing,
+        status,
+        ..
+    } = start;
+    let printed = headless::print(
+        &format!("Watching {}", project.root().display()),
+        reviewing.as_ref().map(|reviewing| &reviewing.dmp),
+        &status,
+        records,
+        stopped,
+        Closing::Unexpected,
+    )
+    .await;
     save_state(state.as_deref());
     printed.map_err(Failure::Failed)
 }

@@ -8,7 +8,7 @@ use fair_witness_core::session::{Range, Replay, Replaying};
 
 use super::Failure;
 use super::ai::{Ai, AiArgs, ai, check_model};
-use crate::headless;
+use crate::headless::{self, Closing};
 
 #[derive(clap::Args)]
 pub(super) struct Args {
@@ -37,14 +37,6 @@ pub(super) struct Args {
     dmp_file: Option<PathBuf>,
     #[command(flatten)]
     ai: AiArgs,
-}
-
-/// What `replay` prints, once the history is cloned and the model and the DMP are in hand.
-struct Start {
-    heading: String,
-    replaying: Replaying,
-    dmp: Option<Dmp>,
-    status: Vec<String>,
 }
 
 pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
@@ -76,50 +68,44 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         .context("cloning the repository failed")
         .and_then(|replay| replay)
         .map_err(Failure::NotStarted)?;
-    let start = start(replay, checking, &args.ai).map_err(Failure::NotStarted)?;
-    let Start {
-        heading,
-        replaying,
-        dmp,
-        status,
-    } = start;
-    let Replaying {
-        records,
-        stopped: ended,
-    } = replaying;
-    let printed = headless::print_replay(&heading, dmp.as_ref(), &status, records, stopped).await;
-    // A checkout that is running ends first, and then the folder is removed. Exiting before would
-    // leave it behind.
-    let _ = ended.await;
-    printed.map_err(Failure::Failed)
-}
-
-fn start(mut replay: Replay, checking: Option<Checking>, ai: &AiArgs) -> Result<Start> {
     let commits = replay.commit_count();
-    let (dmp, status) = match checking {
+    let noun = if commits == 1 { "commit" } else { "commits" };
+    let heading = format!("Replaying {commits} {noun} of {}", replay.source());
+    let (replay, dmp, status) = match checking {
         Some(Checking {
             dmp,
             file,
             reviewer,
             unchecked,
         }) => {
-            replay = replay
+            let replay = replay
                 .reviewing(dmp.clone(), reviewer)
                 .following(Arc::new(file));
-            (Some(dmp), unchecked)
+            (replay, Some(dmp), unchecked)
         }
-        None => (None, vec!["Changes are not checked.".to_string()]),
+        None => (replay, None, vec!["Changes are not checked.".to_string()]),
     };
-    if let Some(waits) = ai.retry_waits() {
-        replay = replay.retry_waits(waits);
-    }
-    let noun = if commits == 1 { "commit" } else { "commits" };
-    Ok(Start {
-        heading: format!("Replaying {commits} {noun} of {}", replay.source()),
-        replaying: replay.start(),
-        dmp,
-        status,
-    })
+    let replay = match args.ai.retry_waits() {
+        Some(waits) => replay.retry_waits(waits),
+        None => replay,
+    };
+    let Replaying {
+        records,
+        stopped: ended,
+    } = replay.start();
+    let printed = headless::print(
+        &heading,
+        dmp.as_ref(),
+        &status,
+        records,
+        stopped,
+        Closing::Complete,
+    )
+    .await;
+    // A checkout that is running ends first, and then the folder is removed. Exiting before would
+    // leave it behind.
+    let _ = ended.await;
+    printed.map_err(Failure::Failed)
 }
 
 /// What a replay that checks changes has once the API takes the model and the DMP is read.

@@ -65,7 +65,7 @@ flowchart LR
 2. A commit with nothing left gets no set. Otherwise the task sends `Event::Changes` with the commit's id and the next set number.
 3. `ReviewLoop::decide` reviews the set to its end, with the waits that `Retries` allows, and sends the verdict. The task checks out the next commit only after that, since a review reads the folder.
 
-`ReviewLoop::run` cannot do this. It reviews newer sets while an older failed set waits, and a newer verdict settles older failed sets. Both assume a folder that only moves forward. `decide` shares `review_set` and `Retries` with it, and never uses `FailedSets`, so no failed set is left behind. The binary prints the events with `headless::print_replay`, and the receiver closing after the last set means the replay is done. The task drops the `History` before the events end, and `Replaying::stopped` lets the binary wait for that when a stop comes, so no signal leaves a clone behind.
+`ReviewLoop::run` cannot do this. It reviews newer sets while an older failed set waits, and a newer verdict settles older failed sets. Both assume a folder that only moves forward. `decide` shares `review_set` and `Retries` with it, and never uses `FailedSets`, so no failed set is left behind. The binary prints the events with `headless::print`, as `run --headless` does, and with `Closing::Complete` the receiver closing after the last set means the replay is done. The task drops the `History` before the events end, and `Replaying::stopped` lets the binary wait for that when a stop comes, so no signal leaves a clone behind.
 
 ## Two layers of retries
 
