@@ -10,7 +10,7 @@ use fair_witness_core::project::Project;
 
 use crate::setup::model;
 
-pub(crate) use run::Start;
+pub(crate) use run::{Reviewing, Start};
 
 #[derive(Parser)]
 #[command(

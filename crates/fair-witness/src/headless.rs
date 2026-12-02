@@ -9,7 +9,7 @@ use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::time::Instant;
 
-use crate::commands::Start;
+use crate::commands::{Reviewing, Start};
 
 const STOP_WRITING_WITHIN: Duration = Duration::from_secs(2);
 /// How many lines may wait for a reader that is behind, so that one that stops reading does not
@@ -54,18 +54,19 @@ pub async fn print(start: Start, stopped: impl Future<Output = ()>) -> Result<()
     let Start {
         project,
         records,
-        dmp,
+        reviewing,
         status,
         ..
     } = start;
     eprintln!("Watching {}", project.root().display());
-    if let Some(dmp) = &dmp {
+    let dmp = reviewing.as_ref().map(|Reviewing { dmp, .. }| dmp);
+    if let Some(dmp) = dmp {
         eprintln!("{}", dmp.status);
     }
     for line in &status {
         eprintln!("{line}");
     }
-    if let Some(warning) = dmp.and_then(|dmp| dmp.warning) {
+    if let Some(warning) = dmp.and_then(|dmp| dmp.warning.as_ref()) {
         eprintln!("{warning}");
     }
     write_events(records, io::stdout(), stopped, READ_WITHIN).await

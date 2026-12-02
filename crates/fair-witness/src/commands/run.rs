@@ -104,17 +104,22 @@ pub struct Args {
 pub struct Start {
     pub project: Project,
     pub records: UnboundedReceiver<Record>,
-    /// The DMP as the session started with it, which the session's events then take over from.
-    pub dmp: Option<Dmp>,
+    pub reviewing: Option<Reviewing>,
     pub status: Vec<String>,
-    pub settings: Option<ModelSettings>,
     /// What the folder looked like, in a folder that is set up.
     pub state: Option<Arc<StateKeeper>>,
 }
 
+/// The DMP and the model of a run that checks changes, which a run has both of or neither.
+pub struct Reviewing {
+    /// The DMP as the session started with it, which the session's events then take over from.
+    pub dmp: Dmp,
+    pub settings: ModelSettings,
+}
+
 enum Source {
     File(PathBuf),
-    Damap(i64),
+    Damap { id: i64, frontend_url: String },
 }
 
 /// The model to check with and its API key.
@@ -123,6 +128,14 @@ struct Ai {
     api_key: Option<String>,
     /// Why the saved API key is not sent, when it is for another API than the saved one.
     key_not_sent: Option<String>,
+}
+
+/// What a run that checks changes has once the API takes the model and the DMP is in hand.
+struct Checking {
+    reviewing: Reviewing,
+    dmp_source: Arc<dyn DmpSource>,
+    /// Why the API could not say whether it takes the model, if it could not.
+    unchecked: Option<String>,
 }
 
 pub async fn run(here: &Path, args: Args) -> Result<(), Failure> {
@@ -147,7 +160,58 @@ pub async fn run(here: &Path, args: Args) -> Result<(), Failure> {
 }
 
 async fn start(here: &Path, args: Args) -> Result<Start> {
-    let dir = match &args.project {
+    let project = find_project(here, args.project.as_deref())?;
+    let config = project.config()?;
+    if config.is_none() && args.dmp_file.is_none() {
+        bail!(NOT_SET_UP);
+    }
+    let ai = ai(&project, config.as_ref(), &args)?;
+
+    // A folder that never ran `setup` gets neither a log nor a saved state, since `run` writes
+    // nothing into it.
+    let kept = config.is_some().then(|| keep(&project)).transpose()?;
+    tracing::info!("watching {}", project.root().display());
+
+    let dmp_given = args.dmp_file.is_some() || args.dmp.is_some();
+    let checking = match (dmp_source(&args, config.as_ref()), &ai) {
+        (Some(source), Some(ai)) => Some(checking(here, &project, source, ai, &args).await?),
+        (Some(_), None) if dmp_given => bail!(
+            "no AI model to check with; choose one with `fair-witness setup`, \
+             or pass --ai-url and --model"
+        ),
+        _ => None,
+    };
+    let status = status(ai.as_ref(), checking.as_ref());
+
+    let mut session =
+        Session::new(project.clone()).debounce(Duration::from_millis(args.debounce_ms));
+    if let Some(wait) = args.retry_wait_ms {
+        session = session.retry_waits(vec![Duration::from_millis(wait); RETRY_WAITS.len()]);
+    }
+    if let Some((events, state)) = &kept {
+        session = session
+            .logging_to(events.clone())
+            .keeping_state(state.clone());
+    }
+    if let Some(checking) = &checking {
+        let reviewer = &checking.reviewing.settings.reviewer;
+        session = session
+            .reviewing(checking.reviewing.dmp.clone(), vec![reviewer.clone()])
+            .following(checking.dmp_source.clone())
+            .trying_again_on(reviewer.choice_changed());
+    }
+    let records = session.start()?;
+    Ok(Start {
+        project,
+        records,
+        reviewing: checking.map(|checking| checking.reviewing),
+        status,
+        state: kept.map(|(_, state)| state),
+    })
+}
+
+fn find_project(here: &Path, dir: Option<&Path>) -> Result<Project> {
+    let dir = match dir {
         // Resolved, so that `..` leads where the shell would and not to the current project.
         Some(dir) => here
             .join(dir)
@@ -158,110 +222,98 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     if !dir.is_dir() {
         bail!("{} is not a folder", dir.display());
     }
-    let project = Project::find(&dir).unwrap_or_else(|| Project::new(dir));
-    let config = project.config()?;
-    if config.is_none() && args.dmp_file.is_none() {
-        bail!(NOT_SET_UP);
-    }
-    let ai = ai(&project, config.as_ref(), &args)?;
-    let saved_dmp = config.as_ref().and_then(|config| config.damap.dmp_id);
+    Ok(Project::find(&dir).unwrap_or_else(|| Project::new(dir)))
+}
 
-    let mut session = Session::new(project.clone());
-    let mut state = None;
-    // A folder that never ran `setup` gets neither a log nor a saved state, since `run` writes
-    // nothing into it.
-    if config.is_some() {
-        let log = project.run_log()?;
-        diagnostics::write_to(&log.diagnostics)?;
-        let keeper = Arc::new(StateKeeper::new(project.clone()));
-        session = session.logging_to(log.events).keeping_state(keeper.clone());
-        state = Some(keeper);
+/// Opens the log of events and the saved state of a folder that is set up.
+fn keep(project: &Project) -> Result<(PathBuf, Arc<StateKeeper>)> {
+    let log = project.run_log()?;
+    diagnostics::write_to(&log.diagnostics)?;
+    Ok((log.events, Arc::new(StateKeeper::new(project.clone()))))
+}
+
+/// Where the DMP comes from, or `None` when none is chosen.
+fn dmp_source(args: &Args, config: Option<&Config>) -> Option<Source> {
+    if let Some(file) = &args.dmp_file {
+        return Some(Source::File(file.clone()));
     }
-    tracing::info!("watching {}", project.root().display());
-    session = session.debounce(Duration::from_millis(args.debounce_ms));
-    if let Some(wait) = args.retry_wait_ms {
-        session = session.retry_waits(vec![Duration::from_millis(wait); RETRY_WAITS.len()]);
-    }
-    let mut status = Vec::new();
-    let mut settings = None;
-    let mut started_with = None;
-    let dmp_given = args.dmp_file.is_some() || args.dmp.is_some();
-    let source = match (args.dmp_file, args.dmp.or(saved_dmp)) {
-        (Some(file), _) => Some(Source::File(file)),
-        (None, id) => id.map(Source::Damap),
+    let damap = &config?.damap;
+    Some(Source::Damap {
+        id: args.dmp.or(damap.dmp_id)?,
+        frontend_url: damap.frontend_url.clone(),
+    })
+}
+
+/// Checks that the API takes the model and gets the DMP, which a run that checks changes needs.
+async fn checking(
+    here: &Path,
+    project: &Project,
+    source: Source,
+    ai: &Ai,
+    args: &Args,
+) -> Result<Checking> {
+    let reviewer = Arc::new(ModelStep::new(&ai.config, ai.api_key.clone())?);
+    // Before the DMP, so that a refusal comes before any DAMAP login.
+    let unchecked = if args.skip_model_check {
+        None
+    } else {
+        check_model(&reviewer, &ai.config.url).await.map_err(|e| {
+            // Why the saved API key is not sent, if it is not, is why an API that needs one
+            // refuses.
+            let why = ai.key_not_sent.as_ref().map(|line| format!("\n{line}"));
+            anyhow!("{e:#}{}", why.unwrap_or_default())
+        })?
     };
-    match (source, ai) {
-        (Some(source), Some(ai)) => {
-            let reviewer = Arc::new(ModelStep::new(&ai.config, ai.api_key.clone())?);
-            // Before the DMP, so that a refusal comes before any DAMAP login.
-            let unchecked = if args.skip_model_check {
-                None
-            } else {
-                check_model(&reviewer, &ai.config.url).await.map_err(|e| {
-                    // Why the saved API key is not sent, if it is not, is why an API that needs
-                    // one refuses.
-                    let why = ai.key_not_sent.as_ref().map(|line| format!("\n{line}"));
-                    anyhow!("{e:#}{}", why.unwrap_or_default())
-                })?
-            };
-            let (dmp, source): (Dmp, Arc<dyn DmpSource>) = match source {
-                Source::File(file) => {
-                    let file = FileDmp::new(here, &file);
-                    (file.read()?, Arc::new(file))
-                }
-                Source::Damap(id) => {
-                    let url = project.config()?.context(NOT_SET_UP)?.damap.frontend_url;
-                    let damap = DamapDmp::new(project.clone(), url, id);
-                    (
-                        first_download(&damap, args.headless).await?,
-                        Arc::new(damap),
-                    )
-                }
-            };
-            session = session
-                .reviewing(dmp.clone(), vec![reviewer.clone()])
-                .following(source)
-                .trying_again_on(reviewer.choice_changed());
-            tracing::info!("{}", dmp.status);
-            started_with = Some(dmp);
-            status.extend(ai.key_not_sent);
-            // The screen draws each header line as one, and these errors can span several.
-            status.extend(
-                unchecked
+    let (dmp, dmp_source): (Dmp, Arc<dyn DmpSource>) = match source {
+        Source::File(file) => {
+            let file = FileDmp::new(here, &file);
+            (file.read()?, Arc::new(file))
+        }
+        Source::Damap { id, frontend_url } => {
+            let damap = DamapDmp::new(project.clone(), frontend_url, id);
+            (
+                first_download(&damap, args.headless).await?,
+                Arc::new(damap),
+            )
+        }
+    };
+    tracing::info!("{}", dmp.status);
+    let settings = ModelSettings {
+        project: project.clone(),
+        reviewer,
+        url: ai.config.url.clone(),
+        api_key: ai.api_key.clone(),
+    };
+    Ok(Checking {
+        reviewing: Reviewing { dmp, settings },
+        dmp_source,
+        unchecked,
+    })
+}
+
+/// The lines the header says besides the DMP's status: why the saved API key is not sent, why the
+/// model could not be checked, or why changes are not checked.
+fn status(ai: Option<&Ai>, checking: Option<&Checking>) -> Vec<String> {
+    let key_not_sent = ai.into_iter().filter_map(|ai| ai.key_not_sent.clone());
+    match (ai, checking) {
+        // The screen draws each header line as one, and these errors can span several.
+        (_, Some(checking)) => key_not_sent
+            .chain(
+                checking
+                    .unchecked
                     .iter()
                     .flat_map(|warning| warning.lines())
                     .map(str::to_string),
-            );
-            settings = Some(ModelSettings {
-                project: project.clone(),
-                reviewer,
-                url: ai.config.url,
-                api_key: ai.api_key,
-            });
-        }
-        (Some(_), None) if dmp_given => bail!(
-            "no AI model to check with; choose one with `fair-witness setup`, \
-             or pass --ai-url and --model"
-        ),
-        (None, Some(ai)) => {
-            status.extend(ai.key_not_sent);
-            status.push(
+            )
+            .collect(),
+        (Some(_), None) => key_not_sent
+            .chain([
                 "No DMP chosen, so changes are not checked; choose one with `fair-witness setup`."
                     .to_string(),
-            );
-        }
-        _ => status.push("Changes are not checked.".to_string()),
+            ])
+            .collect(),
+        (None, None) => vec!["Changes are not checked.".to_string()],
     }
-
-    let records = session.start()?;
-    Ok(Start {
-        project,
-        records,
-        dmp: started_with,
-        status,
-        settings,
-        state,
-    })
 }
 
 /// Asks the API once whether it takes the model and effort, so that a choice it refuses stops

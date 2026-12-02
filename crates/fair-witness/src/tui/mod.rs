@@ -11,15 +11,14 @@ use crate::notifications;
 
 /// Draws the screen for `start` until the person quits or watching stops.
 pub async fn show(start: Start) -> Result<()> {
+    let comes_back = start.state.is_some();
     let Start {
         project,
         mut records,
-        dmp,
+        reviewing,
         status,
-        settings,
-        state,
+        ..
     } = start;
-    let comes_back = state.is_some();
     let (updates, received) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         while let Some(record) = records.recv().await {
@@ -29,7 +28,7 @@ pub async fn show(start: Start) -> Result<()> {
             }
         }
     });
-    Screen::new(project.root(), dmp.as_ref(), status, settings, comes_back)
+    Screen::new(project.root(), reviewing, status, comes_back)
         .run(received)
         .await
 }
