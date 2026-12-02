@@ -547,8 +547,8 @@ async fn watch(
             }
         }
     }
-    while let Some(batch) = watcher.next().await {
-        let changes = match batch {
+    loop {
+        let changes = match watcher.next().await {
             Ok(changes) => changes,
             Err(WatchError::Failed(errors)) => {
                 events.send(Event::WatchErrors { set, errors });
@@ -573,7 +573,6 @@ async fn watch(
             return None;
         }
     }
-    None
 }
 
 /// Stamps each event with the time, logs it and passes it on, leaving out what a review
