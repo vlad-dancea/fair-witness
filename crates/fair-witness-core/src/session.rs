@@ -693,11 +693,11 @@ mod tests {
     use super::*;
     use crate::dmp::{DamapDmp, DmpFuture, DmpOrigin};
     use crate::model::{Effort, ModelChoice};
-    use crate::project::{AiConfig, Credentials, DamapLogin};
+    use crate::project::{Credentials, DamapLogin};
     use crate::review::{ModelReviewer, ReviewFuture};
     use crate::testing::{
-        Download, Reply, empty_dmp, fake_damap, fake_model, held, no_answer, too_many_requests,
-        tool_call,
+        Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer,
+        too_many_requests, tool_call,
     };
 
     /// Long enough for the watcher to wait out its debounce and the review to finish.
@@ -738,14 +738,11 @@ mod tests {
     }
 
     fn reviewer(endpoint: String) -> Arc<dyn Reviewer> {
-        let config = AiConfig {
-            url: endpoint,
-            choice: ModelChoice {
-                model: "test".to_string(),
-                effort: Effort::default(),
-            },
+        let choice = ModelChoice {
+            model: "test".to_string(),
+            effort: Effort::default(),
         };
-        Arc::new(ModelReviewer::new(&config, None).unwrap())
+        Arc::new(ModelReviewer::new(&api(&endpoint, None), choice).unwrap())
     }
 
     fn describe(event: &Event) -> String {
@@ -1110,14 +1107,11 @@ mod tests {
             .into(),
         ]);
         let reviewer = ModelReviewer::with_timeouts(
-            &AiConfig {
-                url: endpoint,
-                choice: ModelChoice {
-                    model: "test".to_string(),
-                    effort: Effort::default(),
-                },
+            &api(&endpoint, None),
+            ModelChoice {
+                model: "test".to_string(),
+                effort: Effort::default(),
             },
-            None,
             Duration::from_secs(1),
             Duration::from_secs(2),
         )

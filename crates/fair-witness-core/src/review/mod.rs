@@ -12,7 +12,7 @@ use crate::model::ModelChoice;
 
 pub use agent::{ChoiceCheck, ModelReviewer, spoken};
 pub use prompt::first_message;
-pub use provider::list_models;
+pub use provider::{Api, list_models};
 pub use reviewer::{Input, Refused, ReviewFuture, Reviewer};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

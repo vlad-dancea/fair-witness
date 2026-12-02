@@ -755,10 +755,10 @@ mod tests {
     use std::time::Duration;
 
     use fair_witness_core::model::Effort;
-    use fair_witness_core::project::{AiConfig, Project};
+    use fair_witness_core::project::Project;
     use fair_witness_core::review::ModelReviewer;
     use fair_witness_core::session::Session;
-    use fair_witness_core::testing::{empty_dmp, fake_model, tool_call};
+    use fair_witness_core::testing::{api, empty_dmp, fake_model, tool_call};
     use jiff::Timestamp;
     use serde_json::json;
 
@@ -1032,12 +1032,9 @@ mod tests {
                 }),
             ),
         ]);
-        let ai = AiConfig {
-            url: endpoint,
-            choice: ModelChoice {
-                model: "test".to_string(),
-                effort: Effort::default(),
-            },
+        let choice = ModelChoice {
+            model: "test".to_string(),
+            effort: Effort::default(),
         };
         let project = Project::new(root.path().to_path_buf());
         let log = project.run_log().unwrap().events;
@@ -1045,7 +1042,7 @@ mod tests {
             .debounce(Duration::from_millis(50))
             .reviewing(
                 empty_dmp(),
-                Arc::new(ModelReviewer::new(&ai, None).unwrap()),
+                Arc::new(ModelReviewer::new(&api(&endpoint, None), choice).unwrap()),
             )
             .logging_to(log.clone())
             .start()

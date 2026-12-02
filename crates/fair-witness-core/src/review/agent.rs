@@ -14,13 +14,12 @@ use tokio::sync::Notify;
 
 use super::prompt::{self, SYSTEM_PROMPT};
 use super::provider::{
-    asks_to_allow_effort, blip, openai_compatible, refused, timed_out, why_failed,
+    Api, asks_to_allow_effort, blip, openai_compatible, refused, timed_out, why_failed,
 };
 use super::reviewer::{Input, Refused, ReviewFuture, Reviewer};
 use super::tools::Tools;
 use super::{Trace, Verdict};
 use crate::model::{Effort, ModelChoice};
-use crate::project::AiConfig;
 use crate::secret;
 
 const MAX_TURNS: usize = 12;
@@ -80,23 +79,23 @@ pub enum ChoiceCheck {
 }
 
 impl ModelReviewer {
-    pub fn new(config: &AiConfig, api_key: Option<String>) -> Result<Self> {
-        Self::with_timeouts(config, api_key, REQUEST_TIMEOUT, REVIEW_TIMEOUT)
+    pub fn new(api: &Api, choice: ModelChoice) -> Result<Self> {
+        Self::with_timeouts(api, choice, REQUEST_TIMEOUT, REVIEW_TIMEOUT)
     }
 
     /// A model reviewer that gives up on a request after `request` and on a review after `review`.
     pub(crate) fn with_timeouts(
-        config: &AiConfig,
-        api_key: Option<String>,
+        api: &Api,
+        choice: ModelChoice,
         request: Duration,
         review: Duration,
     ) -> Result<Self> {
         Ok(Self {
-            client: openai_compatible(&config.url, api_key.clone(), request)?,
-            choice: Mutex::new(config.choice.clone()),
+            client: openai_compatible(api, request)?,
+            choice: Mutex::new(choice),
             choice_changed: Arc::default(),
             allowing_effort: Mutex::default(),
-            api_key,
+            api_key: api.key().map(str::to_string),
             request_timeout: request,
             review_timeout: review,
         })
@@ -512,8 +511,9 @@ mod tests {
 
     use super::*;
     use crate::testing::{
-        EFFORT_NOT_ALLOWED, EFFORT_REFUSED, Reply, asking_to_wait, bad_request, cut_off, failure,
-        fake_model, hang_up, no_answer, one_token, page, redirect, too_many_requests, tool_call,
+        EFFORT_NOT_ALLOWED, EFFORT_REFUSED, Reply, api, asking_to_wait, bad_request, cut_off,
+        failure, fake_model, hang_up, no_answer, one_token, page, redirect, too_many_requests,
+        tool_call,
     };
     use crate::watcher::{Change, Filter};
 
@@ -530,14 +530,11 @@ mod tests {
 
     fn reviewer(url: String) -> ModelReviewer {
         ModelReviewer::new(
-            &AiConfig {
-                url,
-                choice: ModelChoice {
-                    model: "test".to_string(),
-                    effort: "low".parse().unwrap(),
-                },
+            &api(&url, Some("sk-test")),
+            ModelChoice {
+                model: "test".to_string(),
+                effort: "low".parse().unwrap(),
             },
-            Some("sk-test".to_string()),
         )
         .unwrap()
     }
@@ -640,14 +637,11 @@ mod tests {
         for effort in ["default", "ultra"] {
             let (url, server) = fake_model(vec![verdict()]);
             let reviewer = ModelReviewer::new(
-                &AiConfig {
-                    url,
-                    choice: ModelChoice {
-                        model: "qwen3-max".to_string(),
-                        effort: effort.parse().unwrap(),
-                    },
+                &api(&url, None),
+                ModelChoice {
+                    model: "qwen3-max".to_string(),
+                    effort: effort.parse().unwrap(),
                 },
-                None,
             )
             .unwrap();
             reviewer
@@ -675,14 +669,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (url, server) = fake_model(vec![verdict()]);
         let reviewer = ModelReviewer::new(
-            &AiConfig {
-                url,
-                choice: ModelChoice {
-                    model: "gpt-5.6".to_string(),
-                    effort: Effort::default(),
-                },
+            &api(&url, None),
+            ModelChoice {
+                model: "gpt-5.6".to_string(),
+                effort: Effort::default(),
             },
-            None,
         )
         .unwrap();
 
@@ -898,14 +889,11 @@ mod tests {
     /// A reviewer that gives up on a request after `request` and on a review after `review`.
     fn timed_reviewer(url: String, request: Duration, review: Duration) -> ModelReviewer {
         ModelReviewer::with_timeouts(
-            &AiConfig {
-                url,
-                choice: ModelChoice {
-                    model: "test".to_string(),
-                    effort: Effort::default(),
-                },
+            &api(&url, None),
+            ModelChoice {
+                model: "test".to_string(),
+                effort: Effort::default(),
             },
-            None,
             request,
             review,
         )
@@ -1136,14 +1124,11 @@ mod tests {
         let endless = reviewer(endpoint);
         // No key can go in a header with a line break, so the request is never sent.
         let unsendable = ModelReviewer::new(
-            &AiConfig {
-                url: "http://127.0.0.1:9/v1".to_string(),
-                choice: ModelChoice {
-                    model: "test".to_string(),
-                    effort: Effort::default(),
-                },
+            &api("http://127.0.0.1:9/v1", Some("sk-test\n")),
+            ModelChoice {
+                model: "test".to_string(),
+                effort: Effort::default(),
             },
-            Some("sk-test\n".to_string()),
         )
         .unwrap();
 

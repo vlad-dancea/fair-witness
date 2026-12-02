@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::project::AiConfig;
-use fair_witness_core::review::{ChoiceCheck, ModelReviewer};
+use fair_witness_core::review::{Api, ChoiceCheck, ModelReviewer};
 use fair_witness_core::secret::hide;
 use fair_witness_core::session::{Event, Record};
 use fair_witness_core::testing::fake_model;
@@ -51,8 +51,8 @@ pub struct Settings {
     pub binary: PathBuf,
     /// For the edge cases. Realistic scenarios run at fair-witness's own.
     pub debounce: Duration,
-    /// The key for the API of the real models, which only the checks and fair-witness get.
-    pub api_key: Option<String>,
+    /// The API of the real models.
+    pub api: Api,
 }
 
 /// The model that reviews the change sets of a run.
@@ -123,7 +123,7 @@ pub fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
         .enable_all()
         .build()
         .context("could not start checking the models")?;
-    let key = settings.api_key.as_deref();
+    let key = settings.api.key();
     // One reviewer for each API, which remembers the models it asked to allow an effort for.
     let mut reviewers: HashMap<&str, ModelReviewer> = HashMap::new();
     let mut refused = Vec::new();
@@ -133,7 +133,9 @@ pub fn check(models: &[Model], settings: &Settings) -> Result<Vec<Refused>> {
         };
         let reviewer = match reviewers.entry(&ai.url) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(ModelReviewer::new(ai, settings.api_key.clone())?),
+            Entry::Vacant(entry) => {
+                entry.insert(ModelReviewer::new(&settings.api, ai.choice.clone())?)
+            }
         };
         let ModelChoice {
             model: name,
@@ -194,7 +196,7 @@ fn run_into(
     let mut witness = Process::start(
         "fair-witness",
         &mut witness_command(scenario, folder.path(), &url, model, settings),
-        settings.api_key.clone(),
+        settings.api.key().map(str::to_string),
     )
     .with_context(|| format!("could not start {}", settings.binary.display()))?;
     witness.until_watching()?;
@@ -278,7 +280,7 @@ fn witness_command(
     if *model == Model::Fake {
         command.arg(format!("--retry-wait-ms={}", FAKE_RETRY_WAIT.as_millis()));
     }
-    match (model, &settings.api_key) {
+    match (model, settings.api.key()) {
         (Model::Real(_), Some(key)) => command.env(API_KEY, key),
         // A key meant for a real model must not go to the fake one.
         _ => command.env_remove(API_KEY),
@@ -624,7 +626,7 @@ fn left(deadline: Instant) -> Duration {
 mod tests {
     use std::io::Cursor;
 
-    use fair_witness_core::testing::{EFFORT_REFUSED, bad_request, one_token};
+    use fair_witness_core::testing::{EFFORT_REFUSED, api, bad_request, one_token};
 
     use super::*;
 
@@ -761,7 +763,7 @@ mod tests {
         let settings = Settings {
             binary: PathBuf::from("fair-witness"),
             debounce: Duration::from_millis(500),
-            api_key: Some("sk-secret".to_string()),
+            api: api("https://api.example.org/v1", Some("sk-secret")),
         };
         let real = Model::Real(AiConfig {
             url: "https://api.example.org/v1".to_string(),
@@ -837,7 +839,7 @@ mod tests {
         let settings = Settings {
             binary: PathBuf::from("fair-witness"),
             debounce: Duration::from_millis(500),
-            api_key: Some("sk-secret".to_string()),
+            api: api(&url, Some("sk-secret")),
         };
 
         let refused = check(
