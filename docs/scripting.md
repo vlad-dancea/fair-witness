@@ -2,7 +2,7 @@
 
 Scripts and agents can run fair-witness without a terminal and without DAMAP. The [`run` options](commands.md#run-options) work with or without `--headless`.
 
-With `--dmp-file` and the AI flags, the folder does not need to be set up, and `run` writes nothing into a folder that is not, so it keeps no log and reports nothing from before it started:
+With `--dmp-file`, `--ai-url` and `--model`, the folder does not need to be set up. `run` writes nothing into a folder that is not set up, so it keeps no log there and reports nothing from before it started:
 
 ```sh
 fair-witness run --headless --project ~/research/my-project --dmp-file dmp.json \
@@ -17,30 +17,92 @@ fair-witness run --headless --project ~/research/my-project --dmp-file dmp.json 
 {"time":"2026-10-23T13:48:24.913Z","event":"verdict","set":1,"verdict":{"contradicts":true,"dmp_field":"dataset[0].personal_data","explanation":"..."}}
 ```
 
+Messages for people as `run` starts, such as which DMP it uses, go to stderr. Nothing more goes to stderr until `run` stops.
+
 ## Events
 
-Each line is the same as in the events log of `.fair-witness/log/`: the time, the event and the number of the change set it belongs to, which `watch_stopped`, `log_stopped`, `dmp_status` and `state_problem` do not have. `trace` events are the steps the debug pane shows. Without a DMP or a model, `run` lists the changes but checks none, so no set gets a `verdict` or a `review_failed`. A `log_stopped` event says that the log could not be written and holds no events from then on. The `changes` of the next sets can come while a set is still reviewed, since the sets are reviewed one after another. Paths are relative to the project folder and written as the Changes pane and the AI see them, so that every name fits on one line and none is lost: `/` between folders on every system, a backslash in a name as `\\`, line breaks and other control characters as `\n`, `\r`, `\t` or `\u{1b}`, and a byte that is not UTF-8 as `\xe9`. JSON then doubles each backslash, as in `{"created":"latin1-\\xe9t\\xe9.csv"}`. Messages for people as `run` starts, such as which DMP is used, go to stderr, and nothing more goes there until it stops. A folder that is set up also gets its log and its saved state, and one that never ran `setup` gets neither.
+Each line on stdout is one event, the same as in the events log in `.fair-witness/log/`. Every event has the `time` and the `event` name. An event that belongs to a change set also has the set's number in `set`. Fields without a value are left out.
 
-In a folder that is set up, what changed while `run` was off comes as the first set, with `"since_last_run":true` on its `changes` event, as described under [While `run` is off](how-reviews-work.md#while-run-is-off). The field is left out of every other `changes` event. It is reviewed like any other set. A `state_problem` event, as in `{"event":"state_problem","error":"..."}`, says that the saved state could not be read or written and what that costs, and watching goes on.
+| `event` | Fields | When it comes |
+|---|---|---|
+| `changes` | `set`, `changes`, `since_last_run` | A change set ended. Each entry of `changes` is `{"created":path}`, `{"changed":path}`, `{"deleted":path}` or `{"renamed":{"from":path,"to":path}}`. `since_last_run` is `true` on the set of changes made while `run` was off, as [While `run` is off](how-reviews-work.md#while-run-is-off) describes |
+| `reviewing` | `set` | A review of the set starts, for the first attempt and for each later one |
+| `trace` | `set`, `trace` | The review took a step, as the debug pane shows it. [Review steps](#review-steps) lists them |
+| `verdict` | `set`, `verdict` | The model gave its verdict. `verdict` has `contradicts`, `explanation` and, when the model names one, the `dmp_field` that a contradiction clashes with |
+| `review_failed` | `set`, `error`, `attempt`, `retry_in_ms` | A review failed. `attempt` counts the failed attempts at the set from 1. [How a set ends](#how-a-set-ends) explains `retry_in_ms` |
+| `settled` | `set`, `by` | The verdict on the newer set `by` covers all that was left of this failed set |
+| `watch_errors` | `set`, `errors` | Watching failed for some folders, or the system dropped events, so changes may go unseen. [Troubleshooting](troubleshooting.md) lists the causes. Watching goes on. The changes that `run` finds by looking through the folder again come in the next set. `set` is the number of the set before them, or 0 before the first set |
+| `watch_stopped` | `error` | Watching ended, as [Stopping and exit codes](#stopping-and-exit-codes) describes. `run` stops after this event |
+| `log_stopped` | `error` | The events log could not be written. It holds no events from then on |
+| `state_problem` | `error` | The saved state of the folder could not be read or written. `error` says what that costs. Watching goes on |
+| `dmp_status` | `status`, `version`, `warning` | The DMP version, the line that names the DMP, or the problem with the DMP changed. [Following the DMP](#following-the-dmp) explains the fields |
 
-A set ends with one of these:
+`changes` events for later sets can come while an earlier set is under review, because fair-witness reviews the sets one after another.
+
+### Paths
+
+Paths are relative to the project folder. They are written as the Changes pane and the model see them, so that every name fits on one line and none is lost:
+
+- `/` between folders, on every system
+- a backslash in a name as `\\`
+- line breaks and other control characters as `\n`, `\r`, `\t` or `\u{1b}`
+- a byte that is not UTF-8 as `\xe9`
+
+JSON then doubles each backslash, as in `{"created":"latin1-\\xe9t\\xe9.csv"}`.
+
+### Review steps
+
+The `trace` of a `trace` event is an object with one key, the kind of step. A step that holds only text has a string as its value, as in `{"failed":"..."}`.
+
+| Step | Fields | What it is |
+|---|---|---|
+| `dmp_version` | `origin`, `modified`, `hash` | The version of the DMP the review uses. It is the first step of every review |
+| `setup` | `system`, `dmp`, `tools` | What the model gets before any change: the system prompt, the DMP and the tools it may call. It comes only when it differs from the last one |
+| `model` | `model`, `effort` | The model the review asks. It comes only when it differs from the last one |
+| `prompt` | text | The first message of the review, without the DMP |
+| `sent` | text | A later message to the model, such as a reminder to give the verdict |
+| `request` | `turn` | The conversation so far goes to the model |
+| `rate_limited` | `turn`, `retry`, `wait_ms`, `body` | The API answered `429 Too Many Requests`, so fair-witness sends the request again after `wait_ms` milliseconds |
+| `retrying` | `turn`, `retry`, `wait_ms`, `why` | The request failed in another way that may go away, so fair-witness sends it again after `wait_ms` milliseconds. `retry` counts on from the retries of `rate_limited` |
+| `effort_not_allowed` | `turn`, `body` | The API asked to name the effort in `allowed_openai_params`, as LiteLLM does, so fair-witness sends the request again with that field |
+| `reply` | `turn`, `reasoning`, `texts`, `calls`, `stop_reason`, `tokens_in`, `tokens_out`, `elapsed_ms` | The model's reply, with how long it took |
+| `tool_result` | `name`, `output`, `failed` | What a tool call returned. `failed` is `true` when `output` is the error the model gets |
+| `failed` | text | Why a request or the whole review failed |
+
+[When a request fails](how-reviews-work.md#when-a-request-fails) describes when fair-witness sends a request again.
+
+## How a set ends
+
+A set ends with one of these events:
 
 - a `verdict`
-- a `settled` event, as in `{"event":"settled","set":1,"by":3}`, when the verdict on the newer set `by` covers all that was left of this failed set
+- a `settled` event, as in `{"event":"settled","set":1,"by":3}`
 - a `review_failed` without `retry_in_ms`
 
-A `review_failed` always has the `set` and the `error`, and `attempt` counts the failed attempts at the set from 1. With `retry_in_ms`, as in `{"event":"review_failed","set":1,"error":"...","attempt":1,"retry_in_ms":60000}`, the set is not over: it goes again that many milliseconds after the event, or sooner when any set gets a verdict, with another `reviewing` event and at last one of the three above. A script that stops waiting for a set at any `review_failed` should check for `retry_in_ms`. Without `retry_in_ms`, no further attempt comes in a run without a screen, and on the screen only when a model is chosen with `m`, so the changes stay unchecked by that run. In a folder that is set up, they come back in the first set of the next start. The attempts come after 1, 2, 5, 15 and 15 minutes, as described under [When a review fails](how-reviews-work.md#when-a-review-fails). Logs from before these fields have neither, and read as a first attempt with no further one.
+A `review_failed` with `retry_in_ms`, as in `{"event":"review_failed","set":1,"error":"...","attempt":1,"retry_in_ms":60000}`, does not end the set. fair-witness reviews the set again that many milliseconds after the event, or sooner when any set gets a verdict. Another `reviewing` event follows, and in the end one of the three events above. A script that stops waiting for a set at a `review_failed` should check for `retry_in_ms`.
+
+After a `review_failed` without `retry_in_ms`, a run without a screen makes no further attempt, so the changes stay unchecked by that run. On the screen, fair-witness reviews the set again only when you choose a model with `m`. In a folder that is set up, the changes come back in the first set of the next start. [When a review fails](how-reviews-work.md#when-a-review-fails) gives the times between attempts.
+
+Without a DMP or a model, `run` lists the changes but checks none, so no set gets a `verdict` or a `review_failed`. Logs written before `attempt` and `retry_in_ms` existed have neither field. Read such a `review_failed` as a first attempt with no further one.
 
 ## Following the DMP
 
-Before each review, `run` asks for the DMP again, for at most 20 seconds: it downloads it from DAMAP, or reads the file `--dmp-file` names. The first `trace` of each review is a `dmp_version` that says which version the review uses: its `origin` (`downloaded`, `saved_copy` or `file`), `modified`, when the maDMP says when the plan last changed, and `hash`, the first 12 hexadecimal digits of the SHA-256 of the text the model gets. That text is the JSON written out again, so whitespace in a file does not change it.
+The first `trace` of each review is a `dmp_version`. It names the version of the DMP that the review uses, in these fields:
 
-A `dmp_status` event comes when the version, the line that names the DMP or what is wrong with it changes, as in `{"event":"dmp_status","status":"Comparing changes with project #3 - Soil samples.","version":{...}}`. With a `warning`, the DMP could not be fetched, such as with a file that is not valid JSON because it is half saved, and the reviews go on with the last version. The next review tries again, and the warning comes again only when it says something else. The next `dmp_status` without a `warning` says that it works again.
+- `origin`: `downloaded`, `saved_copy` or `file`
+- `modified`: when the plan last changed, if the maDMP says
+- `hash`: the first 12 hexadecimal digits of the SHA-256 of the text the model gets. That text is the JSON written out again, so whitespace in a file does not change the hash.
+
+A `dmp_status` event comes when the version, the line that names the DMP, or the problem with the DMP changes, as in `{"event":"dmp_status","status":"Comparing changes with project #3 - Soil samples.","version":{...}}`. A `dmp_status` with a `warning` says that `run` could not fetch the DMP, or fetched it but could not save its copy. An example of a failed fetch is a file that is not valid JSON because it is half saved. The reviews then go on with the last version, as [When the DMP changes](how-reviews-work.md#when-the-dmp-changes) describes. The warning comes again only when it says something else. The next `dmp_status` without a `warning` says that fetching works again.
 
 ## Stopping and exit codes
 
-`--headless` stops when stdin closes, on `Ctrl+C` or on SIGTERM, also while it is still starting, and exits with 0. If stdout is not read, so that it cannot write out the events it has within 2 seconds, it exits with 1 instead. While it runs, at most 1,000 events wait to be written. When stdout is not read fast enough to catch up with the events for 30 seconds, it stops and exits with 1 as well. It never asks you to log in to DAMAP: when the saved login has expired as it starts, it falls back to the saved copy of the DMP, or fails if there is none, and when it expires later, the reviews go on as described under [Following the DMP](#following-the-dmp). It exits with 2 when it cannot start, such as in a folder that is not set up or with a model or effort the API refuses, and with 1 when it fails while watching. Failed sets that still wait are dropped when `run` stops, and in a folder that is set up, their changes come back at the next start. When the project folder or a folder above it is moved, deleted or replaced, or cannot be watched again after the system dropped events, it prints a `watch_stopped` event with the same error that stderr shows and stops. A `watch_errors` event says that changes may go unseen, as described under [Troubleshooting](troubleshooting.md), and watching goes on.
+`--headless` stops and exits with 0 when stdin closes, on `Ctrl+C` or on SIGTERM, even while it is still starting. It exits with 1 instead when nothing reads stdout and it cannot write out the events it has within 2 seconds. While it runs, at most 1,000 events wait to be written. When stdout is not read fast enough to catch up for 30 seconds, `run` stops and exits with 1 as well. [Exit codes](commands.md#exit-codes) lists the other cases.
+
+`--headless` never asks you to log in to DAMAP. When the saved login has expired as `run` starts, `run` falls back to the saved copy of the DMP, or fails if there is none. When the login expires later, the reviews go on as [When the DMP changes](how-reviews-work.md#when-the-dmp-changes) describes.
+
+When `run` stops, it drops the failed sets that still wait. In a folder that is set up, their changes come back at the next start. `run` also stops when the project folder or a folder above it is moved, deleted or replaced. It stops too when it cannot watch the folder again after the system dropped events. In both cases it prints a `watch_stopped` event with the same error that stderr shows.
 
 ## API keys
 
-The saved API key goes only to the API it was saved for in `setup`. With another `--ai-url`, pass its key with `--api-key`. A key from `--api-key` or `FAIR_WITNESS_API_KEY` needs `--ai-url` or `FAIR_WITNESS_AI_URL`, so that a key exported for one API never goes to the API a folder was set up with. A model chosen with `m` for such an API is used until you quit but not saved. As in `setup`, a key goes over plain `http://` only to this machine, and `run` exits with 2 before it sends anything when one would go elsewhere, as described in [Plain HTTP](configuration.md#plain-http).
+With an `--ai-url` other than the one chosen in `setup`, pass its key with `--api-key`. The saved key goes only to the API it was saved for. A model chosen with `m` for such an API is used until you quit but not saved. `run` exits with 2 before it sends anything when a key would go over plain `http://` to another machine, as [Plain HTTP](configuration.md#plain-http) explains.
