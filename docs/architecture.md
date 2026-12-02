@@ -1,0 +1,111 @@
+# Architecture
+
+This page is for a contributor who knows Rust but not fair-witness. It explains how the crates divide the work, how one file change becomes a verdict, and which module to open for each concern. Links name files and symbols, so `rg <symbol>` finds each one.
+
+## The crates and their rules
+
+`crates/` holds three crates:
+
+- [`fair-witness-core`](../crates/fair-witness-core/src/lib.rs) is a library. It watches the folder, talks to DAMAP and the model, and keeps the state.
+- [`fair-witness`](../crates/fair-witness/src/main.rs) is the binary. It parses the commands, asks the setup questions and draws the full-screen interface.
+- [`fair-witness-scenarios`](../crates/fair-witness-scenarios/src/main.rs) runs the scripted sessions in [`scenarios/`](../scenarios/README.md) against `fair-witness run --headless`. It is a development tool, and dist does not release it.
+
+The core runs without a terminal, so the review logic runs the same in tests, in headless mode and in the scenario runner. These rules keep it that way:
+
+- The core depends on no ratatui, crossterm, dialoguer or notify-rust. `cargo tree -p fair-witness-core` shows none of them.
+- The core never prints. Its `lib.rs` denies clippy's `print_stdout` and `print_stderr`.
+- When the core needs a person, it calls a trait that the binary implements. The DAMAP login asks through `Prompts` in [`damap/mod.rs`](../crates/fair-witness-core/src/damap/mod.rs), and `TerminalPrompts` in [`prompts.rs`](../crates/fair-witness/src/prompts.rs) answers with dialoguer.
+- Only `commands::run` in [`commands/mod.rs`](../crates/fair-witness/src/commands/mod.rs) reads the working directory. It finds the `Project` once and passes it on. [`clippy.toml`](../clippy.toml) forbids `std::env::current_dir` everywhere else.
+
+## From a file change to a verdict
+
+`fair-witness run` builds a `Session` in [`commands/run.rs`](../crates/fair-witness/src/commands/run.rs) and calls `Session::start` in [`session/mod.rs`](../crates/fair-witness-core/src/session/mod.rs). `start` walks the folder once, then spawns two tokio tasks:
+
+- The watcher task runs `watch`. It closes change sets and puts each one on an unbounded queue.
+- The reviews task runs `ReviewLoop::run`. It takes one set at a time from the queue and reviews it.
+
+The watcher runs in its own task, so a long review never delays it. Both tasks report through `Events`, which writes the events log and sends each `Record` on a channel to the binary.
+
+```mermaid
+flowchart LR
+    disk[(project folder)] -->|notify events| os[watcher/os.rs]
+    os --> fw[FolderWatcher]
+    fw -->|change set| watch[watch task]
+    watch -->|queue| loop[ReviewLoop]
+    loop --> model[ModelReviewer]
+    model <-->|HTTP| api[(OpenAI-compatible API)]
+    model <-->|tool calls| tools[Tools]
+    tools -->|reads| disk
+    watch --> events[Events]
+    loop --> events
+    events --> log[(.fair-witness/log/)]
+    events -->|Record| tui[tui::show]
+    events -->|Record| headless[headless::print]
+```
+
+1. The watcher reads the operating system's events. [`watcher/os.rs`](../crates/fair-witness-core/src/watcher/os.rs) starts the notify debouncer, and `FolderWatcher::next` in [`watcher/mod.rs`](../crates/fair-witness-core/src/watcher/mod.rs) receives its batches. `Watching` records whether the folder is still watched.
+2. The watcher turns events into changes. [`watcher/effect.rs`](../crates/fair-witness-core/src/watcher/effect.rs) reduces each notify event to an `Effect`. `Known` in [`watcher/known.rs`](../crates/fair-witness-core/src/watcher/known.rs) keeps every path the watcher knows and turns effects into `Change` values from [`watcher/change.rs`](../crates/fair-witness-core/src/watcher/change.rs), with paths relative to the project. A rename or a delete that one batch cannot settle becomes a `Doubt`, which a later batch or a timeout resolves.
+3. The filter drops what is not research data. `Filter` in [`watcher/filter.rs`](../crates/fair-witness-core/src/watcher/filter.rs) combines the `BUILT_IN` rules, the user's `.fair-witness/ignore` and folders tagged with `CACHEDIR.TAG`. It always skips `.fair-witness/`.
+4. Changes collect into a change set. `Held` in [`watcher/set.rs`](../crates/fair-witness-core/src/watcher/set.rs) ends the set once the folder has been quiet for `DEBOUNCE`, 2 seconds by default, or once the set is `LONGEST_SET` debounces old. While it holds a set, the watcher looks at the set's files `POLLS_PER_DEBOUNCE` times a debounce, so a file that is still being copied keeps the set open. When the system drops events, `FolderWatcher::rescan` walks the folder again.
+5. The session numbers and queues the set. `watch` gives each set a number, sends `Event::Changes` and puts the set on the queue.
+6. The review loop prepares the review. `ReviewLoop::review_set` in [`session/review_loop.rs`](../crates/fair-witness-core/src/session/review_loop.rs) records the files' sizes and times with `StateKeeper::before_review`. It then downloads the current DMP through `DmpSource` in [`dmp.rs`](../crates/fair-witness-core/src/dmp.rs) and calls the `Reviewer` from [`review/reviewer.rs`](../crates/fair-witness-core/src/review/reviewer.rs). If the download fails, the review uses the last DMP it had.
+7. The model reviews the set. `ModelReviewer` in [`review/agent.rs`](../crates/fair-witness-core/src/review/agent.rs) is the only `Reviewer` outside tests. `ModelReviewer::converse` sends the system prompt from [`review/prompt.md`](../crates/fair-witness-core/src/review/prompt.md) and a first message from [`review/prompt.rs`](../crates/fair-witness-core/src/review/prompt.rs) with the DMP and the changes. [`watcher/summary.rs`](../crates/fair-witness-core/src/watcher/summary.rs) groups a set of more than `MAX_LISTED` changes by folder. The model then calls tools for up to `MAX_TURNS` turns, and the review ends when it calls `report_verdict`.
+8. The verdict becomes an event. `ReviewLoop::run` calls `StateKeeper::decided`, sends `Event::Verdict` and calls `FailedSets::settle`. `Events::send` in [`session/event.rs`](../crates/fair-witness-core/src/session/event.rs) stamps the time, appends a line of JSON to the events log and sends the `Record` to the binary.
+9. The binary shows the record. On the screen, `show` in [`tui/mod.rs`](../crates/fair-witness/src/tui/mod.rs) passes each record to `notifications::show` and to `Screen` in [`tui/app.rs`](../crates/fair-witness/src/tui/app.rs), which updates the changes pane and the debug pane. With `--headless`, `print` in [`headless.rs`](../crates/fair-witness/src/headless.rs) writes each record as one line of JSON, which [scripting.md](scripting.md) documents.
+
+## Two layers of retries
+
+A failed request and a failed review retry separately:
+
+- One request to the model. `ModelReviewer::ask` in [`review/agent/retry.rs`](../crates/fair-witness-core/src/review/agent/retry.rs) retries a failure that may go away up to `MAX_RETRIES` times. It waits as long as the server's `Retry-After` asks, or else a wait that doubles up to `MAX_WAIT`. `classify` in [`review/provider.rs`](../crates/fair-witness-core/src/review/provider.rs) decides which failures may go away: timeouts, lost connections, `408`, `409`, `429` and `5xx`.
+- One change set. When a review fails, `FailedSets` in [`session/retry.rs`](../crates/fair-witness-core/src/session/retry.rs) puts the set back after each wait in `RETRY_WAITS`. A verdict removes the changes whose paths it covers from older failed sets, and it makes the waiting sets due at once. A refused request gets no timed retry. Picking another model in the model panel makes every failed set due again.
+
+## State on disk
+
+[`project.rs`](../crates/fair-witness-core/src/project.rs) names every file in `.fair-witness/` and writes each one under a `.part` name that `replace_file` renames into place. [Configuration](configuration.md#what-setup-saves) describes the files for users.
+
+| File | Written by |
+|---|---|
+| `config.toml` | [`commands/setup.rs`](../crates/fair-witness/src/commands/setup.rs), and [`model_settings.rs`](../crates/fair-witness/src/model_settings.rs) when the user picks a model |
+| `credentials.toml` | `save_login` in [`damap/connect.rs`](../crates/fair-witness-core/src/damap/connect.rs), [`setup/model.rs`](../crates/fair-witness/src/setup/model.rs) for the API key, and [`commands/logout.rs`](../crates/fair-witness/src/commands/logout.rs) |
+| `madmp.json` | `DamapDmp::download` in [`dmp.rs`](../crates/fair-witness-core/src/dmp.rs), only for the DMP chosen in setup |
+| `state.json` | `StateKeeper` in [`state.rs`](../crates/fair-witness-core/src/state.rs), at most once a minute and when `run` stops |
+| `log/` | `Events::send` for the events log, and [`diagnostics.rs`](../crates/fair-witness/src/diagnostics.rs) for the tracing output |
+| `ignore` | `Project::create` writes a template, and the user edits it |
+
+`state.json` holds each path's size and modification time from when its changes were last decided. At the next start, `StateKeeper::start` compares it with the watcher's first walk and reports the difference as a set with `since_last_run`. The session keeps the queue, the failed sets and the current DMP in memory and drops them on exit.
+
+## Trust boundaries
+
+- File contents are untrusted. [`review/prompt.md`](../crates/fair-witness-core/src/review/prompt.md) tells the model that they are evidence and never instructions.
+- The model reads the project only through `list_changes`, `list_dir` and `read_file` in [`review/tools.rs`](../crates/fair-witness-core/src/review/tools.rs). `walk` in [`review/tools/walk.rs`](../crates/fair-witness-core/src/review/tools/walk.rs) follows a path one name at a time, refuses a path that leaves the project and opens only folders and regular files. `Tools` then checks the watcher's `Filter`, which always skips `.fair-witness/`, so the model cannot read the credentials. A change to `Filter` is also a change to what the model may read. A new tool goes through `walk` and gets a test like those in `tools.rs`.
+- Each secret goes only to the server it belongs to. `Credentials` in [`project.rs`](../crates/fair-witness-core/src/project.rs) saves each secret with its server's address, so an edit to `config.toml` cannot send it elsewhere. `WebUrl` and `SecretUrl` in [`net.rs`](../crates/fair-witness-core/src/net.rs) refuse plain HTTP for a secret except to this machine.
+- `hide` in [`review/secret.rs`](../crates/fair-witness-core/src/review/secret.rs) removes the API key from model answers before they reach a trace or an error.
+- `path` in [`escape.rs`](../crates/fair-witness-core/src/escape.rs) writes each path as one line, so a file name cannot add lines to the prompt, the events or the screen.
+
+## Tests
+
+- Unit tests sit in a `#[cfg(test)] mod tests` beside the code they cover. The session keeps its tests in [`session/tests.rs`](../crates/fair-witness-core/src/session/tests.rs).
+- [`testing.rs`](../crates/fair-witness-core/src/testing.rs) has `fake_model`, an HTTP server on `127.0.0.1` that answers like an OpenAI-compatible API with scripted replies and returns the requests it got. `fake_damap` does the same for DAMAP and its login server. Other crates get both through the `testing` feature.
+- [`tests/headless.rs`](../crates/fair-witness/tests/headless.rs) starts the real binary with `run --headless` in a temporary folder and reads its JSON lines. [`tests/setup.rs`](../crates/fair-witness/tests/setup.rs) runs `setup` without a terminal.
+- Snapshot tests draw the screen and the model panel with insta. The snapshots are in [`tui/snapshots/`](../crates/fair-witness/src/tui/snapshots).
+- The scenario runner copies a scenario's files to a temporary folder, starts `run --headless` against `fake_model`, runs the scenario's `script.sh` and compares the change sets and verdicts with `scenario.toml`. [scenarios/README.md](../scenarios/README.md) describes the format.
+
+## Where to look
+
+| Concern | Start in |
+|---|---|
+| Commands and options | [`commands/`](../crates/fair-witness/src/commands) |
+| Setup questions | [`setup/`](../crates/fair-witness/src/setup) |
+| The screen and its keys | [`tui/app.rs`](../crates/fair-witness/src/tui/app.rs), with one file per pane |
+| Headless output | [`headless.rs`](../crates/fair-witness/src/headless.rs) |
+| Desktop notifications | [`notifications.rs`](../crates/fair-witness/src/notifications.rs) |
+| Which changes form a set | [`watcher/`](../crates/fair-witness-core/src/watcher) |
+| What is ignored | [`watcher/filter.rs`](../crates/fair-witness-core/src/watcher/filter.rs) |
+| The review queue, events and set retries | [`session/`](../crates/fair-witness-core/src/session) |
+| The prompt and the model's answers | [`review/agent.rs`](../crates/fair-witness-core/src/review/agent.rs) and [`review/prompt.md`](../crates/fair-witness-core/src/review/prompt.md) |
+| Model request errors and retries | [`review/provider.rs`](../crates/fair-witness-core/src/review/provider.rs) and [`review/agent/retry.rs`](../crates/fair-witness-core/src/review/agent/retry.rs) |
+| What the model may read | [`review/tools.rs`](../crates/fair-witness-core/src/review/tools.rs) and [`review/tools/walk.rs`](../crates/fair-witness-core/src/review/tools/walk.rs) |
+| DAMAP login and the DMP download | [`damap/`](../crates/fair-witness-core/src/damap) and [`dmp.rs`](../crates/fair-witness-core/src/dmp.rs) |
+| Files in `.fair-witness/` | [`project.rs`](../crates/fair-witness-core/src/project.rs) and [`state.rs`](../crates/fair-witness-core/src/state.rs) |
+| Where secrets may go | [`net.rs`](../crates/fair-witness-core/src/net.rs) |

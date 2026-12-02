@@ -134,7 +134,8 @@ lists by name live next to the code. Leave them alone and never commit them.
 
 ## Code
 
-For where things live, ask the `how` skill or read `crates/`. These rules hold across the code:
+For where things live, read [docs/architecture.md](docs/architecture.md), then ask the `how`
+skill or read `crates/`. These rules hold across the code:
 
 - `fair-witness-core` holds what runs without a terminal. It never depends on ratatui,
   crossterm, dialoguer or notify-rust (`cargo tree -p fair-witness-core` shows none of them) and
