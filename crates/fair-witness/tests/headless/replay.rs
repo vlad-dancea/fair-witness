@@ -138,6 +138,31 @@ fn lists_the_sets_of_a_range_without_a_model() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn says_a_url_without_its_user_info_in_the_heading() {
+    let (repo, _) = three_commits();
+    let nowhere = tempfile::tempdir().unwrap();
+    let url = format!("file://user:s3cr3t@localhost{}", path(repo.path()));
+
+    let run = Run::replay(nowhere.path(), &[&url], &[]);
+    let events = sets_and_verdicts(&run);
+    let (code, stderr) = run.stop_with_stderr();
+
+    assert_eq!(code, Some(0));
+    assert_eq!(events.len(), 3);
+    assert_eq!(
+        stderr,
+        [
+            format!(
+                "Replaying 3 commits of file://localhost{}",
+                path(repo.path())
+            ),
+            "Changes are not checked.".to_string()
+        ]
+    );
+}
+
 #[test]
 fn never_touches_the_git_files_of_the_caller() {
     let (repo, _) = three_commits();
@@ -166,10 +191,14 @@ fn exits_with_2_when_it_cannot_start() {
     let (root, dmp_file) = unset_folder_with_a_dmp();
     let repo_path = path(repo.path());
     let not_a_repository = path(root.path());
-    let cases: [(&[&str], String); 4] = [
+    let cases: [(&[&str], String); 5] = [
         (
             &[not_a_repository],
             format!("error: could not clone {not_a_repository}: "),
+        ),
+        (
+            &["https://user:s3cr3t@127.0.0.1:9/x.git"],
+            "error: could not clone https://127.0.0.1:9/x.git: ".to_string(),
         ),
         (
             &[repo_path, "--to", "nowhere"],
@@ -200,6 +229,7 @@ fn exits_with_2_when_it_cannot_start() {
         assert_eq!(run.exit_code(), Some(2), "{arguments:?}");
         let line = run.stderr_until("error:").pop().unwrap();
         assert!(line.starts_with(&error), "{line}");
+        assert!(!line.contains("s3cr3t"), "{line}");
         assert_eq!(run.stdout.iter().count(), 0);
     }
 }

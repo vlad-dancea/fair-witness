@@ -73,6 +73,8 @@ pub(crate) struct History {
     /// The rules that `run` applies, read before the first commit is checked out, so that no
     /// commit can change which of its own paths a review may read.
     filter: Filter,
+    /// What `open` was given as fair-witness shows it, which is without the user info of a URL.
+    source: String,
     /// Oldest first.
     commits: Vec<Commit>,
 }
@@ -99,18 +101,19 @@ impl History {
         std::fs::create_dir(&work).context("could not make a folder for the history")?;
         let filter = Filter::new(&work)?;
         let clone = temp.path().join("git");
+        let shown = shown(source);
         let mut command = git();
         command
             .args(["clone", "--bare", "--quiet", "--"])
             .arg(source)
             .arg(&clone);
-        run(&format!("clone {source}"), command)?;
+        run(&format!("clone {shown}"), command)?;
 
-        let to = commit_of(&clone, source, range.to.as_deref().unwrap_or("HEAD"))?;
+        let to = commit_of(&clone, &shown, range.to.as_deref().unwrap_or("HEAD"))?;
         let from = range
             .from
             .as_deref()
-            .map(|from| commit_of(&clone, source, from))
+            .map(|from| commit_of(&clone, &shown, from))
             .transpose()?;
         let mut list = git_in(&clone);
         list.args(["rev-list", "--first-parent", "--reverse", "--parents"])
@@ -118,15 +121,21 @@ impl History {
         if let Some(from) = from {
             list.arg(format!("^{from}"));
         }
-        let listed = run(&format!("list the commits of {source}"), list)?;
+        let listed = run(&format!("list the commits of {shown}"), list)?;
         let commits = parse_commits(&listed)?;
         Ok(Self {
             _temp: temp,
             git: clone,
             work,
             filter,
+            source: shown,
             commits,
         })
+    }
+
+    /// The source that was opened, as fair-witness shows it.
+    pub(crate) fn source(&self) -> &str {
+        &self.source
     }
 
     /// The folder that each commit is checked out in, which is the project folder of its review.
@@ -242,6 +251,24 @@ impl History {
                 short(&commit.id)
             )
         })
+    }
+}
+
+/// `source` as fair-witness shows it, which for a URL is without its user info, since that can hold
+/// a token. A path, and an scp-style `user@host:path`, stay as given. The text is cut and not
+/// parsed, since a URL that a parser refuses, such as one with a bad port, would be shown whole.
+fn shown(source: &str) -> String {
+    let Some((scheme, rest)) = source.split_once("://") else {
+        return source.to_string();
+    };
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    match authority.rsplit_once('@') {
+        Some((_, host)) if is_scheme => format!("{scheme}://{host}{tail}"),
+        _ => source.to_string(),
     }
 }
 

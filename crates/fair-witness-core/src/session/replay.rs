@@ -32,6 +32,12 @@ impl Replay {
         })
     }
 
+    /// The source as fair-witness shows it, which for a URL is without its user info, since that
+    /// can hold a token.
+    pub fn source(&self) -> &str {
+        self.history.source()
+    }
+
     /// How many commits the replay goes through, which is the number of its change sets or more.
     pub fn commit_count(&self) -> usize {
         self.history.commit_count()

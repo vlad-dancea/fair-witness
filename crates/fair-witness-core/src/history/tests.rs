@@ -318,3 +318,50 @@ fn reports_a_file_that_becomes_a_submodule_as_deleted_and_one_that_stops_being_o
 
     assert_eq!(replayed(&repo, &Range::default()), line);
 }
+
+#[test]
+fn shows_a_url_without_its_user_info_and_a_path_as_given() {
+    let cases = [
+        ("https://user:token@host/x.git", "https://host/x.git"),
+        (
+            "https://token@host:8443/x.git?a=1",
+            "https://host:8443/x.git?a=1",
+        ),
+        // An `@` that a password should have escaped.
+        ("https://user:p@ss@host/x.git", "https://host/x.git"),
+        ("ssh://git@host/x.git", "ssh://host/x.git"),
+        // A URL that a parser refuses is still not echoed with its token.
+        (
+            "file://user:token@localhost/tmp/x",
+            "file://localhost/tmp/x",
+        ),
+        (
+            "https://user:token@host:port/x.git",
+            "https://host:port/x.git",
+        ),
+        ("https://host/x.git", "https://host/x.git"),
+        ("git@github.com:me/x.git", "git@github.com:me/x.git"),
+        ("me@host:dir/with://colons", "me@host:dir/with://colons"),
+        ("/home/me/a@b/repo", "/home/me/a@b/repo"),
+        ("../repo", "../repo"),
+        ("C:\\work\\repo", "C:\\work\\repo"),
+    ];
+
+    for (source, shown) in cases {
+        assert_eq!(super::shown(source), shown, "{source}");
+    }
+}
+
+#[test]
+fn leaves_the_token_of_a_url_out_of_the_error_for_a_repository_it_cannot_clone() {
+    let error = History::open("https://user:s3cr3t@127.0.0.1:9/x.git", &Range::default())
+        .err()
+        .unwrap()
+        .to_string();
+
+    assert!(
+        error.starts_with("could not clone https://127.0.0.1:9/x.git: "),
+        "{error}"
+    );
+    assert!(!error.contains("s3cr3t"), "{error}");
+}

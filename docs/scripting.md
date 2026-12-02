@@ -119,7 +119,7 @@ fair-witness replay ~/research/my-project --from v1.0 --to v2.0 --dmp-file dmp.j
 
 `replay` clones the repository into a temporary folder, never writes into the repository, and removes the clone when it ends. It needs `git` on the `PATH`. The reviews read the files of the commit being replayed, in a folder without a `.git`, so the model cannot read the history or the commits to come. `replay` checks out the next commit only after the set before it is decided.
 
-Before the events, stderr says `Replaying 12 commits of ~/research/my-project`, and then which DMP the reviews use. Without `--dmp-file` and a model, `replay` prints the sets only, and stderr says that the changes are not checked.
+Before the events, stderr says `Replaying 12 commits of ~/research/my-project`, and then which DMP the reviews use. When `<repo>` is a URL, `replay` leaves the user name and password out of that line and of its errors, so `https://user:token@host/x.git` shows as `https://host/x.git`. Without `--dmp-file` and a model, `replay` prints the sets only, and stderr says that the changes are not checked.
 
 ### What a set holds
 

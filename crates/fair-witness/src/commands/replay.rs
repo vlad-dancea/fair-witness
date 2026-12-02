@@ -76,7 +76,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         .context("cloning the repository failed")
         .and_then(|replay| replay)
         .map_err(Failure::NotStarted)?;
-    let start = start(replay, &args.repo, checking, &args.ai).map_err(Failure::NotStarted)?;
+    let start = start(replay, checking, &args.ai).map_err(Failure::NotStarted)?;
     let Start {
         heading,
         replaying,
@@ -94,12 +94,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     printed.map_err(Failure::Failed)
 }
 
-fn start(
-    mut replay: Replay,
-    source: &str,
-    checking: Option<Checking>,
-    ai: &AiArgs,
-) -> Result<Start> {
+fn start(mut replay: Replay, checking: Option<Checking>, ai: &AiArgs) -> Result<Start> {
     let commits = replay.commit_count();
     let (dmp, status) = match checking {
         Some(Checking {
@@ -120,7 +115,7 @@ fn start(
     }
     let noun = if commits == 1 { "commit" } else { "commits" };
     Ok(Start {
-        heading: format!("Replaying {commits} {noun} of {source}"),
+        heading: format!("Replaying {commits} {noun} of {}", replay.source()),
         replaying: replay.start(),
         dmp,
         status,
