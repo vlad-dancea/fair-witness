@@ -15,8 +15,7 @@ author of a pull request approve it. When a second reviewer joins, set
 approvals are already dismissed. From then on, a pull request that Copilot opens without a
 person behind it needs one approval more, because
 `require_extra_approval_for_unattributed_changes` is on. With no approvals required, that
-setting has no effect. CodeRabbit is not a required check, but its review threads have to be
-resolved like any other.
+setting has no effect.
 
 `check` is the only required check. dist's `plan` job runs on every pull request too, but it is
 not required. The `publish` job pushes `v*` tags, which this branch ruleset does not cover.
