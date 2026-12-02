@@ -37,9 +37,9 @@
 
 | Code | When |
 |---|---|
-| `0` | `run` was stopped. With `--headless`, stdin closed or it got `Ctrl+C` or SIGTERM |
+| `0` | `setup` or `logout` finished, or `run` was stopped. With `--headless`, `run` stops when stdin closes or it gets `Ctrl+C` or SIGTERM |
 | `1` | `run` failed while watching, such as when nothing reads its events, or `setup` or `logout` failed |
-| `2` | `run` could not start, such as in a folder that is not set up or with a model or effort the API refuses. Any command exits with 2 on an option it does not take |
+| `2` | `run` could not start, such as in a folder that is not set up or with a model or effort the API refuses. Any command exits with 2 on an option it does not take or when it cannot read the current folder |
 
 [Stopping and exit codes](scripting.md#stopping-and-exit-codes) describes when `--headless` stops.
 
