@@ -470,6 +470,9 @@ async fn looks_through_the_folder_again_when_the_system_dropped_events() {
     fs::remove_dir_all(root.join("data/old")).unwrap();
     write(root, "data/new/b.csv", "b");
     fs::write(root.join("data/edited.csv"), "b").unwrap();
+    // notify finds the notice only after the events queued before it, and a file's time can be
+    // older than its event, so the notice can come more than a debounce after a dropped write.
+    tokio::time::sleep(DEBOUNCE * 2).await;
     let dropped = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
     let batch = vec![DebouncedEvent::new(dropped, Instant::now())];
     batches.send((Instant::now(), Ok(batch))).unwrap();
