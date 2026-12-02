@@ -16,7 +16,7 @@ use super::prompt::{self, SYSTEM_PROMPT};
 use super::provider::{
     asks_to_allow_effort, blip, openai_compatible, refused, timed_out, why_failed,
 };
-use super::steps::{Input, Refused, Step, StepFuture, StepOutcome};
+use super::reviewer::{Input, Refused, ReviewFuture, Reviewer};
 use super::tools::Tools;
 use super::{Trace, Verdict};
 use crate::model::{Effort, ModelChoice};
@@ -120,23 +120,6 @@ impl ModelStep {
         self.choice_changed.clone()
     }
 
-    pub async fn run(&self, input: &Input<'_>, trace: &(dyn Fn(Trace) + Sync)) -> Result<Verdict> {
-        let choice = self.choice();
-        let reviewed = self.converse(input, &choice, trace);
-        match tokio::time::timeout(self.review_timeout, reviewed).await {
-            Ok(reviewed) => reviewed,
-            Err(_) => {
-                let why = format!(
-                    "the model {} gave no verdict within {}",
-                    choice.model,
-                    spoken(self.review_timeout)
-                );
-                trace(Trace::Failed(why.clone()));
-                Err(anyhow!(why))
-            }
-        }
-    }
-
     /// Talks with the model about the changes until it hands in a verdict.
     async fn converse(
         &self,
@@ -149,8 +132,7 @@ impl ModelStep {
         // it would keep the review's timeout from firing.
         let (root, changes) = (input.root.to_path_buf(), input.changes.to_vec());
         let gone = tokio::task::spawn_blocking(move || prompt::gone(&root, &changes)).await?;
-        let about_changes =
-            prompt::about_changes(input.changes, input.since_last_run, &gone, input.found);
+        let about_changes = prompt::about_changes(input.changes, input.since_last_run, &gone);
         let lines = input
             .changes
             .iter()
@@ -416,13 +398,28 @@ impl ModelStep {
     }
 }
 
-impl Step for ModelStep {
-    fn decide<'a>(
+impl Reviewer for ModelStep {
+    fn review<'a>(
         &'a self,
         input: &'a Input<'a>,
         trace: &'a (dyn Fn(Trace) + Sync),
-    ) -> StepFuture<'a> {
-        Box::pin(async move { Ok(StepOutcome::Decided(self.run(input, trace).await?)) })
+    ) -> ReviewFuture<'a> {
+        Box::pin(async move {
+            let choice = self.choice();
+            let reviewed = self.converse(input, &choice, trace);
+            match tokio::time::timeout(self.review_timeout, reviewed).await {
+                Ok(reviewed) => reviewed,
+                Err(_) => {
+                    let why = format!(
+                        "the model {} gave no verdict within {}",
+                        choice.model,
+                        spoken(self.review_timeout)
+                    );
+                    trace(Trace::Failed(why.clone()));
+                    Err(anyhow!(why))
+                }
+            }
+        })
     }
 }
 
@@ -528,7 +525,6 @@ mod tests {
             dmp,
             changes,
             since_last_run: false,
-            found: &[],
         }
     }
 
@@ -566,7 +562,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let verdict = reviewer
-            .run(
+            .review(
                 &input(
                     root.path(),
                     r#"{"dmp": {"dataset": [{"personal_data": "no"}]}}"#,
@@ -655,7 +651,7 @@ mod tests {
             )
             .unwrap();
             reviewer
-                .run(&input(root.path(), "{}", &[]), &|_| {})
+                .review(&input(root.path(), "{}", &[]), &|_| {})
                 .await
                 .unwrap();
             let mut body = server.join().unwrap().remove(0).1;
@@ -691,7 +687,7 @@ mod tests {
         .unwrap();
 
         reviewer
-            .run(&input(root.path(), "{}", &[]), &|_| {})
+            .review(&input(root.path(), "{}", &[]), &|_| {})
             .await
             .unwrap();
 
@@ -725,7 +721,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         reviewer(endpoint)
-            .run(
+            .review(
                 &input(root.path(), "{}", &[Change::Created("log.txt".into())]),
                 &|trace| traces.lock().unwrap().push(trace),
             )
@@ -777,7 +773,7 @@ mod tests {
             .collect();
 
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &changes), &|_| {})
+            .review(&input(root.path(), "{}", &changes), &|_| {})
             .await
             .unwrap();
 
@@ -813,7 +809,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &changes), &|trace| {
+            .review(&input(root.path(), "{}", &changes), &|trace| {
                 traces.lock().unwrap().push(trace);
             })
             .await
@@ -862,7 +858,7 @@ mod tests {
         let traces = Mutex::new(Vec::new());
         let asked = Instant::now();
         let verdict = reviewer(endpoint)
-            .run(
+            .review(
                 &input(root.path(), "{}", &[Change::Created("log.txt".into())]),
                 &|trace| traces.lock().unwrap().push(trace),
             )
@@ -980,7 +976,7 @@ mod tests {
                     let (url, server) = fake_model(vec![reply, verdict().into()]);
                     let traces = Mutex::new(Vec::new());
                     let verdict = timed_reviewer(url, Duration::from_secs(1), REVIEW_TIMEOUT)
-                        .run(&input(&root, "{}", &[]), &|trace| {
+                        .review(&input(&root, "{}", &[]), &|trace| {
                             traces.lock().unwrap().push(trace);
                         })
                         .await
@@ -1029,7 +1025,7 @@ mod tests {
         let traces = Mutex::new(Vec::new());
         let asked = Instant::now();
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace);
             })
             .await
@@ -1068,7 +1064,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace);
             })
             .await
@@ -1113,7 +1109,7 @@ mod tests {
             let (endpoint, server) = fake_model(vec![failure(status, message)]);
             let traces = Mutex::new(Vec::new());
             let e = reviewer(endpoint)
-                .run(&input(root.path(), "{}", &[]), &|trace| {
+                .review(&input(root.path(), "{}", &[]), &|trace| {
                     traces.lock().unwrap().push(trace);
                 })
                 .await
@@ -1154,7 +1150,7 @@ mod tests {
         for reviewer in [endless, unsendable] {
             let traces = Mutex::new(Vec::new());
             let e = reviewer
-                .run(&input(root.path(), "{}", &[]), &|trace| {
+                .review(&input(root.path(), "{}", &[]), &|trace| {
                     traces.lock().unwrap().push(trace);
                 })
                 .await
@@ -1188,7 +1184,7 @@ mod tests {
             let (endpoint, server) = fake_model(replies);
             let traces = Mutex::new(Vec::new());
             let e = reviewer(endpoint)
-                .run(&input(root.path(), "{}", &[]), &|trace| {
+                .review(&input(root.path(), "{}", &[]), &|trace| {
                     traces.lock().unwrap().push(trace);
                 })
                 .await
@@ -1225,7 +1221,7 @@ mod tests {
         let traces = Mutex::new(Vec::new());
         let asked = Instant::now();
         let e = reviewer
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace);
             })
             .await
@@ -1263,13 +1259,13 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let verdict = reviewer
-            .run(&input(root.path(), "{}", &changes), &|trace| {
+            .review(&input(root.path(), "{}", &changes), &|trace| {
                 traces.lock().unwrap().push(trace)
             })
             .await
             .unwrap();
         reviewer
-            .run(&input(root.path(), "{}", &changes), &|_| {})
+            .review(&input(root.path(), "{}", &changes), &|_| {})
             .await
             .unwrap();
         reviewer.set_choice(ModelChoice {
@@ -1277,7 +1273,7 @@ mod tests {
             effort: "low".parse().unwrap(),
         });
         reviewer
-            .run(&input(root.path(), "{}", &changes), &|_| {})
+            .review(&input(root.path(), "{}", &changes), &|_| {})
             .await
             .unwrap();
         reviewer.set_choice(ModelChoice {
@@ -1285,7 +1281,7 @@ mod tests {
             effort: Effort::default(),
         });
         reviewer
-            .run(&input(root.path(), "{}", &changes), &|_| {})
+            .review(&input(root.path(), "{}", &changes), &|_| {})
             .await
             .unwrap();
 
@@ -1354,7 +1350,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let e = reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace)
             })
             .await
@@ -1383,7 +1379,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let e = reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace)
             })
             .await
@@ -1429,7 +1425,7 @@ mod tests {
             let (endpoint, server) = fake_model(vec![reply]);
 
             let e = reviewer(endpoint)
-                .run(&input(root.path(), "{}", &[]), &|_| {})
+                .review(&input(root.path(), "{}", &[]), &|_| {})
                 .await
                 .unwrap_err();
 
@@ -1464,7 +1460,7 @@ mod tests {
             let (endpoint, server) = fake_model(replies);
             let traces = Mutex::new(Vec::new());
             let e = reviewer(endpoint)
-                .run(
+                .review(
                     &input(
                         root.path(),
                         r#"{"dmp": {"title": "Consent study"}}"#,
@@ -1503,7 +1499,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         let verdict = reviewer(endpoint)
-            .run(
+            .review(
                 &input(root.path(), "{}", &[Change::Created("data/a.csv".into())]),
                 &|trace| traces.lock().unwrap().push(trace),
             )
@@ -1548,7 +1544,7 @@ mod tests {
 
             let traces = Mutex::new(Vec::new());
             let e = reviewer
-                .run(&input(root.path(), "{}", &[]), &|trace| {
+                .review(&input(root.path(), "{}", &[]), &|trace| {
                     traces.lock().unwrap().push(trace);
                 })
                 .await
@@ -1578,7 +1574,7 @@ mod tests {
 
         let traces = Mutex::new(Vec::new());
         reviewer(endpoint)
-            .run(&input(root.path(), "{}", &[]), &|trace| {
+            .review(&input(root.path(), "{}", &[]), &|trace| {
                 traces.lock().unwrap().push(trace)
             })
             .await

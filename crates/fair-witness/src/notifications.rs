@@ -88,7 +88,7 @@ mod tests {
         let reviewer = ModelStep::new(&ai, Some("sk-test".to_string())).unwrap();
         let mut records = Session::new(Project::new(root.path().to_path_buf()))
             .debounce(Duration::from_millis(50))
-            .reviewing(empty_dmp(), vec![Arc::new(reviewer)])
+            .reviewing(empty_dmp(), Arc::new(reviewer))
             .start()
             .unwrap();
         fs::write(root.path().join("notes.txt"), "Ask about consent").unwrap();

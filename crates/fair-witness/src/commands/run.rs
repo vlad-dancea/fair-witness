@@ -225,7 +225,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
                 }
             };
             session = session
-                .reviewing(dmp.clone(), vec![reviewer.clone()])
+                .reviewing(dmp.clone(), reviewer.clone())
                 .following(source)
                 .trying_again_on(reviewer.choice_changed());
             tracing::info!("{}", dmp.status);

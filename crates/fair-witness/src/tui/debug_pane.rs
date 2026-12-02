@@ -1043,10 +1043,7 @@ mod tests {
         let log = project.run_log().unwrap().events;
         let mut records = Session::new(project)
             .debounce(Duration::from_millis(50))
-            .reviewing(
-                empty_dmp(),
-                vec![Arc::new(ModelStep::new(&ai, None).unwrap())],
-            )
+            .reviewing(empty_dmp(), Arc::new(ModelStep::new(&ai, None).unwrap()))
             .logging_to(log.clone())
             .start()
             .unwrap();
