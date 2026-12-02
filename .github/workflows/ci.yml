@@ -33,6 +33,8 @@ jobs:
         with:
           # No later step pushes, so the token is not left behind in .git/config.
           persist-credentials: false
+          # check:commits compares the branch with origin/main, which needs the history.
+          fetch-depth: 0
 
       - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
 

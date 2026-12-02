@@ -140,9 +140,8 @@ async fn post(
     endpoint: &SecretUrl<String>,
     form: &[(&str, &str)],
 ) -> Result<Result<Response, Refusal>> {
-    let response = http
-        .post(endpoint.as_str())
-        .form(form)
+    let response = endpoint
+        .post_form(http, form)
         .send()
         .await
         .context("could not reach the login server")?;
