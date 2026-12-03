@@ -19,7 +19,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _, WatcherKind};
 
-use arrival::{Arrival, map, relative, stat};
+use arrival::{Arrival, event_record, map, relative, stat};
 pub use line::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
 use storage::Volumes;
 pub use storage::{Storage, StorageKind};
@@ -529,19 +529,17 @@ impl Session {
                 if !found {
                     continue;
                 }
-                let Some(relative_path) = relative(&self.root, &path) else {
-                    continue;
-                };
-                let stat = stat(&path);
-                let record = Record::Event {
-                    event: EventName::Found,
-                    path: relative_path,
-                    entry: stat.entry,
-                    size: stat.size,
-                    storage: self.volumes.kind(&path, stat.device),
-                    tracker: None,
-                };
-                self.writer.write(Timestamp::now(), record)?;
+                let record = event_record(
+                    &self.root,
+                    EventName::Found,
+                    &path,
+                    stat(&path),
+                    &mut self.volumes,
+                    None,
+                );
+                if let Some(record) = record {
+                    self.writer.write(Timestamp::now(), record)?;
+                }
             }
         }
         Ok(())

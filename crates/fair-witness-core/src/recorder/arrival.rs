@@ -152,15 +152,7 @@ pub(super) fn map(
         .into_iter()
         .zip(arrival.stats)
         .filter_map(|(path, stat)| {
-            let relative = relative(root, &path)?;
-            let record = Record::Event {
-                event: name,
-                path: relative,
-                entry: stat.entry,
-                size: stat.size,
-                storage: volumes.kind(&path, stat.device),
-                tracker,
-            };
+            let record = event_record(root, name, &path, stat, volumes, tracker)?;
             let walk = match (name, stat.entry) {
                 (EventName::CreateFolder | EventName::Create, Entry::Folder) => Some(true),
                 (EventName::RenameTo, Entry::Folder) => Some(false),
@@ -173,6 +165,25 @@ pub(super) fn map(
             Some((record, walk))
         })
         .collect()
+}
+
+/// The line for an event at `path`, or `None` for a path that `relative` leaves out.
+pub(super) fn event_record(
+    root: &Path,
+    name: EventName,
+    path: &Path,
+    stat: Stat,
+    volumes: &mut Volumes,
+    tracker: Option<usize>,
+) -> Option<Record> {
+    Some(Record::Event {
+        event: name,
+        path: relative(root, path)?,
+        entry: stat.entry,
+        size: stat.size,
+        storage: volumes.kind(path, stat.device),
+        tracker,
+    })
 }
 
 /// A watch that failed, for the folder it names, if any.
