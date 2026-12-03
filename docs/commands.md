@@ -5,6 +5,7 @@
 | `fair-witness setup` | Set up the current folder, or change its DAMAP login, DMP or model |
 | `fair-witness run` | Watch the folder and check each change set against the DMP |
 | `fair-witness replay` | Replay a git repository's history, one commit per change set, as JSON lines |
+| `fair-witness record` | Record every file event in the folder as JSON lines, for a study of file activity |
 | `fair-witness logout` | End the DAMAP session and forget the saved login for this folder |
 
 `fair-witness <command> --help` lists every option of a command.
@@ -49,13 +50,24 @@
 
 With `--dmp-file`, `--ai-url` and `--model`, `replay` checks each set. With none of them, it prints the sets only. With some of them, it cannot start and says which flag is missing.
 
+## `record` options
+
+`record` writes every file event in the project folder to `.fair-witness/recording/events.jsonl`, as [Recording file activity](recording.md) describes. It needs no setup, no DAMAP and no model, and it sends nothing over the network.
+
+| Flag | Environment variable | |
+|---|---|---|
+| `--project <dir>` | | Record this folder instead of the current one. The project is the nearest folder at or above it that holds `.fair-witness/`, or this folder if none does |
+| `--max-size <MB>` | | Stop when the recording reaches this size, in megabytes (default 2048) |
+
+`record status` says whether a recorder runs for the folder, and prints the recording's path, its size and its last line. `record stop` stops the recorder that runs for the folder and waits until it has exited. Both take `--project`.
+
 ## Exit codes
 
 | Code | When |
 |---|---|
-| `0` | `setup` or `logout` finished, `run` was stopped, or `replay` replayed every commit or was stopped |
-| `1` | `run` or `replay` failed while it went on, such as when nothing reads its events or when `replay` cannot read a commit or stops early, or `setup` or `logout` failed |
-| `2` | `run` or `replay` could not start, such as in a folder that is not set up, with a model or effort the API refuses, or for a repository that cannot be cloned. Any command exits with 2 on an option it does not accept or when it cannot read the current folder |
+| `0` | `setup` or `logout` finished, `run` or `record` was stopped, or `replay` replayed every commit or was stopped |
+| `1` | `run`, `record` or `replay` failed while it went on, such as when nothing reads its events, when the recording reaches its size limit or when `replay` cannot read a commit or stops early, or `setup` or `logout` failed |
+| `2` | `run`, `record` or `replay` could not start, such as in a folder that is not set up, while another `record` runs for the folder, with a model or effort the API refuses, or for a repository that cannot be cloned. Any command exits with 2 on an option it does not accept or when it cannot read the current folder |
 
 [Stopping and exit codes](scripting.md#stopping-and-exit-codes) describes when `run --headless` stops, and [Replaying a git history](scripting.md#replaying-a-git-history) when `replay` does.
 

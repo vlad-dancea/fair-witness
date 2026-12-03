@@ -35,6 +35,7 @@ You need a login for a DAMAP that holds a DMP for your project, and an AI model 
 - [How reviews work](docs/how-reviews-work.md): change sets, what the model reads, failed reviews and changes while `run` is off
 - [Configuration](docs/configuration.md): setup without prompts, API keys, the files in `.fair-witness/`, what is ignored and a local DAMAP
 - [Running from a script](docs/scripting.md): `fair-witness run --headless`, its events and its exit codes, and `fair-witness replay` for a git history
+- [Recording file activity](docs/recording.md): `fair-witness record`, which writes every file event in a folder down for a study, and its record format
 - [Troubleshooting](docs/troubleshooting.md): what the error messages mean and what to do
 - [Development](docs/development.md): the crates and their rules, tests, pull requests and releases
 - [Architecture](docs/architecture.md): how the crates divide the work and how a change becomes a verdict, for contributors
