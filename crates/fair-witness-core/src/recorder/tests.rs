@@ -98,21 +98,25 @@ fn records_a_file_that_lives_for_milliseconds_and_the_names_of_a_rename() {
     fs::remove_file(root.path().join("brief.tmp")).unwrap();
     fs::write(root.path().join("a.csv"), "1,2\n").unwrap();
     fs::rename(root.path().join("a.csv"), root.path().join("b.csv")).unwrap();
-    let lines = wait_for(root.path(), |events| !of(events, "b.csv").is_empty());
+    let lines = wait_for(root.path(), |events| {
+        !of(events, "b.csv").is_empty()
+            && names(events, "brief.tmp").contains(&EventName::CloseWrite)
+    });
     stop(running);
 
     let events = events(&lines);
     let brief = of(&events, "brief.tmp");
+    // A child process that a test running alongside starts holds a copy of each open file until
+    // it starts its program, so the system can report the last close after the removal.
+    let opened_and_removed: Vec<_> = brief
+        .iter()
+        .filter(|seen| seen.0 != EventName::CloseWrite)
+        .cloned()
+        .collect();
+    assert_eq!(opened_and_removed.len(), 2, "{brief:#?}");
+    assert_eq!(opened_and_removed[0].0, EventName::CreateFile);
     assert_eq!(
-        names(&events, "brief.tmp"),
-        [
-            EventName::CreateFile,
-            EventName::CloseWrite,
-            EventName::RemoveFile
-        ]
-    );
-    assert_eq!(
-        brief[2],
+        opened_and_removed[1],
         (
             EventName::RemoveFile,
             "brief.tmp".to_string(),
@@ -120,6 +124,7 @@ fn records_a_file_that_lives_for_milliseconds_and_the_names_of_a_rename() {
             None
         )
     );
+    assert_eq!(brief.len(), 3, "{brief:#?}");
     let renamed: Vec<_> = lines
         .iter()
         .filter_map(|line| match &line.record {
@@ -154,7 +159,12 @@ fn records_what_the_live_watcher_skips_but_not_its_own_files() {
     fs::write(root.path().join(".git/HEAD"), "ref").unwrap();
     fs::write(root.path().join(".fair-witness/ignore"), "*.log\n").unwrap();
     fs::write(root.path().join("last"), "").unwrap();
-    let lines = wait_for(root.path(), |events| !of(events, "last").is_empty());
+    let lines = wait_for(root.path(), |events| {
+        !of(events, "last").is_empty()
+            && ["node_modules/x.js", ".git/HEAD"]
+                .iter()
+                .all(|path| names(events, path).contains(&EventName::CloseWrite))
+    });
     stop(running);
 
     let events = events(&lines);
@@ -185,7 +195,7 @@ fn records_the_files_of_a_new_folder_and_watches_a_folder_moved_in() {
     wait_for(root.path(), |events| !of(events, "moved").is_empty());
     fs::write(root.path().join("moved/deep/later.csv"), "123").unwrap();
     let lines = wait_for(root.path(), |events| {
-        !of(events, "moved/deep/later.csv").is_empty()
+        names(events, "moved/deep/later.csv").contains(&EventName::CloseWrite)
             && !of(events, "new/sub/early.csv").is_empty()
     });
     stop(running);
