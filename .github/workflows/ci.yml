@@ -44,6 +44,25 @@ jobs:
 
       - run: mise run check
 
+  # Temporary: runs the recorder's tests once on macOS and Windows before the record pull request
+  # merges, and is removed again in it.
+  record-platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --locked -p fair-witness-core -p fair-witness --all-targets -- -D warnings
+      - run: cargo test --locked -p fair-witness-core recorder
+      - run: cargo test --locked -p fair-witness --test headless record
+
   # Decides whether main differs from the latest release in what gets built: the sources, the
   # dependencies or how dist builds them. Changes to this file, the README, mise.toml or the
   # scenario runner in crates/fair-witness-scenarios alone are checked but not released, because
