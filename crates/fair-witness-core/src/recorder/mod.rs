@@ -125,8 +125,14 @@ impl Recording {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
         };
-        let free = try_lock(&file).with_context(|| format!("could not lock {}", path.display()))?;
-        Ok(!free)
+        // A shared lock, so that two checks at once do not take each other for a recorder.
+        match file.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(fs::TryLockError::WouldBlock) => Ok(true),
+            Err(fs::TryLockError::Error(e)) => {
+                Err(e).with_context(|| format!("could not lock {}", path.display()))
+            }
+        }
     }
 }
 
