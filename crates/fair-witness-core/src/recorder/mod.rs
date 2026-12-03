@@ -442,7 +442,18 @@ impl Session {
     }
 
     fn run(mut self) -> Result<StopReason> {
-        let reason = self.record_until_stopped()?;
+        let reason = match self.record_until_stopped() {
+            Ok(reason) => reason,
+            Err(e) => {
+                // The error may be the file's own, so the line is only a try.
+                let failed = Record::Stop {
+                    reason: StopReason::Failed,
+                };
+                let _ = self.writer.write(Timestamp::now(), failed);
+                let _ = self.writer.flush();
+                return Err(e);
+            }
+        };
         self.writer
             .write(Timestamp::now(), Record::Stop { reason })?;
         self.writer.flush()?;

@@ -126,7 +126,7 @@ pub enum StopReason {
     SizeLimit,
     /// The project folder was moved or deleted.
     FolderGone,
-    /// The system stopped delivering events.
+    /// The system stopped delivering events, or the recorder failed with an error.
     Failed,
 }
 

@@ -442,6 +442,24 @@ fn passes_its_size_limit_by_at_most_the_line_that_reached_it_and_the_stop_line()
 }
 
 #[test]
+fn writes_a_failed_stop_line_when_recording_fails() {
+    let root = tempfile::tempdir().unwrap();
+    let running = recorder(root.path()).start().unwrap();
+
+    // The recorder fails to remove a folder where the stop request goes.
+    fs::create_dir(root.path().join(".fair-witness/recording/stop")).unwrap();
+
+    assert!(running.ended.join().unwrap().is_err());
+    let last = lines(root.path()).pop().unwrap();
+    assert_eq!(
+        last.record,
+        Record::Stop {
+            reason: StopReason::Failed
+        }
+    );
+}
+
+#[test]
 fn starts_while_a_status_check_holds_the_lock_for_a_moment() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join(".fair-witness/recording");
