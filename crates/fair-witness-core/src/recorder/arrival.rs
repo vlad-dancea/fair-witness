@@ -215,7 +215,6 @@ mod tests {
     use notify::event::Flag;
 
     use super::*;
-    use crate::recorder::storage::StorageKind;
 
     fn arrival(result: notify::Result<Event>) -> Arrival {
         Arrival::now(result)
@@ -316,6 +315,7 @@ mod tests {
             .add_path(root.path().to_path_buf());
 
         let records = map(root.path(), arrival(Ok(close)), &mut volumes);
+        let storage = volumes.root().kind;
 
         assert_eq!(stat(&gone).entry, Entry::Gone);
         assert_eq!(
@@ -327,7 +327,7 @@ mod tests {
                         path: "gone.csv".to_string(),
                         entry: Entry::Gone,
                         size: None,
-                        storage: StorageKind::Unknown,
+                        storage,
                         tracker: None,
                     },
                     None,
@@ -338,7 +338,7 @@ mod tests {
                         path: ".".to_string(),
                         entry: Entry::Folder,
                         size: None,
-                        storage: StorageKind::Unknown,
+                        storage,
                         tracker: None,
                     },
                     None,
