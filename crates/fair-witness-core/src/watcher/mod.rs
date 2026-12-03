@@ -26,7 +26,8 @@ use effect::{Effect, arrived_at};
 pub(crate) use filter::Filter;
 use known::Known;
 pub use noise::NoiseRules;
-use os::{Delivery, explain, not_started, start, unwatched};
+pub(crate) use os::explain;
+use os::{Delivery, RESTART, not_started, start, unwatched};
 use set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set};
 pub use summary::{Listed, summarize};
 
@@ -186,7 +187,7 @@ impl FolderWatcher {
                 extend_set(&mut changes, found);
             }
             Err(e) => {
-                let (folder, cause) = explain(e);
+                let (folder, cause) = explain(e, RESTART);
                 self.watching = Watching::Stopped(format!(
                     "could not watch {} again after the system dropped events, so the project \
                      folder is no longer watched: {cause}",
