@@ -131,7 +131,7 @@ impl ChangesPane {
                     since: Instant::now(),
                 });
             }
-            Event::Verdict { set, verdict } if verdict.contradicts => {
+            Event::Verdict { set, verdict, .. } if verdict.contradicts => {
                 let field = verdict
                     .dmp_field
                     .map(|field| format!(" ({field})"))
@@ -144,7 +144,7 @@ impl ChangesPane {
                     ],
                 );
             }
-            Event::Verdict { set, verdict } => self.add_verdict(
+            Event::Verdict { set, verdict, .. } => self.add_verdict(
                 set,
                 vec![
                     "in line with the DMP:".fg(IN_LINE_GREEN),
@@ -176,7 +176,10 @@ impl ChangesPane {
                 self.note(format!("stopped writing the log in .fair-witness/log/: {error}").red());
             }
             Event::StateProblem { error } => self.note(error.yellow()),
-            Event::Trace { .. } | Event::DmpStatus { .. } | Event::WatchStopped { .. } => {}
+            Event::Trace { .. }
+            | Event::Step { .. }
+            | Event::DmpStatus { .. }
+            | Event::WatchStopped { .. } => {}
         }
     }
 
@@ -278,7 +281,7 @@ fn change_line(listed: &Listed) -> Line<'static> {
 
 #[cfg(test)]
 mod tests {
-    use fair_witness_core::review::Verdict;
+    use fair_witness_core::review::{MODEL_STEP, Verdict};
     use fair_witness_core::watcher::Change;
 
     use super::*;
@@ -313,6 +316,7 @@ mod tests {
     fn in_line(set: usize, explanation: &str) -> Event {
         Event::Verdict {
             set,
+            step: MODEL_STEP.to_string(),
             verdict: Verdict {
                 contradicts: false,
                 dmp_field: None,

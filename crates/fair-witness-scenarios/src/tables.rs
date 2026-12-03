@@ -1,6 +1,9 @@
 //! What the runner prints about the runs once they are done.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
+
+use fair_witness_core::review::StepResult;
 
 use crate::report::{Accuracy, Refused, RunOutcome, SetOutcome};
 use crate::run::Mode;
@@ -279,6 +282,59 @@ fn without_numbers(error: &str) -> String {
     shape
 }
 
+/// How many change sets each pre-filter in shadow mode would clear with each model and effort,
+/// and how many of those the scenario expects to contradict the DMP, which the pre-filter would
+/// miss.
+pub(crate) fn shadow(outcomes: &[RunOutcome]) -> String {
+    #[derive(Default)]
+    struct Counts {
+        sets: usize,
+        cleared: usize,
+        missed: usize,
+    }
+    let mut counts: BTreeMap<(&str, &str, &str), Counts> = BTreeMap::new();
+    for outcome in outcomes {
+        for set in &outcome.sets {
+            for (step, result) in &set.shadow {
+                let key = (outcome.model.as_str(), outcome.effort.name(), step.as_str());
+                let counts = counts.entry(key).or_default();
+                counts.sets += 1;
+                if let StepResult::Decided(verdict) = result
+                    && !verdict.contradicts
+                {
+                    counts.cleared += 1;
+                    counts.missed += usize::from(set.expected.contradicts);
+                }
+            }
+        }
+    }
+    if counts.is_empty() {
+        return String::new();
+    }
+    let mut rows = vec![
+        ["model", "effort", "pre-filter", "sets", "cleared", "misses"]
+            .map(str::to_string)
+            .to_vec(),
+    ];
+    for ((model, effort, step), counts) in counts {
+        rows.push(vec![
+            model.to_string(),
+            effort.to_string(),
+            step.to_string(),
+            counts.sets.to_string(),
+            counts.cleared.to_string(),
+            counts.missed.to_string(),
+        ]);
+    }
+    let mut text = "\nPre-filters in shadow mode, which changed no review:\n".to_string();
+    text.push_str(&columns(&rows, 3));
+    text.push_str(
+        "A pre-filter clears a set when it would decide that the set does not contradict the \
+         DMP. A miss is a cleared set that the scenario expects to contradict the DMP.\n",
+    );
+    text
+}
+
 /// The models and efforts the API refused, with what it said, which did not run.
 pub(crate) fn refused(refused: &[Refused]) -> String {
     let mut text = String::new();
@@ -362,6 +418,64 @@ mod tests {
     use crate::fixtures::{expected, record, review, review_failed, scenario, verdict};
     use crate::report::{self, Refused, judge};
     use crate::run::{Model, Ran};
+
+    #[test]
+    fn counts_the_sets_each_shadow_pre_filter_would_clear_and_the_contradictions_it_would_miss() {
+        let notes = scenario(
+            "notes-and-names",
+            vec![
+                expected(None, false, None),
+                expected(None, true, Some("dataset[0].personal_data")),
+                expected(None, false, None),
+                expected(None, false, None),
+            ],
+        );
+        let shadowed = |set: usize, outcome: serde_json::Value| {
+            record(json!({
+                "event": "step", "set": set, "step": "file-types", "shadow": true,
+                "outcome": outcome, "elapsed_ms": 0
+            }))
+        };
+        let cleared = json!({ "decided": { "contradicts": false, "explanation": "Notes." } });
+        let mut records = Vec::new();
+        for set in 1..=4 {
+            let mut review = review(set, 0, 1, (1, 1), verdict(set == 2, None));
+            let outcome = match set {
+                1 | 2 => cleared.clone(),
+                3 => json!({ "undecided": { "finding": "a.csv is not a note" } }),
+                _ => json!({ "failed": "down" }),
+            };
+            review.insert(2, shadowed(set, outcome));
+            records.extend(review);
+        }
+        // A later attempt at set 2 counts for nothing, since a deciding pre-filter would have
+        // ended the review at the first.
+        records.push(shadowed(2, json!({ "failed": "down" })));
+        // The model's own step is no shadow step.
+        records.push(record(json!({
+            "event": "step", "set": 1, "step": "model", "outcome": cleared, "elapsed_ms": 1
+        })));
+        let ran = Ran {
+            records,
+            error: None,
+        };
+
+        let outcome = judge(&notes, &Model::Fake, 1, &ran);
+
+        assert_eq!(
+            serde_json::to_value(&outcome.sets[2].shadow).unwrap(),
+            json!({ "file-types": { "undecided": { "finding": "a.csv is not a note" } } })
+        );
+        assert_eq!(
+            shadow(&[outcome]),
+            "
+Pre-filters in shadow mode, which changed no review:
+model  effort   pre-filter  sets  cleared  misses
+fake   default  file-types     4        2       1
+A pre-filter clears a set when it would decide that the set does not contradict the DMP. A miss is a cleared set that the scenario expects to contradict the DMP.
+"
+        );
+    }
 
     #[test]
     fn shows_the_accuracy_of_each_model_and_of_each_change_set() {

@@ -6,7 +6,9 @@ use anyhow::Result;
 use tokio::time::Instant;
 
 use super::{Event, Record};
-use crate::review::{Input, Refused, ReviewFuture, Reviewer, Trace, Verdict};
+use crate::review::{
+    Input, MODEL_STEP, Refused, ReviewFuture, Reviewer, StepResult, Trace, Verdict,
+};
 use crate::watcher::Change;
 
 pub(super) fn describe(event: &Event) -> String {
@@ -45,10 +47,34 @@ pub(super) fn describe(event: &Event) -> String {
             Trace::ToolResult { name, output, .. } => format!("#{set} {name}: {output}"),
             Trace::Failed(e) => format!("#{set} failed: {e}"),
         },
-        Event::Verdict { set, verdict } => format!(
-            "#{set} verdict: contradicts {} ({:?}): {}",
-            verdict.contradicts, verdict.dmp_field, verdict.explanation
-        ),
+        Event::Step {
+            set,
+            step,
+            shadow,
+            outcome,
+            ..
+        } => {
+            let shadow = if *shadow { " in shadow" } else { "" };
+            let outcome = match outcome {
+                StepResult::Decided(verdict) => {
+                    format!("decided: contradicts {}", verdict.contradicts)
+                }
+                StepResult::Undecided { finding } => format!("undecided: {finding:?}"),
+                StepResult::Failed(e) => format!("failed: {e}"),
+            };
+            format!("#{set} {step}{shadow} {outcome}")
+        }
+        Event::Verdict { set, step, verdict } => {
+            let by = if step == MODEL_STEP {
+                String::new()
+            } else {
+                format!(" by {step}")
+            };
+            format!(
+                "#{set} verdict{by}: contradicts {} ({:?}): {}",
+                verdict.contradicts, verdict.dmp_field, verdict.explanation
+            )
+        }
         Event::ReviewFailed {
             set,
             error,

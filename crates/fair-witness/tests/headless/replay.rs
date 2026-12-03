@@ -78,7 +78,7 @@ fn prints_the_same_sets_and_verdicts_on_every_run_with_stdin_closed() {
         if contradicts {
             verdict["dmp_field"] = json!("dataset[0].personal_data");
         }
-        json!({ "event": "verdict", "set": set, "verdict": verdict })
+        json!({ "event": "verdict", "set": set, "step": "model", "verdict": verdict })
     };
     let expected = vec![
         json!({ "event": "changes", "set": 1, "changes": [{ "created": "data/a.csv" }],

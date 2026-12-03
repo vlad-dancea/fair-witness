@@ -8,7 +8,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::dmp::DmpVersion;
 use crate::now;
-use crate::review::{self, Trace, Verdict};
+use crate::review::{self, MODEL_STEP, Measures, StepResult, Trace, Verdict};
 use crate::watcher::Change;
 
 /// Something that happened while watching, with the number of the change set it belongs to.
@@ -35,8 +35,25 @@ pub enum Event {
         set: usize,
         trace: Trace,
     },
+    /// A step of the review ran on the set: a pre-filter, or the model, which comes last.
+    Step {
+        set: usize,
+        /// The step's name, which `Step::name` gives and `MODEL_STEP` is for the model.
+        step: String,
+        /// Whether the step ran in shadow mode, so that its outcome changed nothing.
+        #[serde(default, skip_serializing_if = "review::is_false")]
+        shadow: bool,
+        outcome: StepResult,
+        elapsed_ms: u64,
+        #[serde(default, skip_serializing_if = "Measures::is_empty")]
+        measures: Measures,
+    },
     Verdict {
         set: usize,
+        /// The step that decided. A log from before there were others has none, since the model
+        /// decided every set then.
+        #[serde(default = "model_step")]
+        step: String,
         verdict: Verdict,
     },
     /// A review of the set failed, and the set stays undecided. With `retry_in_ms` it goes again
@@ -92,6 +109,10 @@ pub enum Event {
 
 fn first_attempt() -> usize {
     1
+}
+
+fn model_step() -> String {
+    MODEL_STEP.to_string()
 }
 
 impl Event {
@@ -309,5 +330,85 @@ mod tests {
                 "retry_in_ms": 120_000
             })
         );
+    }
+
+    #[test]
+    fn reads_a_verdict_from_a_log_of_before_steps_as_the_model_s() {
+        let line = r#"{"time":"2026-11-07T10:00:00Z","event":"verdict","set":2,"verdict":{"contradicts":false,"explanation":"Fine."}}"#;
+
+        let record: Record = serde_json::from_str(line).unwrap();
+
+        let verdict = Verdict {
+            contradicts: false,
+            dmp_field: None,
+            explanation: "Fine.".to_string(),
+        };
+        let event = Event::Verdict {
+            set: 2,
+            step: MODEL_STEP.to_string(),
+            verdict,
+        };
+        assert_eq!(record.event, event);
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({
+                "event": "verdict",
+                "set": 2,
+                "step": "model",
+                "verdict": { "contradicts": false, "explanation": "Fine." }
+            })
+        );
+    }
+
+    #[test]
+    fn writes_a_step_with_what_it_measured_and_whether_it_ran_in_shadow() {
+        let shadow = Event::Step {
+            set: 4,
+            step: "file-types".to_string(),
+            shadow: true,
+            outcome: StepResult::Undecided {
+                finding: Some("raw/a.csv is not analysis code".to_string()),
+            },
+            elapsed_ms: 0,
+            measures: Measures::new(),
+        };
+        let model = Event::Step {
+            set: 4,
+            step: MODEL_STEP.to_string(),
+            shadow: false,
+            outcome: StepResult::Failed("the API is down".to_string()),
+            elapsed_ms: 2100,
+            measures: Measures::from([("tokens_in".to_string(), 9787.into())]),
+        };
+
+        let json = [&shadow, &model].map(|event| serde_json::to_value(event).unwrap());
+
+        assert_eq!(
+            json,
+            [
+                json!({
+                    "event": "step",
+                    "set": 4,
+                    "step": "file-types",
+                    "shadow": true,
+                    "outcome": { "undecided": { "finding": "raw/a.csv is not analysis code" } },
+                    "elapsed_ms": 0
+                }),
+                json!({
+                    "event": "step",
+                    "set": 4,
+                    "step": "model",
+                    "outcome": { "failed": "the API is down" },
+                    "elapsed_ms": 2100,
+                    "measures": { "tokens_in": 9787 }
+                }),
+            ]
+        );
+        let [shadow_json, model_json] = json;
+        assert_eq!(
+            serde_json::from_value::<Event>(shadow_json).unwrap(),
+            shadow
+        );
+        assert_eq!(serde_json::from_value::<Event>(model_json).unwrap(), model);
     }
 }

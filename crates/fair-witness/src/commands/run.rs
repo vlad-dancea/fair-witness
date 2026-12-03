@@ -161,6 +161,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
         let reviewer = &checking.reviewing.settings.reviewer;
         session = session
             .reviewing(checking.reviewing.dmp.clone(), reviewer.clone())
+            .pre_filters(args.ai.pre_filters())
             .following(checking.dmp_source.clone())
             .trying_again_on(reviewer.choice_changed());
     }

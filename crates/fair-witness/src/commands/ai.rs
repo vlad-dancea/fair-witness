@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, bail};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{InTheClear, WebUrl, api_key_unencrypted};
 use fair_witness_core::project::{AiConfig, ApiKey};
-use fair_witness_core::review::{Api, ChoiceCheck, ModelReviewer};
+use fair_witness_core::review::{Api, ChoiceCheck, FileTypes, ModelReviewer, PreFilter};
 use fair_witness_core::session::RETRY_WAITS;
 
 /// What `--effort` takes besides a name, which `run` and `replay` word the same.
@@ -63,9 +63,34 @@ pub(super) struct AiArgs {
                 5, 15 and 15 minutes, for a caller that cannot wait, such as the scenario runner"
     )]
     pub(super) retry_wait_ms: Option<u64>,
+    #[arg(
+        long,
+        hide = true,
+        value_enum,
+        value_name = "STEP",
+        help = "Run this pre-filter in shadow mode, which logs what it would \
+                decide and changes no review, for a study; repeat for more"
+    )]
+    pub(super) shadow: Vec<Shadowed>,
+}
+
+/// A pre-filter that `--shadow` runs, by the name its `Step` gives the log.
+#[derive(Clone, Copy, PartialEq, Debug, clap::ValueEnum)]
+pub(super) enum Shadowed {
+    FileTypes,
 }
 
 impl AiArgs {
+    /// The pre-filters that `--shadow` asks for, each in shadow mode.
+    pub(super) fn pre_filters(&self) -> Vec<PreFilter> {
+        self.shadow
+            .iter()
+            .map(|shadowed| match shadowed {
+                Shadowed::FileTypes => PreFilter::Shadow(Arc::new(FileTypes)),
+            })
+            .collect()
+    }
+
     /// The waits between attempts at a failed set that `--retry-wait-ms` asks for, if it does.
     pub(super) fn retry_waits(&self) -> Option<Vec<Duration>> {
         let wait = Duration::from_millis(self.retry_wait_ms?);
@@ -212,6 +237,23 @@ mod tests {
             effort: effort.map(|name| name.parse().unwrap()),
             skip_model_check: false,
             retry_wait_ms: None,
+            shadow: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn names_each_shadowed_pre_filter_as_its_step_does() {
+        use clap::ValueEnum;
+
+        for shadowed in Shadowed::value_variants() {
+            let name = shadowed.to_possible_value().unwrap().get_name().to_string();
+            let args = AiArgs {
+                shadow: vec![*shadowed],
+                ..args(None, None)
+            };
+            let pre_filters = args.pre_filters();
+            assert_eq!(pre_filters[0].step().name(), name);
+            assert!(pre_filters[0].is_shadow());
         }
     }
 

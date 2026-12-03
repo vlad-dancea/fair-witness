@@ -27,7 +27,7 @@ pub(crate) fn show(event: &Event, comes_back: bool, updates: &UnboundedSender<Up
 /// The summary and body of the notification for `event`, if it gets one.
 fn content(event: &Event, comes_back: bool) -> Option<(String, String)> {
     match event {
-        Event::Verdict { set, verdict } if verdict.contradicts => {
+        Event::Verdict { set, verdict, .. } if verdict.contradicts => {
             let field = verdict
                 .dmp_field
                 .as_ref()

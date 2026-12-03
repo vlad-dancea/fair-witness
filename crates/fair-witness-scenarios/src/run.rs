@@ -284,6 +284,8 @@ fn witness_command(
         // `check` asked the API about each real model and effort before all their runs, and the
         // fake model answers only what the scenario expects.
         .arg("--skip-model-check")
+        // Shadow mode changes no review, so every run also says what the pre-filters would do.
+        .arg("--shadow=file-types")
         .arg(format!(
             "--debounce-ms={}",
             settings.debounce_for(scenario).as_millis()
@@ -782,6 +784,7 @@ mod tests {
                 "large",
                 "--effort=high",
                 "--skip-model-check",
+                "--shadow=file-types",
                 "--debounce-ms=500"
             ]
         );

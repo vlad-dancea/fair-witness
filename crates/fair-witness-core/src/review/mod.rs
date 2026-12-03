@@ -1,8 +1,10 @@
 mod agent;
+mod file_types;
 mod prompt;
 mod provider;
 mod reviewer;
 pub mod secret;
+mod step;
 mod tools;
 
 use serde::{Deserialize, Serialize};
@@ -12,9 +14,13 @@ use crate::dmp::DmpVersion;
 use crate::model::ModelChoice;
 
 pub use agent::{ChoiceCheck, ModelReviewer, spoken};
+pub use file_types::{CLEARED_KINDS, FileTypes, Kind};
 pub use prompt::first_message;
 pub use provider::{Api, list_models};
 pub use reviewer::{Input, Refused, ReviewFuture, Reviewer};
+pub use step::{
+    MODEL_STEP, Measures, PreFilter, Step, StepFuture, StepOutcome, StepResult, StepRun,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verdict {
