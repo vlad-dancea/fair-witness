@@ -382,6 +382,51 @@ fn says_it_is_alive_and_stops_when_the_folder_goes() {
 }
 
 #[test]
+fn records_what_is_queued_before_it_stops() {
+    use notify::event::{CreateKind, Event, EventKind};
+
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().canonicalize().unwrap().join("project");
+    fs::create_dir(&root).unwrap();
+    let files: Vec<_> = (0..5).map(|n| format!("{n}.csv")).collect();
+    for file in &files {
+        fs::write(root.join(file), "").unwrap();
+    }
+    let (session, stopper) = recorder(&root).alive_every(Duration::ZERO).open().unwrap();
+    for file in &files {
+        let created = Event::new(EventKind::Create(CreateKind::File)).add_path(root.join(file));
+        stopper
+            .0
+            .send(Message::Arrival(Arrival::now(Ok(created))))
+            .unwrap();
+    }
+    let log = parent.path().join("events.jsonl");
+    fs::rename(recording(&root).events(), &log).unwrap();
+    fs::remove_dir_all(&root).unwrap();
+
+    assert_eq!(session.run().unwrap(), StopReason::FolderGone);
+    let lines: Vec<Line> = fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let events = events(&lines);
+    for file in &files {
+        assert_eq!(
+            names(&events, file).first(),
+            Some(&EventName::CreateFile),
+            "{events:#?}"
+        );
+    }
+    assert_eq!(
+        lines.last().unwrap().record,
+        Record::Stop {
+            reason: StopReason::FolderGone
+        }
+    );
+}
+
+#[test]
 fn stops_at_its_size_limit_and_does_not_start_over_it() {
     let root = tempfile::tempdir().unwrap();
     fill(root.path(), MB - 2000);

@@ -495,12 +495,14 @@ impl Session {
             if now >= next_stop_check {
                 if self.stop_file.exists() {
                     remove_if_there(&self.stop_file)?;
+                    self.record_queued()?;
                     return Ok(StopReason::Stopped);
                 }
                 next_stop_check = now + STOP_CHECK_EVERY;
             }
             if now >= next_alive {
                 if !self.root.is_dir() {
+                    self.record_queued()?;
                     return Ok(StopReason::FolderGone);
                 }
                 self.writer.write(Timestamp::now(), Record::Alive)?;
@@ -508,6 +510,19 @@ impl Session {
                 next_alive = now + self.alive_every;
             }
         }
+    }
+
+    /// Records the arrivals still queued from before now, which happened before the stop. A
+    /// burst that goes on cannot hold the stop up, since what arrives later is left out.
+    fn record_queued(&mut self) -> Result<()> {
+        let stop = Timestamp::now();
+        while let Ok(Message::Arrival(arrival)) = self.receiver.try_recv() {
+            if arrival.time > stop || self.writer.full() {
+                break;
+            }
+            self.record(arrival)?;
+        }
+        Ok(())
     }
 
     fn record(&mut self, arrival: Arrival) -> Result<()> {
