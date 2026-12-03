@@ -14,7 +14,22 @@ fn recording(root: &Path) -> Recording {
 }
 
 fn recorder(root: &Path) -> Recorder {
-    Recorder::new(root.to_path_buf(), recording(root), "1.2.3")
+    Recorder::new(recording(root), "1.2.3")
+}
+
+/// Fills the recording with `alive` lines up to at most `bytes`, less than one line short.
+fn fill(root: &Path, bytes: u64) {
+    let time: jiff::Timestamp = "2026-12-03T10:00:00Z".parse().unwrap();
+    let mut line = serde_json::to_string(&Line {
+        time,
+        session: time,
+        record: Record::Alive,
+    })
+    .unwrap();
+    line.push('\n');
+    let events = recording(root).events();
+    fs::create_dir_all(events.parent().unwrap()).unwrap();
+    fs::write(events, line.repeat(bytes as usize / line.len())).unwrap();
 }
 
 /// Starts recording `root` and waits until every folder in it is watched.
@@ -348,7 +363,8 @@ fn says_it_is_alive_and_stops_when_the_folder_goes() {
 #[test]
 fn stops_at_its_size_limit_and_does_not_start_over_it() {
     let root = tempfile::tempdir().unwrap();
-    let running = recorder(root.path()).max_size(2000).start().unwrap();
+    fill(root.path(), MB - 2000);
+    let running = recorder(root.path()).max_size(1).start().unwrap();
 
     for n in 0..200 {
         if running.ended.is_finished() {
@@ -358,7 +374,7 @@ fn stops_at_its_size_limit_and_does_not_start_over_it() {
         thread::sleep(Duration::from_millis(5));
     }
     let reason = running.ended.join().unwrap().unwrap();
-    let again = recorder(root.path()).max_size(2000).start();
+    let again = recorder(root.path()).max_size(1).start();
 
     assert_eq!(reason, StopReason::SizeLimit);
     let last = lines(root.path()).pop().unwrap();
@@ -368,10 +384,13 @@ fn stops_at_its_size_limit_and_does_not_start_over_it() {
             reason: StopReason::SizeLimit
         }
     );
-    let error = again.err().unwrap().to_string();
-    assert!(
-        error.ends_with("move it away, or start again with a larger --max-size"),
-        "{error}"
+    assert_eq!(
+        again.err().unwrap().to_string(),
+        format!(
+            "{} has reached its limit of 1 MB; move it away, or start again with a larger \
+             --max-size",
+            recording(root.path()).events().display()
+        )
     );
 }
 

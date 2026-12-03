@@ -82,14 +82,10 @@ async fn record(project: &Project, recording: Recording, max_size: u64) -> Resul
     let signalled = headless::signalled().map_err(Failure::NotStarted)?;
     tokio::pin!(signalled);
     let events = recording.events();
-    let Running { stopper, ended } = Recorder::new(
-        project.root().to_path_buf(),
-        recording,
-        env!("CARGO_PKG_VERSION"),
-    )
-    .max_size(max_size.saturating_mul(MB))
-    .start()
-    .map_err(Failure::NotStarted)?;
+    let Running { stopper, ended } = Recorder::new(recording.clone(), env!("CARGO_PKG_VERSION"))
+        .max_size(max_size)
+        .start()
+        .map_err(Failure::NotStarted)?;
     eprintln!(
         "Recording every file event in {} to {}. Stop with Ctrl+C or `fair-witness record stop`.",
         project.root().display(),
@@ -108,12 +104,7 @@ async fn record(project: &Project, recording: Recording, max_size: u64) -> Resul
         .map_err(|_| anyhow!("the recorder crashed"))??;
     match reason {
         StopReason::Stopped => Ok(()),
-        StopReason::SizeLimit => Err(anyhow!(
-            "the recording reached its limit of {max_size} MB and stopped; move {} away, or \
-             start again with a larger --max-size",
-            events.display()
-        )
-        .into()),
+        StopReason::SizeLimit => Err(recording.size_limit(max_size).into()),
         StopReason::FolderGone => Err(anyhow!(
             "{} was moved or deleted, so the recording stopped",
             project.root().display()

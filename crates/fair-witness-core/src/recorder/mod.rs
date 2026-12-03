@@ -32,6 +32,7 @@ use crate::watcher::{explain, not_started};
 const RESTART: &str = "fair-witness record";
 /// The limit on the recording's size, in MB, unless the user sets another.
 pub const DEFAULT_MAX_SIZE_MB: u64 = 2048;
+const MB: u64 = 1024 * 1024;
 const EVENTS_FILE: &str = "events.jsonl";
 /// Held by the recorder while it runs. The system lets go of it when the process ends, also
 /// when it crashes.
@@ -49,6 +50,7 @@ const TAIL: u64 = 64 * 1024;
 /// The recording of a project folder, in `.fair-witness/recording/`.
 #[derive(Debug, Clone)]
 pub struct Recording {
+    root: PathBuf,
     dir: PathBuf,
 }
 
@@ -65,12 +67,18 @@ pub struct Status {
 impl Recording {
     pub fn of(project: &Project) -> Self {
         Self {
+            root: project.root().to_path_buf(),
             dir: project.root().join(DIR_NAME).join(RECORDING_DIR),
         }
     }
 
     pub fn events(&self) -> PathBuf {
         self.dir.join(EVENTS_FILE)
+    }
+
+    /// What to say when the recording has reached its limit of `max_size` MB.
+    pub fn size_limit(&self, max_size: u64) -> anyhow::Error {
+        size_limit(&self.events(), max_size)
     }
 
     pub fn status(&self) -> Result<Status> {
@@ -131,6 +139,14 @@ fn try_lock(file: &File) -> io::Result<bool> {
     }
 }
 
+fn size_limit(events: &Path, max_size: u64) -> anyhow::Error {
+    anyhow!(
+        "{} has reached its limit of {max_size} MB; move it away, or start again with a larger \
+         --max-size",
+        events.display()
+    )
+}
+
 fn last_line(file: &mut File, size: u64) -> io::Result<Option<Line>> {
     file.seek(SeekFrom::Start(size.saturating_sub(TAIL)))?;
     let mut tail = Vec::new();
@@ -143,9 +159,9 @@ fn last_line(file: &mut File, size: u64) -> io::Result<Option<Line>> {
 
 /// Records every file event in a project folder into its `Recording`.
 pub struct Recorder {
-    root: PathBuf,
     recording: Recording,
     version: String,
+    /// In MB.
     max_size: u64,
     alive_every: Duration,
 }
@@ -183,19 +199,18 @@ enum Coverage {
 
 impl Recorder {
     /// `version` is the version of fair-witness, which the start line of each session names.
-    pub fn new(root: PathBuf, recording: Recording, version: &str) -> Self {
+    pub fn new(recording: Recording, version: &str) -> Self {
         Self {
-            root,
             recording,
             version: version.to_string(),
-            max_size: DEFAULT_MAX_SIZE_MB * 1024 * 1024,
+            max_size: DEFAULT_MAX_SIZE_MB,
             alive_every: ALIVE_EVERY,
         }
     }
 
-    /// The limit on the size of the whole recording, in bytes.
-    pub fn max_size(mut self, bytes: u64) -> Self {
-        self.max_size = bytes;
+    /// The limit on the size of the whole recording, in MB.
+    pub fn max_size(mut self, megabytes: u64) -> Self {
+        self.max_size = megabytes;
         self
     }
 
@@ -217,33 +232,12 @@ impl Recorder {
         let stop_file = dir.join(STOP_FILE);
         // A request that came after the last recorder stopped is not for this one.
         remove_if_there(&stop_file)?;
-        let root = self
-            .root
+        let root = &self.recording.root;
+        let root = root
             .canonicalize()
-            .with_context(|| format!("could not find {}", self.root.display()))?;
-
-        let path = self.recording.events();
-        let file = append_private(&path)?;
-        let mut written = file
-            .metadata()
-            .with_context(|| format!("could not read {}", path.display()))?
-            .len();
-        if written >= self.max_size {
-            bail!(
-                "{} is {} MB, which is its limit of {} MB; move it away, or start again with a \
-                 larger --max-size",
-                path.display(),
-                written / (1024 * 1024),
-                self.max_size / (1024 * 1024),
-            );
-        }
-        let mut file = BufWriter::new(file);
-        // After a crash in the middle of a line, that line stays one bad line.
-        if !ends_a_line(&path, written)? {
-            file.write_all(b"\n")
-                .with_context(|| format!("could not write {}", path.display()))?;
-            written += 1;
-        }
+            .with_context(|| format!("could not find {}", root.display()))?;
+        let time = now();
+        let writer = Writer::open(self.recording.events(), self.max_size, time)?;
 
         let (sender, receiver) = mpsc::channel();
         let from_notify = sender.clone();
@@ -262,7 +256,6 @@ impl Recorder {
             _ => Coverage::Recursive,
         };
 
-        let time = now();
         let volumes = Volumes::new(&root);
         let start = Record::Start {
             format: FORMAT,
@@ -275,13 +268,7 @@ impl Recorder {
             root,
             coverage,
             watcher,
-            writer: Writer {
-                path,
-                file,
-                written,
-                max_size: self.max_size,
-                session: time,
-            },
+            writer,
             volumes,
             receiver,
             stop_file,
@@ -314,7 +301,7 @@ impl Recorder {
             if Instant::now() >= deadline {
                 bail!(
                     "a recording of {} is already running; stop it with `fair-witness record stop`",
-                    self.root.display()
+                    self.recording.root.display()
                 );
             }
             thread::sleep(Duration::from_millis(10));
@@ -364,11 +351,39 @@ struct Writer {
     file: BufWriter<File>,
     /// The size of the whole recording, with what is still buffered.
     written: u64,
+    /// In MB.
     max_size: u64,
     session: Timestamp,
 }
 
 impl Writer {
+    /// Opens the recording at `path` to append the lines of the session that starts at
+    /// `session`, unless the recording has reached `max_size` MB.
+    fn open(path: PathBuf, max_size: u64, session: Timestamp) -> Result<Self> {
+        let file = append_private(&path)?;
+        let mut written = file
+            .metadata()
+            .with_context(|| format!("could not read {}", path.display()))?
+            .len();
+        if written >= max_size.saturating_mul(MB) {
+            return Err(size_limit(&path, max_size));
+        }
+        let mut file = BufWriter::new(file);
+        // After a crash in the middle of a line, that line stays one bad line.
+        if !ends_a_line(&path, written)? {
+            file.write_all(b"\n")
+                .with_context(|| format!("could not write {}", path.display()))?;
+            written += 1;
+        }
+        Ok(Self {
+            path,
+            file,
+            written,
+            max_size,
+            session,
+        })
+    }
+
     fn write(&mut self, time: Timestamp, record: Record) -> Result<()> {
         let line = Line {
             time,
@@ -391,7 +406,7 @@ impl Writer {
     }
 
     fn full(&self) -> bool {
-        self.written >= self.max_size
+        self.written >= self.max_size.saturating_mul(MB)
     }
 }
 
