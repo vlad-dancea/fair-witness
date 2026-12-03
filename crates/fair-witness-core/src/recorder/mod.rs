@@ -2,7 +2,7 @@
 //! researchers work, without the live watcher's filter, debounce or merging.
 
 mod arrival;
-mod record;
+mod line;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _, WatcherKind};
 
 use arrival::{Arrival, map, relative, stat};
-pub use record::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
+pub use line::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
 use storage::Volumes;
 pub use storage::{Storage, StorageKind};
 
@@ -117,13 +117,17 @@ impl Recording {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
         };
-        match file.try_lock() {
-            Ok(()) => Ok(false),
-            Err(fs::TryLockError::WouldBlock) => Ok(true),
-            Err(fs::TryLockError::Error(e)) => {
-                Err(e).with_context(|| format!("could not lock {}", path.display()))
-            }
-        }
+        let free = try_lock(&file).with_context(|| format!("could not lock {}", path.display()))?;
+        Ok(!free)
+    }
+}
+
+/// Takes the lock on `file`, or says `false` when another process holds it.
+fn try_lock(file: &File) -> io::Result<bool> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(e)) => Err(e),
     }
 }
 
@@ -258,7 +262,7 @@ impl Recorder {
             _ => Coverage::Recursive,
         };
 
-        let session = now();
+        let time = now();
         let volumes = Volumes::new(&root);
         let start = Record::Start {
             format: FORMAT,
@@ -267,7 +271,7 @@ impl Recorder {
             backend: backend(kind).to_string(),
             storage: volumes.root().clone(),
         };
-        let mut thread = Thread {
+        let mut session = Session {
             root,
             coverage,
             watcher,
@@ -276,7 +280,7 @@ impl Recorder {
                 file,
                 written,
                 max_size: self.max_size,
-                session,
+                session: time,
             },
             volumes,
             receiver,
@@ -284,12 +288,12 @@ impl Recorder {
             alive_every: self.alive_every,
             _lock: lock,
         };
-        thread.watch_root()?;
-        thread.writer.write(session, start)?;
-        thread.writer.flush()?;
+        session.watch_root()?;
+        session.writer.write(time, start)?;
+        session.writer.flush()?;
         let ended = thread::Builder::new()
             .name("recorder".to_string())
-            .spawn(move || thread.run())
+            .spawn(move || session.run())
             .context("could not start the recorder")?;
         Ok(Running {
             stopper: Stopper(sender),
@@ -306,21 +310,16 @@ impl Recorder {
             .open(&path)
             .with_context(|| format!("could not open {}", path.display()))?;
         let deadline = Instant::now() + LOCK_PATIENCE;
-        loop {
-            match lock.try_lock() {
-                Ok(()) => return Ok(lock),
-                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(fs::TryLockError::WouldBlock) => bail!(
+        while !try_lock(&lock).with_context(|| format!("could not lock {}", path.display()))? {
+            if Instant::now() >= deadline {
+                bail!(
                     "a recording of {} is already running; stop it with `fair-witness record stop`",
                     self.root.display()
-                ),
-                Err(fs::TryLockError::Error(e)) => {
-                    return Err(e).with_context(|| format!("could not lock {}", path.display()));
-                }
+                );
             }
+            thread::sleep(Duration::from_millis(10));
         }
+        Ok(lock)
     }
 }
 
@@ -396,8 +395,8 @@ impl Writer {
     }
 }
 
-/// What the recorder's thread owns.
-struct Thread {
+/// What one session of recording owns, on the recorder's thread.
+struct Session {
     root: PathBuf,
     coverage: Coverage,
     watcher: RecommendedWatcher,
@@ -409,7 +408,7 @@ struct Thread {
     _lock: File,
 }
 
-impl Thread {
+impl Session {
     /// Watches the project folder itself, which has to work for the recording to start.
     fn watch_root(&mut self) -> Result<()> {
         let mode = match self.coverage {

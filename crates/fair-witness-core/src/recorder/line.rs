@@ -57,6 +57,19 @@ pub enum Record {
     Stop { reason: StopReason },
 }
 
+impl Record {
+    /// The value of the line's `record` field.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Start { .. } => "start",
+            Self::Event { .. } => "event",
+            Self::Gap { .. } => "gap",
+            Self::Alive => "alive",
+            Self::Stop { .. } => "stop",
+        }
+    }
+}
+
 /// The kind of an event, as notify names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -144,5 +157,44 @@ mod tests {
             r#"{"time":"2026-12-03T10:00:01.5Z","session":"2026-12-03T10:00:00.123Z","record":"event","event":"rename_from","path":"data/a.csv","entry":"gone","storage":"local","tracker":7}"#
         );
         assert_eq!(serde_json::from_str::<Line>(&text).unwrap(), line);
+    }
+
+    #[test]
+    fn names_each_record_as_its_line_does() {
+        let records = [
+            Record::Start {
+                format: FORMAT,
+                version: "1.2.3".to_string(),
+                os: "linux".to_string(),
+                backend: "inotify".to_string(),
+                storage: Storage {
+                    kind: StorageKind::Local,
+                    filesystem: None,
+                    sync: None,
+                },
+            },
+            Record::Event {
+                event: EventName::Found,
+                path: "a".to_string(),
+                entry: Entry::File,
+                size: None,
+                storage: StorageKind::Local,
+                tracker: None,
+            },
+            Record::Gap {
+                reason: GapReason::Error,
+                path: None,
+                message: "lost".to_string(),
+            },
+            Record::Alive,
+            Record::Stop {
+                reason: StopReason::Failed,
+            },
+        ];
+
+        for record in records {
+            let value = serde_json::to_value(&record).unwrap();
+            assert_eq!(value["record"], record.name());
+        }
     }
 }

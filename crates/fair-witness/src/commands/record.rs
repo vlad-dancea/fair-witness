@@ -145,13 +145,10 @@ fn print_status(project: &Project, recording: &Recording, status: &Status) {
         events.display()
     );
     if let Some(last) = &status.last {
-        let record = serde_json::to_value(&last.record)
-            .ok()
-            .and_then(|value| value["record"].as_str().map(str::to_string))
-            .unwrap_or_default();
         println!(
-            "The last line was written at {} with the record `{record}`.",
-            last.time
+            "The last line was written at {} with the record `{}`.",
+            last.time,
+            last.record.name()
         );
     }
 }

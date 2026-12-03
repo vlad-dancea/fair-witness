@@ -6,7 +6,7 @@ use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind, RemoveKind, 
 use notify::{ErrorKind, Event, EventKind};
 
 use super::RESTART;
-use super::record::{Entry, EventName, GapReason, Record};
+use super::line::{Entry, EventName, GapReason, Record};
 use super::storage::{Volumes, device};
 use crate::escape;
 use crate::project::DIR_NAME;
