@@ -18,8 +18,8 @@ use crate::review::{
 };
 use crate::state::StateKeeper;
 use crate::testing::{
-    Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer, too_many_requests,
-    tool_call,
+    Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer, rda_dmp,
+    too_many_requests, tool_call,
 };
 
 /// Long enough for the watcher to wait out its debounce and the review to finish.
@@ -99,7 +99,7 @@ async fn ends_when_a_review_panics() {
         [
             r#"#1 changes [Created("results.csv")]"#,
             "#1 reviewing",
-            "#1 DMP File 44136fa355b3",
+            "#1 DMP File ec89159f21fc",
         ]
     );
 }
@@ -144,7 +144,7 @@ async fn ends_with_why_once_the_project_folder_is_moved() {
         [
             r#"#1 changes [Created("results.csv")]"#,
             "#1 reviewing",
-            "#1 DMP File 44136fa355b3",
+            "#1 DMP File ec89159f21fc",
             "watching stopped: the project folder was moved or deleted, so it is no longer \
              watched; start `fair-witness run` again in its new place",
         ]
@@ -195,8 +195,8 @@ async fn collects_the_changes_made_during_a_review_in_sets_of_their_own() {
         [
             r#"#1 changes [Created("results.csv")]"#,
             "#1 reviewing",
-            "#1 DMP File 44136fa355b3",
-            "#1 setup with DMP {}",
+            "#1 DMP File ec89159f21fc",
+            "#1 setup with DMP {\n  \"dmp\": {}\n}",
             "#1 model test",
             "#1 prompt created: results.csv",
             "#1 request 1",
@@ -206,14 +206,14 @@ async fn collects_the_changes_made_during_a_review_in_sets_of_their_own() {
             "#1 model decided: contradicts false",
             "#1 verdict: contradicts false (None): Results, as planned.",
             "#2 reviewing",
-            "#2 DMP File 44136fa355b3",
+            "#2 DMP File ec89159f21fc",
             "#2 prompt changed: results.csv (gone since, so it can no longer be read)",
             "#2 request 1",
             "#2 reply 1: report_verdict",
             "#2 model decided: contradicts false",
             "#2 verdict: contradicts false (None): New results, as planned.",
             "#3 reviewing",
-            "#3 DMP File 44136fa355b3",
+            "#3 DMP File ec89159f21fc",
             "#3 prompt deleted: results.csv",
             "#3 request 1",
             "#3 reply 1: report_verdict",
@@ -264,8 +264,8 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
         [
             r#"#1 changes [Created("notes.txt")]"#,
             "#1 reviewing",
-            "#1 DMP File 44136fa355b3",
-            "#1 setup with DMP {}",
+            "#1 DMP File ec89159f21fc",
+            "#1 setup with DMP {\n  \"dmp\": {}\n}",
             "#1 model test",
             "#1 prompt created: notes.txt",
             "#1 request 1",
@@ -274,7 +274,7 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
             "#1 verdict: contradicts false (None): Notes are not data.",
             r#"#2 changes [Created("patients.csv")]"#,
             "#2 reviewing",
-            "#2 DMP File 44136fa355b3",
+            "#2 DMP File ec89159f21fc",
             "#2 prompt created: patients.csv",
             "#2 request 1",
             "#2 reply 1: read_file",
@@ -360,8 +360,8 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
         [
             r#"#1 changes [Created("notes.txt")]"#,
             "#1 reviewing",
-            "#1 DMP File 44136fa355b3",
-            "#1 setup with DMP {}",
+            "#1 DMP File ec89159f21fc",
+            "#1 setup with DMP {\n  \"dmp\": {}\n}",
             "#1 model test",
             "#1 prompt created: notes.txt",
             "#1 request 1",
@@ -371,7 +371,7 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
             "#1 attempt 1 failed, again in 60000 ms: the model test gave no verdict within 2 s",
             r#"#2 changes [Created("survey.csv")]"#,
             "#2 reviewing",
-            "#2 DMP File 44136fa355b3",
+            "#2 DMP File ec89159f21fc",
             "#2 prompt created: survey.csv",
             "#2 request 1",
             "#2 reply 1: report_verdict",
@@ -426,8 +426,8 @@ async fn reviews_a_failed_set_again_under_its_number_once_a_later_set_gets_its_v
         [
             r#"#1 changes [Created("notes.txt")]"#.to_string(),
             "#1 reviewing".to_string(),
-            "#1 DMP File 44136fa355b3".to_string(),
-            "#1 setup with DMP {}".to_string(),
+            "#1 DMP File ec89159f21fc".to_string(),
+            "#1 setup with DMP {\n  \"dmp\": {}\n}".to_string(),
             "#1 model test".to_string(),
             "#1 prompt created: notes.txt".to_string(),
             "#1 request 1".to_string(),
@@ -436,14 +436,14 @@ async fn reviews_a_failed_set_again_under_its_number_once_a_later_set_gets_its_v
             format!("#1 attempt 1 failed, again in 60000 ms: {OUT_OF_QUOTA}"),
             r#"#2 changes [Created("survey.csv")]"#.to_string(),
             "#2 reviewing".to_string(),
-            "#2 DMP File 44136fa355b3".to_string(),
+            "#2 DMP File ec89159f21fc".to_string(),
             "#2 prompt created: survey.csv".to_string(),
             "#2 request 1".to_string(),
             "#2 reply 1: report_verdict".to_string(),
             "#2 model decided: contradicts false".to_string(),
             "#2 verdict: contradicts false (None): Survey answers, as planned.".to_string(),
             "#1 reviewing".to_string(),
-            "#1 DMP File 44136fa355b3".to_string(),
+            "#1 DMP File ec89159f21fc".to_string(),
             "#1 prompt created: notes.txt".to_string(),
             "#1 request 1".to_string(),
             "#1 reply 1: report_verdict".to_string(),
@@ -492,7 +492,7 @@ async fn settles_a_failed_set_when_a_newer_verdict_covers_all_its_paths() {
         [
             r#"#3 changes [Created("notes.txt")]"#,
             "#3 reviewing",
-            "#3 DMP File 44136fa355b3",
+            "#3 DMP File ec89159f21fc",
             "#3 prompt created: notes.txt",
             "#3 request 1",
             "#3 reply 1: report_verdict",
@@ -816,13 +816,20 @@ async fn reviews_each_set_against_the_plan_as_damap_has_it_then() {
     let root = tempfile::tempdir().unwrap();
     let project = Project::new(root.path().to_path_buf());
     let before = json!({
-        "project": [{ "title": "Soil samples" }],
-        "dataset": [{ "personal_data": "no" }],
+        "dmp": {
+            "project": [{ "title": "Soil samples" }],
+            "dataset": [{ "personal_data": "no" }],
+            "modified": "2026-11-06T09:00:00Z",
+        },
+        "id": "3",
     });
     let after = json!({
-        "project": [{ "title": "Soil samples" }],
-        "dataset": [{ "personal_data": "yes" }],
-        "modified": "2026-11-07T10:00:00.000+00:00",
+        "dmp": {
+            "project": [{ "title": "Soil samples" }],
+            "dataset": [{ "personal_data": "yes" }],
+            "modified": "2026-11-07T10:00:00Z",
+        },
+        "id": "3",
     });
     let damap = fake_damap(vec![
         Download::Gives("first", before.clone()),
@@ -842,12 +849,11 @@ async fn reviews_each_set_against_the_plan_as_damap_has_it_then() {
         in_line("Against the plan before the edit."),
         in_line("Against the plan after the edit."),
     ]);
-    let first = Dmp::from_madmp(
-        &before,
+    let first = Dmp::from_rda(
+        &rda_dmp(before),
         DmpOrigin::Downloaded,
         "Comparing changes with project #3 - Soil samples.".to_string(),
-    )
-    .unwrap();
+    );
     let mut events = Session::new(project.clone())
         .debounce(Duration::from_millis(50))
         .reviewing(first.clone(), reviewer(endpoint))
@@ -872,7 +878,7 @@ async fn reviews_each_set_against_the_plan_as_damap_has_it_then() {
         "{}",
         prompt(1)
     );
-    let new = Dmp::from_madmp(&after, DmpOrigin::Downloaded, String::new()).unwrap();
+    let new = Dmp::from_rda(&rda_dmp(after), DmpOrigin::Downloaded, String::new());
     let versions: Vec<&DmpVersion> = seen
         .iter()
         .filter_map(|record| match &record.event {

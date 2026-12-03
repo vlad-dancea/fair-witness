@@ -12,7 +12,11 @@ Changes you make while the model checks a set show up at once as new sets. The m
 
 ## What the model reads
 
-The model gets the DMP as maDMP JSON, which is the JSON format of the RDA DMP Common Standard. It also gets the list of changed paths. When the names alone are not enough, the model can list folders, 200 entries at a time, and read the first 16 KB of files. It cannot look outside the project folder or at what `run` ignores, such as `.fair-witness/`.
+The model gets the DMP as RDA DMP JSON, the JSON format of the RDA DMP Common Standard, with the plan under `dmp`. The model also gets the list of changed paths. When the names alone are not enough, the model can list folders, 200 entries at a time, and read the first 16 KB of files. It cannot look outside the project folder or at what `run` ignores, such as `.fair-witness/`.
+
+`run` downloads the DMP from DAMAP's RDA export, `/api/rda/dmps/<id>`, which needs DAMAP 5.0.1 or later. DAMAP 5.0.0 has the export but fails it for a dataset over 2 GB. A file given with `--dmp-file` needs the same `dmp` object.
+
+The export leaves out some of what a plan in DAMAP holds, so the model does not see it. Examples are the measures that protect personal and sensitive data, such as informed consent or pseudonymisation, and the plan-wide answers about legal restrictions.
 
 ## When the DMP changes
 
@@ -84,4 +88,4 @@ Before it watches, `run` asks the API once whether it accepts the model and effo
 
 `run` starts anyway when the API cannot be reached, fails on its side, or answers that it is busy with `408 Request Timeout`, `409 Conflict` or `429 Too Many Requests`. The header then warns that the model could not be checked.
 
-If DAMAP cannot be reached when `run` starts, `run` checks changes against the copy of the DMP that it saved last time, in `.fair-witness/madmp.json`. The header warns about it. This works only for the DMP chosen in `setup`, even when `--dmp` names that DMP. It does not work for another DMP given with `--dmp`.
+If DAMAP cannot be reached when `run` starts, `run` checks changes against the copy of the DMP that it saved last time, in `.fair-witness/madmp.json`. The header warns about it. This works only for the DMP chosen in `setup`, even when `--dmp` names that DMP. It does not work for another DMP given with `--dmp`. A copy saved by a fair-witness version from before the RDA export is not used, and the next download replaces it.

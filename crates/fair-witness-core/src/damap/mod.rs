@@ -4,6 +4,7 @@ mod client;
 mod connect;
 mod oidc;
 
+pub(crate) use client::first_title;
 pub use client::{Damap, DmpListItem, InstanceConfig};
 pub use connect::{Login, log_in, log_out, reach};
 

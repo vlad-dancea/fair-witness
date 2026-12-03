@@ -128,7 +128,7 @@ impl Expected {
     }
 }
 
-/// `field` without the `dmp` that every field of a maDMP is inside, which a model or a
+/// `field` without the `dmp` that every field of an RDA DMP is inside, which a model or a
 /// scenario may name or leave out.
 fn in_dmp(field: &str) -> &str {
     let field = field.trim().trim_start_matches("$.");

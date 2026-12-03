@@ -4,7 +4,7 @@ This tutorial sets up a project folder, makes a change that contradicts its DMP 
 
 ## What you need
 
-- **A DAMAP instance** you can log in to, with at least one DMP. The default is TU Wien's, [damap.it.tuwien.ac.at](https://damap.it.tuwien.ac.at). To run one on your own machine, see [Running DAMAP locally](configuration.md#running-damap-locally).
+- **A DAMAP instance** of version 5.0.1 or later that you can log in to, with at least one DMP. The default is TU Wien's, [damap.it.tuwien.ac.at](https://damap.it.tuwien.ac.at). To run one on your own machine, see [Running DAMAP locally](configuration.md#running-damap-locally).
 - **An AI model behind an OpenAI-compatible API.** The default is TU Wien's [Aqueduct](https://aqueduct.ai.datalab.tuwien.ac.at) gateway (`https://aqueduct.ai.datalab.tuwien.ac.at/v1`). Create an API token in its web interface. Any other API works if it serves `/v1/models` and `/v1/chat/completions` with tool calling, such as a local [Ollama](https://ollama.com) (`http://localhost:11434/v1`) or OpenAI.
 
 The [README](../README.md#install) shows how to install fair-witness.

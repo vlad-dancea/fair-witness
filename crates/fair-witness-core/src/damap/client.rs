@@ -6,6 +6,7 @@ use reqwest::{Client, RequestBuilder, Response};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::dmp::RdaDmp;
 use crate::net::{self, SecretUrl, WebUrl};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -37,11 +38,19 @@ pub struct DmpProject {
 impl DmpListItem {
     pub fn name(&self) -> Option<&str> {
         let project = self.project.as_ref().and_then(|p| p.title.as_deref());
-        [project, self.title.as_deref()]
-            .into_iter()
-            .flatten()
-            .find(|title| !title.trim().is_empty())
+        first_title([project, self.title.as_deref()])
     }
+}
+
+/// What the RDA export writes for a DMP or project without a title, which the list leaves empty.
+const UNTITLED: [&str; 2] = ["Untitled DMP", "Untitled Project"];
+
+/// The project's title, or else the DMP's, so that the list and a downloaded DMP name it alike.
+pub(crate) fn first_title(titles: [Option<&str>; 2]) -> Option<&str> {
+    titles
+        .into_iter()
+        .flatten()
+        .find(|title| !title.trim().is_empty() && !UNTITLED.contains(title))
 }
 
 pub struct Damap {
@@ -97,18 +106,34 @@ impl Damap {
     }
 
     pub async fn list_dmps(&self) -> Result<Vec<DmpListItem>> {
-        self.get_json("/api/dmps/list").await
+        let path = "/api/dmps/list";
+        read_json(self.get(path).await?, path).await
     }
 
-    pub(crate) async fn madmp(&self, id: i64) -> Result<serde_json::Value> {
-        self.get_json(&format!("/api/madmp/{id}")).await
+    /// DMP `id` as DAMAP's RDA export gives it, `{"dmp": {...}, "id": "<id>"}`, which DAMAP
+    /// has since version 5.0.
+    pub(crate) async fn rda_dmp(&self, id: i64) -> Result<RdaDmp> {
+        let path = format!("/api/rda/dmps/{id}");
+        let response = self.get(&path).await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            bail!(
+                "DAMAP has no DMP #{id}\nIf it was deleted, choose another DMP with \
+                 `fair-witness setup` or `--dmp`. A DAMAP older than 5.0 has no RDA export, \
+                 which fair-witness needs, so ask the people who run it to update it."
+            );
+        }
+        let document: serde_json::Value = read_json(response, &path).await?;
+        RdaDmp::try_from(document)
+            .with_context(|| format!("DAMAP did not answer with DMP #{id} as RDA JSON"))
     }
 
-    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    async fn get(&self, path: &str) -> Result<Response> {
         let request = self
             .url
             .get(&self.http, path, self.access_token.as_deref())?;
-        send_json(request, path).await
+        send(request, path)
+            .await
+            .with_context(|| format!("request to {path} failed"))
     }
 }
 
@@ -125,10 +150,7 @@ async fn send(request: RequestBuilder, path: &str) -> reqwest::Result<Response> 
     response
 }
 
-async fn send_json<T: DeserializeOwned>(request: RequestBuilder, path: &str) -> Result<T> {
-    let response = send(request, path)
-        .await
-        .with_context(|| format!("request to {path} failed"))?;
+async fn read_json<T: DeserializeOwned>(response: Response, path: &str) -> Result<T> {
     match response.status() {
         status if status.is_success() => response
             .json()
@@ -183,24 +205,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn names_the_command_that_fixes_a_refused_login() {
+    async fn says_why_damap_refused_each_request() {
         let (url, server) = fake_model(vec![
             failure("401 Unauthorized", "expired"),
             failure("403 Forbidden", "not yours"),
+            failure("404 Not Found", ""),
+            failure("404 Not Found", ""),
         ]);
         let damap = Damap::new(&WebUrl::parse(&url).unwrap()).unwrap();
 
-        let rejected = damap.madmp(3).await.unwrap_err();
-        let refused = damap.madmp(3).await.unwrap_err();
+        let rejected = damap.rda_dmp(3).await.unwrap_err();
+        let refused = damap.rda_dmp(3).await.unwrap_err();
+        let missing = damap.rda_dmp(3).await.unwrap_err();
+        let no_list = damap.list_dmps().await.unwrap_err();
 
-        server.join().unwrap();
+        let requests = server.join().unwrap();
         assert_eq!(
-            [rejected.to_string(), refused.to_string()],
+            requests[0].0.lines().next(),
+            Some("GET /v1/api/rda/dmps/3 HTTP/1.1")
+        );
+        assert_eq!(
             [
-                "DAMAP rejected the login token on /api/madmp/3; log in again with \
+                rejected.to_string(),
+                refused.to_string(),
+                missing.to_string(),
+                no_list.to_string()
+            ],
+            [
+                "DAMAP rejected the login token on /api/rda/dmps/3; log in again with \
                  `fair-witness setup`",
-                "the DAMAP login has no access to /api/madmp/3; choose another DMP or log in as \
-                 another user with `fair-witness setup`"
+                "the DAMAP login has no access to /api/rda/dmps/3; choose another DMP or log in \
+                 as another user with `fair-witness setup`",
+                "DAMAP has no DMP #3\nIf it was deleted, choose another DMP with \
+                 `fair-witness setup` or `--dmp`. A DAMAP older than 5.0 has no RDA export, \
+                 which fair-witness needs, so ask the people who run it to update it.",
+                "/api/dmps/list failed with 404 Not Found"
             ]
         );
     }

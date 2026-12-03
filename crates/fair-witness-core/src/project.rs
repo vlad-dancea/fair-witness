@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::dmp::RdaDmp;
 use crate::model::ModelChoice;
 use crate::net::{WebUrl, same_url};
 use crate::state::FolderState;
@@ -171,12 +172,12 @@ fn migrate_legacy_secrets(saved: SavedCredentials, config: Option<Config>) -> Cr
     credentials
 }
 
-/// A copy of a DMP with where it came from, since DAMAP's maDMP holds neither.
+/// A copy of a DMP with the DAMAP it came from.
 #[derive(Serialize, Deserialize)]
-struct SavedMadmp {
+struct SavedDmp {
     damap_url: String,
     dmp_id: i64,
-    madmp: serde_json::Value,
+    rda: RdaDmp,
 }
 
 /// A project folder: the one that holds `.fair-witness/`.
@@ -259,34 +260,31 @@ impl Project {
 
     /// The copy of DMP `dmp_id` from the DAMAP at `damap_url` that an earlier `run` saved, if
     /// the copy there is of that DMP.
-    pub fn madmp(&self, damap_url: &str, dmp_id: i64) -> Result<Option<String>> {
+    pub fn saved_dmp(&self, damap_url: &str, dmp_id: i64) -> Result<Option<RdaDmp>> {
         let path = self.dir().join(MADMP_FILE);
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
         };
-        // Copies saved before they said where they came from do not parse, and are not used.
-        match serde_json::from_str::<SavedMadmp>(&text) {
+        // Copies saved before they said where they came from, before the RDA export, when they
+        // held `madmp`, or edited by hand to hold no `dmp` do not parse, and are not used. The
+        // next download writes over them.
+        match serde_json::from_str::<SavedDmp>(&text) {
             Ok(saved) if saved.damap_url == damap_url && saved.dmp_id == dmp_id => {
-                Ok(Some(serde_json::to_string_pretty(&saved.madmp)?))
+                Ok(Some(saved.rda))
             }
             _ => Ok(None),
         }
     }
 
-    pub fn save_madmp(
-        &self,
-        damap_url: &str,
-        dmp_id: i64,
-        madmp: &serde_json::Value,
-    ) -> Result<()> {
+    pub fn save_dmp(&self, damap_url: &str, dmp_id: i64, rda: &RdaDmp) -> Result<()> {
         let dir = self.ensure_dir()?;
         write_gitignore(&dir)?;
-        let saved = SavedMadmp {
+        let saved = SavedDmp {
             damap_url: damap_url.to_string(),
             dmp_id,
-            madmp: madmp.clone(),
+            rda: rda.clone(),
         };
         let text = serde_json::to_string_pretty(&saved)
             .with_context(|| format!("could not write {}", dir.join(MADMP_FILE).display()))?;

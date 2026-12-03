@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::Effort;
+use crate::testing::rda_dmp;
 
 #[test]
 fn creates_the_ignore_template_without_overwriting_an_existing_file() {
@@ -25,24 +26,28 @@ fn uses_the_saved_dmp_only_for_the_dmp_and_damap_it_came_from() {
     let project = Project::new(root.path().to_path_buf());
     project.create().unwrap();
     let path = root.path().join(DIR_NAME).join(MADMP_FILE);
-    // A copy saved before copies said where they came from.
-    fs::write(&path, r#"{"title": "old"}"#).unwrap();
-    assert_eq!(project.madmp("https://a.example.org", 3).unwrap(), None);
+    // A copy saved before copies said where they came from, one of the old maDMP export, and
+    // one edited by hand to hold no `dmp`.
+    for old in [
+        r#"{"title": "old"}"#,
+        r#"{"damap_url": "https://a.example.org", "dmp_id": 3, "madmp": {"title": "old"}}"#,
+        r#"{"damap_url": "https://a.example.org", "dmp_id": 3, "rda": {"title": "old"}}"#,
+    ] {
+        fs::write(&path, old).unwrap();
+        assert_eq!(project.saved_dmp("https://a.example.org", 3).unwrap(), None);
+    }
 
-    let madmp = serde_json::json!({ "title": "three" });
+    let document = rda_dmp(serde_json::json!({ "dmp": { "title": "three" }, "id": "3" }));
     project
-        .save_madmp("https://a.example.org", 3, &madmp)
+        .save_dmp("https://a.example.org", 3, &document)
         .unwrap();
 
     assert_eq!(
-        project
-            .madmp("https://a.example.org", 3)
-            .unwrap()
-            .as_deref(),
-        Some("{\n  \"title\": \"three\"\n}")
+        project.saved_dmp("https://a.example.org", 3).unwrap(),
+        Some(document)
     );
-    assert_eq!(project.madmp("https://a.example.org", 4).unwrap(), None);
-    assert_eq!(project.madmp("https://b.example.org", 3).unwrap(), None);
+    assert_eq!(project.saved_dmp("https://a.example.org", 4).unwrap(), None);
+    assert_eq!(project.saved_dmp("https://b.example.org", 3).unwrap(), None);
 }
 
 #[test]
@@ -443,7 +448,11 @@ fn keeps_the_credentials_and_the_dmp_private() {
         "credentials.toml\nmadmp.json\nstate.json\n*.part\nmadmp.json.partial\nlog/\nrecording/\n"
     );
     project
-        .save_madmp("https://a.example.org", 3, &serde_json::json!({}))
+        .save_dmp(
+            "https://a.example.org",
+            3,
+            &rda_dmp(serde_json::json!({ "dmp": {} })),
+        )
         .unwrap();
     assert_eq!(project.credentials().unwrap(), secrets());
     #[cfg(unix)]

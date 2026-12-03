@@ -118,7 +118,7 @@ The reference describes the [model check](#model-check), [the API key](#api-key)
 ```
 realistic/clinic-export-with-patient-names/
   scenario.toml   what each change set should hold and the verdict it should get
-  dmp.json        the maDMP the changes are checked against
+  dmp.json        the RDA DMP JSON the changes are checked against
   script.sh       what the researcher does
   files/          the files the project folder starts with, if any
 ```

@@ -12,7 +12,7 @@ fair-witness run --headless --project ~/research/my-project --dmp-file dmp.json 
 ```
 {"time":"2026-10-23T13:48:20.104Z","event":"changes","set":1,"changes":[{"created":"data/patients.csv"}]}
 {"time":"2026-10-23T13:48:20.105Z","event":"reviewing","set":1}
-{"time":"2026-10-23T13:48:20.105Z","event":"trace","set":1,"trace":{"dmp_version":{"origin":"file","modified":"2026-10-20T08:15:00.000+00:00","hash":"44136fa355b3"}}}
+{"time":"2026-10-23T13:48:20.105Z","event":"trace","set":1,"trace":{"dmp_version":{"origin":"file","modified":"2026-10-20T08:15:00Z","hash":"ec89159f21fc"}}}
 {"time":"2026-10-23T13:48:20.105Z","event":"trace","set":1,"trace":{...}}
 {"time":"2026-10-23T13:48:24.913Z","event":"step","set":1,"step":"model","outcome":{"decided":{...}},"elapsed_ms":4808,"measures":{"tokens_in":9787,"tokens_out":212}}
 {"time":"2026-10-23T13:48:24.913Z","event":"verdict","set":1,"step":"model","verdict":{"contradicts":true,"dmp_field":"dataset[0].personal_data","explanation":"..."}}
@@ -103,7 +103,7 @@ Without a DMP or a model, `run` lists the changes but checks none, so no set get
 The first `trace` of each review is a `dmp_version`. It names the version of the DMP that the review uses, in these fields:
 
 - `origin`: `downloaded`, `saved_copy` or `file`
-- `modified`: when the plan last changed, if the maDMP says
+- `modified`: when the plan last changed, as `dmp.modified` says. A file may leave it out
 - `hash`: the first 12 hexadecimal digits of the SHA-256 of the text the model gets. That text is the JSON written out again, so whitespace in a file does not change the hash.
 
 A `dmp_status` event comes when the version, the line that names the DMP, or the problem with the DMP changes, as in `{"event":"dmp_status","status":"Comparing changes with project #3 - Soil samples.","version":{...}}`. A `dmp_status` with a `warning` says that `run` could not fetch the DMP, or fetched it but could not save its copy. An example of a failed fetch is a file that is not valid JSON because it is half saved. The reviews then go on with the last version, as [When the DMP changes](how-reviews-work.md#when-the-dmp-changes) describes. The warning comes again only when it says something else. The next `dmp_status` without a `warning` says that fetching works again.

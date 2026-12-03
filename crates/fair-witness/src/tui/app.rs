@@ -453,7 +453,7 @@ mod tests {
     use fair_witness_core::dmp::{Dmp, DmpOrigin, DmpVersion};
     use fair_witness_core::project::Project;
     use fair_witness_core::review::{MODEL_STEP, ModelReviewer, Trace, Verdict};
-    use fair_witness_core::testing::api;
+    use fair_witness_core::testing::{api, rda_dmp};
     use fair_witness_core::watcher::Change;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -474,7 +474,11 @@ mod tests {
             api,
         };
         let status = "Comparing changes with project #7 - Sleep and screen time.".to_string();
-        let dmp = Dmp::from_madmp(&json!({}), DmpOrigin::Downloaded, status).unwrap();
+        let dmp = Dmp::from_rda(
+            &rda_dmp(json!({ "dmp": {} })),
+            DmpOrigin::Downloaded,
+            status,
+        );
         let reviewing = Reviewing { dmp, settings };
         Screen::new(root, Some(reviewing), Vec::new(), true)
     }
@@ -510,7 +514,7 @@ mod tests {
                 trace: Trace::DmpVersion(DmpVersion {
                     origin: DmpOrigin::Downloaded,
                     modified: Some("2026-10-20T08:15:00.000+00:00".to_string()),
-                    hash: "44136fa355b3".to_string(),
+                    hash: "ec89159f21fc".to_string(),
                 }),
             },
             Event::Trace {
@@ -679,9 +683,9 @@ mod tests {
         let mut screen = screen();
 
         // Only the text decides whether it changed, not a warning that comes and goes.
-        dmp_status(&mut screen, "44136fa355b3", Some("Warning: one"));
+        dmp_status(&mut screen, "ec89159f21fc", Some("Warning: one"));
         assert_eq!(screen.dmp.as_ref().unwrap().changed, None);
-        dmp_status(&mut screen, "44136fa355b3", None);
+        dmp_status(&mut screen, "ec89159f21fc", None);
         assert_eq!(screen.dmp.as_ref().unwrap().warning, None);
 
         dmp_status(&mut screen, "9f86d081884c", None);

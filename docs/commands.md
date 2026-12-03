@@ -24,7 +24,7 @@
 | Flag | Environment variable | |
 |---|---|---|
 | `--dmp <id>` | | Check against the DMP with this id this time only, without changing the saved choice |
-| `--dmp-file <path>` | | Check against the [maDMP JSON](how-reviews-work.md#what-the-model-reads) in this file instead of downloading the DMP from DAMAP. `run` reads the file again before each review |
+| `--dmp-file <path>` | | Check against the [RDA DMP JSON](how-reviews-work.md#what-the-model-reads) in this file instead of downloading the DMP from DAMAP. `run` reads the file again before each review |
 | `--project <dir>` | | Run in this folder instead of the current one. The project is the nearest folder at or above it that is set up, or this folder if none is |
 | `--headless` | | Print each event as one line of JSON on stdout instead of drawing the screen, as [Running from a script](scripting.md) describes |
 | `--ai-url` | `FAIR_WITNESS_AI_URL` | Base URL of the OpenAI-compatible API, instead of the one chosen in `setup` |
@@ -42,7 +42,7 @@
 | `<repo>` | | The repository, as a path or as a URL that `git clone` takes. Required |
 | `--from <rev>` | | Replay the commits after this one. Without it, the replay starts at the first commit |
 | `--to <rev>` | | Replay up to and including this commit. Without it, the replay ends at `HEAD` |
-| `--dmp-file <path>` | | Check against the [maDMP JSON](how-reviews-work.md#what-the-model-reads) in this file. It needs a model too |
+| `--dmp-file <path>` | | Check against the [RDA DMP JSON](how-reviews-work.md#what-the-model-reads) in this file. It needs a model too |
 | `--ai-url` | `FAIR_WITNESS_AI_URL` | Base URL of the OpenAI-compatible API |
 | `--api-key` | `FAIR_WITNESS_API_KEY` | API key for the API at `--ai-url`. Needs `--ai-url` |
 | `--model` | `FAIR_WITNESS_MODEL` | Model to use. It needs `--ai-url` and `--dmp-file` |
