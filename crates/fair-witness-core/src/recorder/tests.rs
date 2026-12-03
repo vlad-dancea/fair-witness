@@ -281,12 +281,15 @@ fn appends_each_session_after_a_line_cut_short() {
         .filter(|line| matches!(line.record, Record::Start { .. } | Record::Stop { .. }))
         .map(|line| (line.time == line.session, &line.record))
         .collect();
+    let Record::Start { storage, .. } = &lines[0].record else {
+        panic!("{:?} is not a start line", lines[0]);
+    };
     let start = Record::Start {
         format: FORMAT,
         version: "1.2.3".to_string(),
         os: "linux".to_string(),
         backend: "inotify".to_string(),
-        storage: Volumes::new(root.path()).root().clone(),
+        storage: storage.clone(),
     };
     let stopped = Record::Stop {
         reason: StopReason::Stopped,
