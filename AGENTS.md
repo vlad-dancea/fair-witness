@@ -48,8 +48,7 @@ The rules below need judgment. The table at the end lists the rules that a check
 - Run `mise run check` before you push. When CI fails where it passed locally, find the
   difference before you retry.
 - `fair-witness setup` and `run` need a terminal. Prove a change to what a user sees with the
-  `verify` skill in `.agents/skills/verify/`, and name the changes that no check covers. A real
-  model needs the maintainer's API key, so only the maintainer runs the scenarios with `--model`.
+  `verify` skill in `.agents/skills/verify/`, and name the changes that no check covers.
 - After an intended change to what the screen shows, run `INSTA_UPDATE=always mise run test`,
   read the diff of the `.snap` files and commit them with the change.
 - Do not start a local DAMAP. [Tests and snapshots](docs/development.md#tests-and-snapshots)
