@@ -28,7 +28,7 @@ const LOG_DIR: &str = "log";
 const IGNORE_TEMPLATE: &str = "\
 # Ignore paths with .gitignore syntax, relative to the project folder.
 # Use ! to check a path again, including paths fair-witness skips on its own.
-# .fair-witness/ itself is always skipped.
+# .fair-witness/ and .git are always skipped, and no ! line changes that.
 # `fair-witness run` reads this file at startup. Restart it after edits.
 # See \"What is ignored\" for what is skipped already:
 # https://github.com/vlad-dancea/fair-witness/blob/main/docs/configuration.md#what-is-ignored

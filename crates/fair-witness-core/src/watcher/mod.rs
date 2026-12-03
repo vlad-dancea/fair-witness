@@ -4,6 +4,7 @@ mod filter;
 #[cfg(test)]
 mod fixtures;
 mod known;
+mod noise;
 mod os;
 mod set;
 mod summary;
@@ -24,6 +25,7 @@ pub use change::{Change, Kind};
 use effect::{Effect, arrived_at};
 pub(crate) use filter::Filter;
 use known::Known;
+pub use noise::NoiseRules;
 use os::{Delivery, explain, not_started, start, unwatched};
 use set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set};
 pub use summary::{Listed, summarize};
