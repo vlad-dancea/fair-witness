@@ -57,7 +57,7 @@ fn records_a_folder_that_was_never_set_up_until_record_stop() {
     assert_eq!(stop_code, Some(0));
     assert_eq!(
         stopped,
-        format!("Asked the recording of {} to stop.\n", here.display())
+        format!("Stopped the recording of {}.\n", here.display())
     );
     assert_eq!(recorder.exit_code(), Some(0));
     let lines: Vec<Value> = fs::read_to_string(&events)
@@ -92,4 +92,80 @@ fn records_a_folder_that_was_never_set_up_until_record_stop() {
         status.lines().next(),
         Some(format!("No recording of {} is running.", here.display()).as_str())
     );
+}
+
+/// Waits until the recording names `path`, rewriting `ready` meanwhile, since a system may need a
+/// moment after `record` starts before it reports events.
+fn wait_for_path(here: &Path, events: &Path, path: &str) {
+    let named = format!("\"path\":\"{path}\"");
+    let deadline = Instant::now() + PATIENCE;
+    while !fs::read_to_string(events)
+        .unwrap_or_default()
+        .contains(&named)
+    {
+        assert!(Instant::now() < deadline, "no event for {path} in time");
+        if path == "ready" {
+            fs::write(here.join("ready"), "").unwrap();
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn records_a_short_lived_file_and_an_ignored_path_on_every_system() {
+    let root = tempfile::tempdir().unwrap();
+    let here = root.path().canonicalize().unwrap();
+    fs::create_dir(here.join("node_modules")).unwrap();
+    let events = here.join(".fair-witness/recording/events.jsonl");
+    let mut recorder = Run::record(&here);
+    recorder.stderr_until("Recording");
+    wait_for_path(&here, &events, "ready");
+
+    fs::write(here.join("brief.tmp"), "x").unwrap();
+    fs::remove_file(here.join("brief.tmp")).unwrap();
+    fs::write(here.join("node_modules/x.js"), "x").unwrap();
+    fs::write(here.join("last"), "").unwrap();
+    wait_for_path(&here, &events, "last");
+    let (stop_code, _) = fair_witness(&here, &["record", "stop"]);
+
+    assert_eq!(stop_code, Some(0));
+    assert_eq!(recorder.exit_code(), Some(0));
+    let lines: Vec<Value> = fs::read_to_string(&events)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let of = |path: &str| -> Vec<(String, String)> {
+        lines
+            .iter()
+            .filter(|line| line["path"] == path)
+            .map(|line| {
+                (
+                    line["event"].as_str().unwrap().to_string(),
+                    line["entry"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let brief = of("brief.tmp");
+    assert!(
+        brief.iter().any(|(event, _)| event.starts_with("create")),
+        "{brief:?}"
+    );
+    assert!(
+        brief
+            .iter()
+            .any(|(event, entry)| event.starts_with("remove") && entry == "gone"),
+        "{brief:?}"
+    );
+    assert!(!of("node_modules/x.js").is_empty(), "{lines:#?}");
+    assert!(
+        !lines.iter().any(|line| line["path"]
+            .as_str()
+            .is_some_and(|path| path.contains(".fair-witness"))),
+        "{lines:#?}"
+    );
+    assert_eq!(lines[0]["record"], "start");
+    assert_eq!(lines[0]["os"], std::env::consts::OS);
+    assert_eq!(lines.last().unwrap()["reason"], "stopped");
 }

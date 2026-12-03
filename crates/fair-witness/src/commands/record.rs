@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use fair_witness_core::project::Project;
@@ -11,6 +12,9 @@ use super::run::find_project;
 use crate::headless;
 
 const MB: u64 = 1024 * 1024;
+/// How long `record stop` waits for the recorder to exit. Watching a large new folder holds the
+/// recorder up until every folder in it is watched.
+const STOP_PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(clap::Args)]
 pub(super) struct Args {
@@ -50,14 +54,24 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
             Ok(())
         }
         Some(Action::Stop) => {
-            if recording.request_stop()? {
-                println!(
-                    "Asked the recording of {} to stop.",
-                    project.root().display()
-                );
-            } else {
+            if !recording.request_stop()? {
                 println!("No recording of {} is running.", project.root().display());
+                return Ok(());
             }
+            // The recorder looks for the request once a second and then writes its last line.
+            let deadline = Instant::now() + STOP_PATIENCE;
+            while recording.status()?.running {
+                if Instant::now() >= deadline {
+                    return Err(anyhow!(
+                        "the recording of {} was asked to stop but still runs after {} seconds",
+                        project.root().display(),
+                        STOP_PATIENCE.as_secs()
+                    )
+                    .into());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            println!("Stopped the recording of {}.", project.root().display());
             Ok(())
         }
         None => record(&project, recording, args.max_size).await,
