@@ -2,7 +2,7 @@
 
 `fair-witness record` writes down every file event in a folder, one line of JSON per event, for later study. It is for studies of what researchers do in their folders, such as which files a DMP is about and which are noise. It needs no setup, no DAMAP login, no model and no network. It never reads a file's contents and never sends anything anywhere. You hand the recording over yourself.
 
-`record` is separate from `run`. `run` leaves out [what is ignored](configuration.md#what-is-ignored), waits for the folder to be quiet and merges the events into change sets. `record` keeps every event as the system reported it, with its time and the file's size at that moment, so a file created and deleted within a second shows up too.
+`record` is separate from `run`. `run` leaves out [what is ignored](configuration.md#what-is-ignored), waits for the folder to be quiet and merges the events into change sets. `record` keeps every event as the system reported it, with its time and the file's size at that moment. A file created and deleted within a second shows up too, if `record` already watched its folder. [What each system records](#what-each-system-records) lists the exceptions on each system.
 
 ## Record a folder
 
@@ -13,9 +13,13 @@
    Recording every file event in /home/ada/phd to /home/ada/phd/.fair-witness/recording/events.jsonl. Stop with Ctrl+C or `fair-witness record stop`.
    ```
 
+   `record` prints this line once it watches every folder, which can take a few seconds in a folder with many subfolders.
+
 3. Leave it running while you work.
 
 `record` records the project folder: the nearest folder at or above the current one that holds `.fair-witness/`, or the current folder if none does. `--project <dir>` starts from another folder, as it does for `run`. In a folder that was never set up, `record` creates `.fair-witness/` with the recording in it. `run` still asks you to run `setup` there first.
+
+That `.fair-witness/` makes the recorded folder a project folder of its own. If you later set up a project in a folder above it, `setup`, `run` and `record` started inside the recorded folder still find the recorded folder first. After you hand over the recording, remove the recorded folder's `.fair-witness/`, and they find the project above.
 
 To keep recording across restarts, start `record` when you log in, as [Start recording at login](#start-recording-at-login) shows. Each start adds to the same file.
 
@@ -45,7 +49,7 @@ A `.gitignore` inside `.fair-witness/` keeps `recording/` out of git. A sync cli
 
 ## Disk use
 
-An `npm install` or a new Python environment can create hundreds of thousands of files, and each file brings a few lines of about 200 bytes. To keep the recording from filling the disk, `record` stops when the file reaches 2048 MB, where a MB is 1024 × 1024 bytes. It writes a last `stop` line with the reason `size_limit` and exits with code 1. `record` refuses to start while the file is at or over the limit.
+An `npm install` or a new Python environment can create hundreds of thousands of files, and each file brings a few lines of about 200 bytes. To keep the recording from filling the disk, `record` stops when the file reaches 2048 MB, where a MB is 1024 × 1024 bytes. It writes a last `stop` line with the reason `size_limit`, prints that the file has reached its limit and exits with code 1. `record` refuses to start while the file is at or over the limit, with the same message.
 
 To change the limit, pass `--max-size <MB>`. The limit counts the whole file, across every start. The file can pass the limit by the line that reached it and the `stop` line.
 
@@ -98,8 +102,11 @@ On Windows, create a task that starts at logon in PowerShell:
 ```powershell
 $action = New-ScheduledTaskAction -Execute "$env:USERPROFILE\.local\bin\fair-witness.exe" -Argument 'record --project C:\Users\ada\phd'
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-Register-ScheduledTask -TaskName 'fair-witness record' -Action $action -Trigger $trigger
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName 'fair-witness record' -Action $action -Trigger $trigger -Settings $settings
 ```
+
+By default, Windows does not start a task on battery power, stops it when the computer switches to battery and stops it after 72 hours. The settings turn these limits off and tell Windows to start the task again a minute after it fails.
 
 To stop it for good, run `Unregister-ScheduledTask -TaskName 'fair-witness record'`.
 
@@ -129,7 +136,7 @@ The other fields depend on `record`. Fields without a value are left out.
 | `event` | `event`, `path`, `entry`, `size`, `storage`, `tracker` | The system reported a file event, or `record` found a file in a new folder. [Events](#events) lists the fields |
 | `gap` | `reason`, `path`, `message` | Events may be missing. [Gaps](#gaps) lists the reasons |
 | `alive` | | `record` was running. It comes every minute |
-| `stop` | `reason` | `record` stopped: `stopped` after `Ctrl+C`, a termination signal or `record stop`, `size_limit` at the [size limit](#disk-use), `folder_gone` when the project folder was moved or deleted, or `failed` when the recording could not go on |
+| `stop` | `reason` | `record` stopped: `stopped` after `Ctrl+C`, a termination signal or `record stop`, `size_limit` at the [size limit](#disk-use), `folder_gone` when the project folder was moved or deleted, or `failed` when the system stopped reporting events or `record` failed with an error, such as a full disk. After an error, `record` tries to write the `stop` line and then prints the error |
 
 A session without a `stop` line ended without warning, such as in a crash or a power cut. The last line of the session says when the recorder was last alive. A gap of more than a minute between two lines of one session means the computer was asleep, or the recorder was stopped by the system.
 
@@ -176,7 +183,7 @@ A session without a `stop` line ended without warning, such as in a crash or a p
 | `reason` | Meaning |
 |---|---|
 | `overflow` | The system dropped events because they came faster than `record` read them. Any change around `time` may be missing. On macOS, `path` names the folder whose events are missing |
-| `unwatched` | `record` could not watch the folder in `path`, so its events are missing from `time` on. `message` says why, such as the system's limit on watched folders. On Linux, `record` tries again for every folder created later |
+| `unwatched` | `record` could not watch the folder in `path`, so its events are missing from `time` on. `message` says why, such as the system's limit on watched folders. On Linux, `record` tries again for every folder created later. A folder that was removed before `record` could watch it gets no gap. Its `create_folder` and `remove_folder` lines show that it was there |
 | `error` | The system reported an error that names no folder. `message` says what it was |
 
 ### Storage
@@ -226,7 +233,7 @@ The markers are the ones the clients' documentation or source names:
 Linux reports events through inotify, one watch per folder.
 
 - Every event comes on its own, in order, with `create_file` or `create_folder`, `write`, `close_write`, `metadata`, `rename_from` and `rename_to` with a shared `tracker`, and `remove_file` or `remove_folder`.
-- `record` watches each folder separately. A folder it cannot watch gets an `unwatched` gap, and the other folders go on. When a folder is created, `record` watches it and then lists what it holds. Each file and folder it finds there gets a `found` line, so files written before the watch was in place still show up. A file can then come both as `found` and as `create_file`. A folder moved into the project folder, or renamed inside it, gets its watches and its `found` lines the same way.
+- `record` watches each folder separately. A folder it cannot watch gets an `unwatched` gap, and the other folders go on. When a folder is created, `record` watches it and then lists what it holds. Each file and folder it finds there gets a `found` line, so files written before the watch was in place still show up. Such a file comes only as `found`, without its `create_file` and `write` lines, and a file created and removed again before the watch was in place leaves no line. A file written while `record` lists the folder can come both as `found` and as `create_file`. A folder moved into the project folder, or renamed inside it, gets its watches and its `found` lines the same way.
 - A folder that is removed or renamed can come twice, once from its parent folder and once from itself.
 - The system keeps at most `fs.inotify.max_queued_events` events, 16384 by default, for `record` to read. Past that it drops events, and `record` writes an `overflow` gap. It then watches the folders created meanwhile, without `found` lines.
 - Each user may watch at most `fs.inotify.max_user_watches` folders. Past that, each folder gets an `unwatched` gap. Raise the limit with `sudo sysctl fs.inotify.max_user_watches=<number>`.
