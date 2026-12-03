@@ -220,9 +220,19 @@ impl Recorder {
         self
     }
 
-    /// Takes the lock, writes the start line and watches the project folder, then records on a
-    /// thread until stopped.
+    /// Takes the lock, writes the start line and watches every folder in the project folder, then
+    /// records on a thread until stopped.
     pub fn start(self) -> Result<Running> {
+        let (session, stopper) = self.open()?;
+        let ended = thread::Builder::new()
+            .name("recorder".to_string())
+            .spawn(move || session.run())
+            .context("could not start the recorder")?;
+        Ok(Running { stopper, ended })
+    }
+
+    /// Everything `start` does before the recording thread runs.
+    fn open(self) -> Result<(Session, Stopper)> {
         let dir = &self.recording.dir;
         fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
         if let Some(fair_witness) = dir.parent() {
@@ -277,15 +287,11 @@ impl Recorder {
         };
         session.watch_root()?;
         session.writer.write(time, start)?;
+        if coverage == Coverage::PerFolder {
+            session.walk(session.root.clone(), false)?;
+        }
         session.writer.flush()?;
-        let ended = thread::Builder::new()
-            .name("recorder".to_string())
-            .spawn(move || session.run())
-            .context("could not start the recorder")?;
-        Ok(Running {
-            stopper: Stopper(sender),
-            ended,
-        })
+        Ok((session, Stopper(sender)))
     }
 
     fn lock(&self) -> Result<File> {
@@ -444,9 +450,6 @@ impl Session {
     }
 
     fn record_until_stopped(&mut self) -> Result<StopReason> {
-        if self.coverage == Coverage::PerFolder {
-            self.walk(self.root.clone(), false)?;
-        }
         let mut next_alive = Instant::now() + self.alive_every;
         let mut next_stop_check = Instant::now() + STOP_CHECK_EVERY;
         loop {
@@ -513,8 +516,13 @@ impl Session {
                 continue;
             };
             // A folder that cannot be watched is still listed, so that each folder in it gets a
-            // gap of its own, or its watch when only this folder is refused.
-            let watched = self.watcher.watch(&folder, RecursiveMode::NonRecursive);
+            // gap of its own, or its watch when only this folder is refused. The project folder's
+            // own watch is in place before any walk, since the recording cannot start without it.
+            let watched = if folder == self.root {
+                Ok(())
+            } else {
+                self.watcher.watch(&folder, RecursiveMode::NonRecursive)
+            };
             let refused = watched.is_err();
             if let Err(e) = watched {
                 self.writer

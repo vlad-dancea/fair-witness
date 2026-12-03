@@ -32,18 +32,6 @@ fn fill(root: &Path, bytes: u64) {
     fs::write(events, line.repeat(bytes as usize / line.len())).unwrap();
 }
 
-/// Starts recording `root` and waits until every folder in it is watched.
-fn start(recorder: Recorder, root: &Path) -> Running {
-    let running = recorder.start().unwrap();
-    // The thread walks the folders before it records any event, so the event of a file made
-    // afterwards comes only once the walk is done.
-    fs::write(root.join("ready"), "").unwrap();
-    wait_for(root, |events| {
-        events.iter().any(|(_, path, _, _)| path == "ready")
-    });
-    running
-}
-
 /// Every line of the recording, which all have to read as lines.
 fn lines(root: &Path) -> Vec<Line> {
     fs::read_to_string(recording(root).events())
@@ -107,7 +95,7 @@ fn names(events: &[Seen], path: &str) -> Vec<EventName> {
 #[test]
 fn records_a_file_that_lives_for_milliseconds_and_the_names_of_a_rename() {
     let root = tempfile::tempdir().unwrap();
-    let running = start(recorder(root.path()), root.path());
+    let running = recorder(root.path()).start().unwrap();
 
     fs::write(root.path().join("brief.tmp"), "").unwrap();
     fs::remove_file(root.path().join("brief.tmp")).unwrap();
@@ -168,7 +156,7 @@ fn records_what_the_live_watcher_skips_but_not_its_own_files() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir_all(root.path().join("node_modules")).unwrap();
     fs::create_dir_all(root.path().join(".git")).unwrap();
-    let running = start(recorder(root.path()), root.path());
+    let running = recorder(root.path()).start().unwrap();
 
     fs::write(root.path().join("node_modules/x.js"), "x").unwrap();
     fs::write(root.path().join(".git/HEAD"), "ref").unwrap();
@@ -202,7 +190,7 @@ fn records_the_files_of_a_new_folder_and_watches_a_folder_moved_in() {
     let root = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir_in(root.path().parent().unwrap()).unwrap();
     fs::create_dir_all(elsewhere.path().join("moved/deep")).unwrap();
-    let running = start(recorder(root.path()), root.path());
+    let running = recorder(root.path()).start().unwrap();
 
     fs::create_dir_all(root.path().join("new/sub")).unwrap();
     fs::write(root.path().join("new/sub/early.csv"), "12").unwrap();
@@ -247,7 +235,7 @@ fn records_a_folder_it_cannot_watch_as_a_gap_and_watches_the_rest() {
         // Running as root, which reads any folder.
         return;
     }
-    let running = start(recorder(root.path()), root.path());
+    let running = recorder(root.path()).start().unwrap();
 
     fs::write(root.path().join("open/data.csv"), "").unwrap();
     let lines = wait_for(root.path(), |events| {
@@ -274,12 +262,15 @@ fn records_a_folder_it_cannot_watch_as_a_gap_and_watches_the_rest() {
 #[test]
 fn appends_each_session_after_a_line_cut_short() {
     let root = tempfile::tempdir().unwrap();
-    let first = start(recorder(root.path()), root.path());
+    let first = recorder(root.path()).start().unwrap();
     assert_eq!(stop(first), StopReason::Stopped);
     let events = recording(root.path()).events();
     let mut cut = fs::read(&events).unwrap();
     cut.extend_from_slice(br#"{"time":"2026-"#);
     fs::write(&events, cut).unwrap();
+    // A session is named by its start to the millisecond, and a new process takes longer than
+    // that to start.
+    thread::sleep(Duration::from_millis(2));
 
     let second = recorder(root.path()).start().unwrap();
     assert_eq!(stop(second), StopReason::Stopped);
@@ -418,7 +409,7 @@ fn says_whether_it_runs_and_stops_on_request() {
     let recording = recording(root.path());
     assert!(!recording.status().unwrap().running);
     assert!(!recording.request_stop().unwrap());
-    let running = start(recorder(root.path()), root.path());
+    let running = recorder(root.path()).start().unwrap();
 
     let status = recording.status().unwrap();
     let second = recorder(root.path()).start();
