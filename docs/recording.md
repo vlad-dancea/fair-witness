@@ -166,7 +166,7 @@ A session without a `stop` line ended without warning, such as in a crash or a p
 | `modify` | Something changed, and the system does not say what |
 | `rename_from`, `rename_to` | The old and the new name of a rename. On Linux both carry the same `tracker` |
 | `rename` | A rename, without the side. The path that is `gone` is the old name |
-| `found` | Not a system event. `record` found the file in a folder that was just created, as [Linux](#linux) explains |
+| `found` | Not a system event. `record` found the file in a folder that was just created, moved in or renamed, as [Linux](#linux) explains |
 | `other` | An event that fits none of the above |
 
 `record` leaves out reads. Only Linux reports that a file was opened or read, and a shell prompt that runs `git status` opens every folder of a repository. A `close_write` still tells when a program finished writing.
@@ -226,7 +226,7 @@ The markers are the ones the clients' documentation or source names:
 Linux reports events through inotify, one watch per folder.
 
 - Every event comes on its own, in order, with `create_file` or `create_folder`, `write`, `close_write`, `metadata`, `rename_from` and `rename_to` with a shared `tracker`, and `remove_file` or `remove_folder`.
-- `record` watches each folder separately. A folder it cannot watch gets an `unwatched` gap, and the other folders go on. When a folder is created, `record` watches it and then lists what it holds. Each file and folder it finds there gets a `found` line, so files written before the watch was in place still show up. A file can then come both as `found` and as `create_file`. A folder moved into the project folder gets its watches the same way, without `found` lines.
+- `record` watches each folder separately. A folder it cannot watch gets an `unwatched` gap, and the other folders go on. When a folder is created, `record` watches it and then lists what it holds. Each file and folder it finds there gets a `found` line, so files written before the watch was in place still show up. A file can then come both as `found` and as `create_file`. A folder moved into the project folder, or renamed inside it, gets its watches and its `found` lines the same way.
 - A folder that is removed or renamed can come twice, once from its parent folder and once from itself.
 - The system keeps at most `fs.inotify.max_queued_events` events, 16384 by default, for `record` to read. Past that it drops events, and `record` writes an `overflow` gap. It then watches the folders created meanwhile, without `found` lines.
 - Each user may watch at most `fs.inotify.max_user_watches` folders. Past that, each folder gets an `unwatched` gap. Raise the limit with `sudo sysctl fs.inotify.max_user_watches=<number>`.

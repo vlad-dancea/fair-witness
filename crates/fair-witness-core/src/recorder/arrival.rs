@@ -153,14 +153,14 @@ pub(super) fn map(
         .zip(arrival.stats)
         .filter_map(|(path, stat)| {
             let record = event_record(root, name, &path, stat, volumes, tracker)?;
-            let walk = match (name, stat.entry) {
-                (EventName::CreateFolder | EventName::Create, Entry::Folder) => Some(true),
-                (EventName::RenameTo, Entry::Folder) => Some(false),
-                _ => None,
-            }
-            .map(|found| Walk {
+            // A folder that arrives by a rename can be filled as it moves in, like a new one.
+            let arrived = matches!(
+                name,
+                EventName::CreateFolder | EventName::Create | EventName::RenameTo
+            );
+            let walk = (arrived && stat.entry == Entry::Folder).then_some(Walk {
                 folder: path,
-                found,
+                found: true,
             });
             Some((record, walk))
         })

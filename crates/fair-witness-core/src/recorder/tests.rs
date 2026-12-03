@@ -186,10 +186,11 @@ fn records_what_the_live_watcher_skips_but_not_its_own_files() {
 }
 
 #[test]
-fn records_the_files_of_a_new_folder_and_watches_a_folder_moved_in() {
+fn records_the_files_of_a_new_folder_and_of_a_folder_moved_in() {
     let root = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir_in(root.path().parent().unwrap()).unwrap();
     fs::create_dir_all(elsewhere.path().join("moved/deep")).unwrap();
+    fs::write(elsewhere.path().join("moved/deep/old.csv"), "1").unwrap();
     let running = recorder(root.path()).start().unwrap();
 
     fs::create_dir_all(root.path().join("new/sub")).unwrap();
@@ -211,6 +212,17 @@ fn records_the_files_of_a_new_folder_and_watches_a_folder_moved_in() {
             .iter()
             .any(|seen| matches!(seen.0, EventName::Found | EventName::CreateFile)),
         "{events:#?}"
+    );
+    assert_eq!(names(&events, "moved"), [EventName::RenameTo]);
+    assert_eq!(names(&events, "moved/deep"), [EventName::Found]);
+    assert_eq!(
+        of(&events, "moved/deep/old.csv"),
+        [(
+            EventName::Found,
+            "moved/deep/old.csv".to_string(),
+            Entry::File,
+            Some(1)
+        )]
     );
     assert_eq!(
         names(&events, "moved/deep/later.csv"),
