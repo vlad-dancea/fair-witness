@@ -103,14 +103,29 @@ impl Damap {
     /// DMP `id` as DAMAP's RDA export gives it, `{"dmp": {...}, "id": "<id>"}`, which DAMAP
     /// has since version 5.0.
     pub(crate) async fn rda_dmp(&self, id: i64) -> Result<serde_json::Value> {
-        self.get_json(&format!("/api/rda/dmps/{id}")).await
+        let path = format!("/api/rda/dmps/{id}");
+        let response = self.get(&path).await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            bail!(
+                "DAMAP has no DMP #{id}; if it was deleted, choose another DMP with \
+                 `fair-witness setup`; a DAMAP older than 5.0 has no RDA export, which \
+                 fair-witness needs, so ask its operators to update it"
+            );
+        }
+        read_json(response, &path).await
     }
 
     async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        read_json(self.get(path).await?, path).await
+    }
+
+    async fn get(&self, path: &str) -> Result<Response> {
         let request = self
             .url
             .get(&self.http, path, self.access_token.as_deref())?;
-        send_json(request, path).await
+        send(request, path)
+            .await
+            .with_context(|| format!("request to {path} failed"))
     }
 }
 
@@ -127,10 +142,7 @@ async fn send(request: RequestBuilder, path: &str) -> reqwest::Result<Response> 
     response
 }
 
-async fn send_json<T: DeserializeOwned>(request: RequestBuilder, path: &str) -> Result<T> {
-    let response = send(request, path)
-        .await
-        .with_context(|| format!("request to {path} failed"))?;
+async fn read_json<T: DeserializeOwned>(response: Response, path: &str) -> Result<T> {
     match response.status() {
         status if status.is_success() => response
             .json()
@@ -142,10 +154,6 @@ async fn send_json<T: DeserializeOwned>(request: RequestBuilder, path: &str) -> 
         StatusCode::FORBIDDEN => bail!(
             "the DAMAP login has no access to {path}; choose another DMP or log in as another \
              user with `fair-witness setup`"
-        ),
-        StatusCode::NOT_FOUND => bail!(
-            "DAMAP has nothing at {path}; the DMP may be deleted, or DAMAP is older than 5.0, \
-             which fair-witness needs; choose another DMP with `fair-witness setup`"
         ),
         status => bail!("{path} failed with {status}"),
     }
@@ -194,12 +202,14 @@ mod tests {
             failure("401 Unauthorized", "expired"),
             failure("403 Forbidden", "not yours"),
             failure("404 Not Found", ""),
+            failure("404 Not Found", ""),
         ]);
         let damap = Damap::new(&WebUrl::parse(&url).unwrap()).unwrap();
 
         let rejected = damap.rda_dmp(3).await.unwrap_err();
         let refused = damap.rda_dmp(3).await.unwrap_err();
         let missing = damap.rda_dmp(3).await.unwrap_err();
+        let no_list = damap.list_dmps().await.unwrap_err();
 
         let requests = server.join().unwrap();
         assert_eq!(
@@ -210,15 +220,18 @@ mod tests {
             [
                 rejected.to_string(),
                 refused.to_string(),
-                missing.to_string()
+                missing.to_string(),
+                no_list.to_string()
             ],
             [
                 "DAMAP rejected the login token on /api/rda/dmps/3; log in again with \
                  `fair-witness setup`",
                 "the DAMAP login has no access to /api/rda/dmps/3; choose another DMP or log in \
                  as another user with `fair-witness setup`",
-                "DAMAP has nothing at /api/rda/dmps/3; the DMP may be deleted, or DAMAP is older \
-                 than 5.0, which fair-witness needs; choose another DMP with `fair-witness setup`"
+                "DAMAP has no DMP #3; if it was deleted, choose another DMP with \
+                 `fair-witness setup`; a DAMAP older than 5.0 has no RDA export, which \
+                 fair-witness needs, so ask its operators to update it",
+                "/api/dmps/list failed with 404 Not Found"
             ]
         );
     }

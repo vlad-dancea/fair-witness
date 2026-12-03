@@ -196,7 +196,10 @@ impl DamapDmp {
             "Comparing changes with the saved copy of project #{}.",
             self.id
         );
-        let mut dmp = Dmp::from_rda(&document, DmpOrigin::SavedCopy, status)?;
+        // Only an edit by hand leaves a copy without `dmp`, and the download's error says more.
+        let Ok(mut dmp) = Dmp::from_rda(&document, DmpOrigin::SavedCopy, status) else {
+            return Ok(None);
+        };
         dmp.warning = Some(kept_warning(DmpOrigin::SavedCopy, why));
         Ok(Some(dmp))
     }
@@ -216,6 +219,10 @@ impl DmpSource for DamapDmp {
     }
 }
 
+/// What DAMAP's RDA export writes for a DMP or project without a title, where its list of DMPs
+/// has none.
+const UNTITLED: [&str; 2] = ["Untitled DMP", "Untitled Project"];
+
 /// The project's title in `document`, the same one DAMAP's list of DMPs shows, or else the DMP's.
 fn title(document: &Value) -> Option<&str> {
     let project = document
@@ -225,7 +232,7 @@ fn title(document: &Value) -> Option<&str> {
     [project, dmp]
         .into_iter()
         .flatten()
-        .find(|title| !title.trim().is_empty())
+        .find(|title| !title.trim().is_empty() && !UNTITLED.contains(title))
 }
 
 /// Tells nobody how a login goes, since a session's reviews run under the screen.
@@ -354,9 +361,10 @@ mod tests {
 
     #[tokio::test]
     async fn warns_when_it_downloaded_a_dmp_but_cannot_save_its_copy() {
+        // How DAMAP exports a DMP that has neither a title nor a project.
         let damap = fake_damap(vec![Download::Gives(
             "first",
-            json!({ "dmp": { "project": [] }, "id": "3" }),
+            json!({ "dmp": { "title": "Untitled DMP" }, "id": "3" }),
         )]);
         let (root, project) = folder(&damap, ID);
         // A folder under the name of the copy, which no rename can replace.
@@ -431,6 +439,21 @@ mod tests {
              DMP Common Standard puts the plan"
         );
         assert_eq!(project.saved_dmp(&damap.url, ID).unwrap(), None);
+    }
+
+    #[test]
+    fn leaves_out_a_saved_copy_without_a_dmp_so_the_download_error_stands() {
+        let damap = fake_damap(Vec::new());
+        let (_root, project) = folder(&damap, ID);
+        project
+            .save_dmp(&damap.url, ID, &json!({ "title": "edited by hand" }))
+            .unwrap();
+
+        let copy = DamapDmp::new(project, damap.url.clone(), ID)
+            .saved_copy(&anyhow::anyhow!("DAMAP has no DMP #3"))
+            .unwrap();
+
+        assert_eq!(copy, None);
     }
 
     #[test]
