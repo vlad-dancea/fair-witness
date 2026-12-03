@@ -7,6 +7,9 @@ use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt};
 use tokio::sync::mpsc::UnboundedSender;
 
+/// The command that starts the live watcher again.
+pub(super) const RESTART: &str = "fair-witness run";
+
 /// What the debouncer hands on: the events of a batch, with when it handed them on.
 pub(super) type Delivery = (Instant, DebounceEventResult);
 
@@ -32,8 +35,9 @@ pub(super) fn start(
 }
 
 /// The folder `error` is about, if it names one, and what went wrong, with the setting and the
-/// command that raise the limit when the system's limit on inotify was reached.
-pub(super) fn explain(mut error: notify::Error) -> (Option<PathBuf>, String) {
+/// command that raise the limit when the system's limit on inotify was reached, and then
+/// `restart`, the command to start again.
+pub(crate) fn explain(mut error: notify::Error, restart: &str) -> (Option<PathBuf>, String) {
     let folder = error.paths.first().cloned();
     // notify's message would name the paths again.
     error.paths.clear();
@@ -63,13 +67,15 @@ pub(super) fn explain(mut error: notify::Error) -> (Option<PathBuf>, String) {
     };
     let cause = format!(
         "the limit of {limit} per user (fs.inotify.{setting}) is reached. Raise it with \
-         `sudo sysctl fs.inotify.{setting}={raised}` and start `fair-witness run` again"
+         `sudo sysctl fs.inotify.{setting}={raised}` and start `{restart}` again"
     );
     (folder, cause)
 }
 
-pub(super) fn not_started(error: notify::Error, root: &Path) -> anyhow::Error {
-    let (folder, cause) = explain(error);
+/// What a watch error says when it keeps watching from starting, with `restart`, the command to
+/// start again.
+pub(crate) fn not_started(error: notify::Error, root: &Path, restart: &str) -> anyhow::Error {
+    let (folder, cause) = explain(error, restart);
     anyhow!(
         "could not watch {}: {cause}",
         folder.as_deref().unwrap_or(root).display()
@@ -78,7 +84,7 @@ pub(super) fn not_started(error: notify::Error, root: &Path) -> anyhow::Error {
 
 /// What a watch error says while watching goes on, which leaves the folder it names unwatched.
 pub(super) fn unwatched(error: notify::Error) -> String {
-    match explain(error) {
+    match explain(error, RESTART) {
         (Some(folder), cause) => format!(
             "could not watch {}, so changes in it go unseen: {cause}",
             folder.display()

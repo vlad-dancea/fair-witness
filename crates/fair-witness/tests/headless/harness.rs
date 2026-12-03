@@ -52,6 +52,13 @@ impl Run {
         run
     }
 
+    /// Starts `fair-witness record` in the folder `here` with stdin closed.
+    pub(crate) fn record(here: &Path) -> Self {
+        let mut run = Self::spawn(here, &["record"], &[], &[], Stdio::null());
+        run.stdout = lines(run.unread.take().unwrap());
+        run
+    }
+
     fn spawn(
         here: &Path,
         command: &[&str],

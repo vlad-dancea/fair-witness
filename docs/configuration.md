@@ -50,9 +50,11 @@ Everything goes into a `.fair-witness/` folder at the root of the project:
   - `<start time>-events.jsonl` has one line of JSON for every change set, every step of its review and the verdict. The lines hold the time, the model and effort, the token counts and how long each reply took. To keep the file short, `run` writes the system prompt, the DMP and the model only before the first review and when they change. Each review names the version of the DMP it used, as [Following the DMP](scripting.md#following-the-dmp) describes. [Events](scripting.md#events) lists the lines.
   - `<start time>-diagnostics.log` has what happened outside the reviews, such as requests to DAMAP, folders that could not be read and notifications that failed. The `FAIR_WITNESS_LOG` environment variable sets how much it holds: `info` by default, `debug` for every request, `trace` for everything and `warn` for problems only. It accepts the syntax of `RUST_LOG`, such as `warn,fair_witness_core=debug`. At every level, the file leaves out the folder watcher's events below `warn`, one for each file event. It also leaves out everything that the API client logs. The client quotes the API's responses, and those can repeat the API key. The events log has what the model answered.
 
+- `recording/`: what `fair-witness record` writes, as [Recording file activity](recording.md) describes. `events.jsonl` holds the recording, `lock` shows that a recorder runs, and `stop` asks it to stop. The recording names files and folders, so on macOS and Linux only you can read it.
+
 The log holds everything the model read with its tools, which can be personal data from your research. Like `credentials.toml`, the log files are readable only by you on macOS and Linux. Delete the logs you no longer need.
 
-A `.gitignore` inside `.fair-witness/` keeps `credentials.toml`, `madmp.json`, `state.json`, the `.part` files and `log/` out of git. You can run `fair-witness` from any subfolder. It finds `.fair-witness/` by looking upwards.
+A `.gitignore` inside `.fair-witness/` keeps `credentials.toml`, `madmp.json`, `state.json`, the `.part` files, `log/` and `recording/` out of git. You can run `fair-witness` from any subfolder. It finds `.fair-witness/` by looking upwards.
 
 ## What is ignored
 

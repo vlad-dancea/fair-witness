@@ -67,6 +67,16 @@ flowchart LR
 
 `ReviewLoop::run` cannot do this. It reviews newer sets while an older failed set waits, and a newer verdict settles older failed sets. Both assume a folder that only moves forward. `decide` shares `review_set` and `Retries` with it, and never uses `FailedSets`, so no failed set is left behind. The binary prints the events with `headless::print`, as `run --headless` does, and with `Closing::Complete` the receiver closing after the last set means the replay is done. The task drops the `History` before the events end, and `Replaying::stopped` lets the binary wait for that when a stop comes, so no signal leaves a clone behind.
 
+## Recording file activity
+
+`fair-witness record` in [`commands/record.rs`](../crates/fair-witness/src/commands/record.rs) builds a `Recorder` from [`recorder/mod.rs`](../crates/fair-witness-core/src/recorder/mod.rs) and calls `Recorder::start`. The recorder shares with the watcher above only `explain` and `not_started` in [`watcher/os.rs`](../crates/fair-witness-core/src/watcher/os.rs) and `missing` in [`watcher/mod.rs`](../crates/fair-witness-core/src/watcher/mod.rs). It has no `Filter`, no debounce and no review session, because Study 1 of the thesis needs every event as the system reported it. [Recording file activity](recording.md) describes the command and the format for users.
+
+- `start` takes the lock on `.fair-witness/recording/lock` with `File::try_lock`, opens `events.jsonl` to append with `Writer::open`, writes the `start` line, watches every folder and only then spawns a thread, so every folder is watched when `start` returns. `Recording::status` tries the same lock to tell whether a recorder runs, and the system lets go of it when the process ends.
+- notify calls the callback on its own thread. The callback only stamps the time and reads each path's metadata with `stat` in [`recorder/arrival.rs`](../crates/fair-witness-core/src/recorder/arrival.rs), so the size is the one at arrival, and sends an `Arrival` on a channel. It must not call `watch`, which waits on notify's thread.
+- The recorder's thread owns a `Session`, which holds the watcher, the `Writer` and the `Volumes`. It turns each `Arrival` into `Record` values from [`recorder/line.rs`](../crates/fair-witness-core/src/recorder/line.rs) with `map`, writes them through a `BufWriter` and flushes when the channel is empty. Between arrivals it writes `alive` every minute and looks for the `stop` file that `Recording::request_stop` creates. When it stops, it first records the arrivals still queued from before the stop. When it fails with an error, `Session::run` tries to write a `stop` line with the reason `failed` before it returns the error.
+- With inotify, `Coverage::PerFolder` has the thread watch each folder itself with `Session::walk`, so that one folder it cannot watch becomes a gap instead of ending notify's recursive walk. Other systems watch the whole tree with one recursive watch.
+- `Volumes` in [`recorder/storage.rs`](../crates/fair-witness-core/src/recorder/storage.rs) looks up the storage of the project folder once and of each other device the first time it sees it. On Linux it finds the mount by `statx` and its mount id in `/proc/self/mountinfo`, because btrfs gives subvolumes device numbers that mountinfo does not list.
+
 ## Two layers of retries
 
 A failed request and a failed review retry separately:
@@ -85,6 +95,7 @@ A failed request and a failed review retry separately:
 | `madmp.json` | `DamapDmp::download` in [`dmp.rs`](../crates/fair-witness-core/src/dmp.rs), only for the DMP chosen in setup |
 | `state.json` | `StateKeeper` in [`state.rs`](../crates/fair-witness-core/src/state.rs), at most once a minute and when `run` stops |
 | `log/` | `Events::send` for the events log, and [`diagnostics.rs`](../crates/fair-witness/src/diagnostics.rs) for the tracing output |
+| `recording/` | `Recorder` in [`recorder/mod.rs`](../crates/fair-witness-core/src/recorder/mod.rs), which appends to `events.jsonl` and holds `lock` while it runs, and `Recording::request_stop`, which creates `stop` |
 | `ignore` | `Project::create` writes a template, and the user edits it |
 | `.gitignore` | `Project::create`, and `project.rs` again before it saves the credentials, the DMP, the state or a run's log, so a folder from an earlier version lists the newer files |
 
@@ -117,6 +128,7 @@ A failed request and a failed review retry separately:
 | Headless output | [`headless.rs`](../crates/fair-witness/src/headless.rs) |
 | Desktop notifications | [`notifications.rs`](../crates/fair-witness/src/notifications.rs) |
 | Which changes form a set | [`watcher/`](../crates/fair-witness-core/src/watcher) |
+| Recording raw file events | [`recorder/`](../crates/fair-witness-core/src/recorder) |
 | Replaying a git history | [`history.rs`](../crates/fair-witness-core/src/history.rs) and [`session/replay.rs`](../crates/fair-witness-core/src/session/replay.rs) |
 | What is ignored | [`watcher/noise.rs`](../crates/fair-witness-core/src/watcher/noise.rs) and [`watcher/filter.rs`](../crates/fair-witness-core/src/watcher/filter.rs) |
 | The review queue, events and set retries | [`session/`](../crates/fair-witness-core/src/session) |

@@ -1,5 +1,6 @@
 mod ai;
 mod logout;
+mod record;
 mod replay;
 mod run;
 mod setup;
@@ -60,14 +61,25 @@ Exit codes: 0 when every commit was replayed or it was stopped, 1 when it fails 
 2 when it cannot start."
     )]
     Replay(replay::Args),
+    #[command(
+        about = "Record every file event in this folder as JSON lines, for a study of how \
+                 researchers work",
+        after_help = "\
+Each event goes into .fair-witness/recording/events.jsonl as one line of JSON, with nothing \
+skipped but reads and fair-witness's own files, and with no DMP, login or model. It runs until \
+Ctrl+C, SIGTERM or `fair-witness record stop`.
+
+Exit codes: 0 when stopped, 1 when it fails or reaches --max-size, 2 when it cannot start."
+    )]
+    Record(record::Args),
     #[command(about = "End the DAMAP session and forget the saved login for this folder")]
     Logout,
 }
 
 /// Why fair-witness stopped with an error, which decides its exit code.
 pub(crate) enum Failure {
-    /// `run` or `replay` could not start, such as when `run` is in a folder that is not set up or
-    /// `replay` cannot clone the repository.
+    /// `run`, `replay` or `record` could not start, such as when `run` is in a folder that is not
+    /// set up, `replay` cannot clone the repository or another `record` runs in the folder.
     NotStarted(anyhow::Error),
     /// Any other error, such as one while `run` watches or from `setup`.
     Failed(anyhow::Error),
@@ -112,6 +124,7 @@ pub(crate) async fn run() -> Result<(), Failure> {
         }
         Command::Run(args) => run::run(&here, args).await,
         Command::Replay(args) => replay::run(&here, args).await,
+        Command::Record(args) => record::run(&here, args).await,
         Command::Logout => Ok(logout::run(Project::find(&here).as_ref()).await?),
     }
 }

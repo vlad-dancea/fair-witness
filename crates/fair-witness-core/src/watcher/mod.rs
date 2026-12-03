@@ -26,7 +26,8 @@ use effect::{Effect, arrived_at};
 pub(crate) use filter::Filter;
 use known::Known;
 pub use noise::NoiseRules;
-use os::{Delivery, explain, not_started, start, unwatched};
+use os::{Delivery, RESTART, start, unwatched};
+pub(crate) use os::{explain, not_started};
 use set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set};
 pub use summary::{Listed, summarize};
 
@@ -106,7 +107,8 @@ impl FolderWatcher {
         let debounce = debounce.max(SHORTEST_DEBOUNCE);
         let root_id = file_id::get_file_id(root)
             .with_context(|| format!("could not read {}", root.display()))?;
-        let debouncer = start(root, debounce, sender.clone()).map_err(|e| not_started(e, root))?;
+        let debouncer =
+            start(root, debounce, sender.clone()).map_err(|e| not_started(e, root, RESTART))?;
         let watched = Instant::now();
         let (known, first_look) = Known::scan(root, filter, debounce);
         Ok(Self {
@@ -186,7 +188,7 @@ impl FolderWatcher {
                 extend_set(&mut changes, found);
             }
             Err(e) => {
-                let (folder, cause) = explain(e);
+                let (folder, cause) = explain(e, RESTART);
                 self.watching = Watching::Stopped(format!(
                     "could not watch {} again after the system dropped events, so the project \
                      folder is no longer watched: {cause}",
