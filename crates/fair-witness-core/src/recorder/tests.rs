@@ -260,6 +260,24 @@ fn records_a_folder_it_cannot_watch_as_a_gap_and_watches_the_rest() {
 }
 
 #[test]
+fn writes_no_gap_for_a_folder_that_is_gone_before_its_walk() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut session, _stopper) = recorder(root.path()).open().unwrap();
+    fs::write(root.path().join("now_a_file"), "").unwrap();
+
+    session.walk(root.path().join("brief"), false).unwrap();
+    session.walk(root.path().join("brief"), true).unwrap();
+    session.walk(root.path().join("now_a_file"), false).unwrap();
+    session.writer.flush().unwrap();
+
+    let records: Vec<_> = lines(root.path())
+        .into_iter()
+        .map(|line| line.record.name())
+        .collect();
+    assert_eq!(records, ["start"]);
+}
+
+#[test]
 fn appends_each_session_after_a_line_cut_short() {
     let root = tempfile::tempdir().unwrap();
     let first = recorder(root.path()).start().unwrap();

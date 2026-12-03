@@ -524,14 +524,18 @@ impl Session {
                 self.watcher.watch(&folder, RecursiveMode::NonRecursive)
             };
             let refused = watched.is_err();
-            if let Err(e) = watched {
+            // A folder removed or replaced since its event has no events left to miss, so it gets
+            // no gap, also when notify's error for it names no folder.
+            if let Err(e) = watched
+                && folder.is_dir()
+            {
                 self.writer
                     .write(Timestamp::now(), arrival::gap(&self.root, e))?;
             }
             let entries = match fs::read_dir(&folder) {
                 Ok(entries) => entries,
                 // The gap for the watch already covers the folder.
-                Err(_) if refused => continue,
+                Err(_) if refused || !folder.is_dir() => continue,
                 Err(e) => {
                     let gap = Record::Gap {
                         reason: GapReason::Unwatched,
