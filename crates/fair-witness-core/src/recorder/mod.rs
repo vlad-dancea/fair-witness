@@ -446,6 +446,11 @@ impl Thread {
                 if self.writer.full() {
                     return Ok(StopReason::SizeLimit);
                 }
+                // A burst such as an `npm install` can go on for minutes, and the `alive` lines
+                // and a stop request must not wait for its end.
+                if Instant::now() >= next_alive.min(next_stop_check) {
+                    break;
+                }
                 message = self.receiver.try_recv().ok();
             }
             self.writer.flush()?;
@@ -487,13 +492,18 @@ impl Thread {
             let Some(relative_folder) = relative(&self.root, &folder) else {
                 continue;
             };
-            if let Err(e) = self.watcher.watch(&folder, RecursiveMode::NonRecursive) {
+            // A folder that cannot be watched is still listed, so that each folder in it gets a
+            // gap of its own, or its watch when only this folder is refused.
+            let watched = self.watcher.watch(&folder, RecursiveMode::NonRecursive);
+            let refused = watched.is_err();
+            if let Err(e) = watched {
                 self.writer
                     .write(Timestamp::now(), arrival::gap(&self.root, e))?;
-                continue;
             }
             let entries = match fs::read_dir(&folder) {
                 Ok(entries) => entries,
+                // The gap for the watch already covers the folder.
+                Err(_) if refused => continue,
                 Err(e) => {
                     let gap = Record::Gap {
                         reason: GapReason::Unwatched,

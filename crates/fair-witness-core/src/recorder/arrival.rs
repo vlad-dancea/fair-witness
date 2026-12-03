@@ -134,9 +134,14 @@ pub(super) fn map(
             || "the system dropped events because too many came at once".to_string(),
             str::to_string,
         );
+        // FSEvents names the folder to look through again. inotify names none.
+        let path = event
+            .paths
+            .first()
+            .and_then(|folder| relative(root, folder));
         let gap = Record::Gap {
             reason: GapReason::Overflow,
-            path: None,
+            path,
             message,
         };
         let walk = Walk {
@@ -310,12 +315,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let gone = root.path().join("gone.csv");
         let mut volumes = Volumes::new(root.path());
+        let storage = volumes.root().kind;
         let close = Event::new(EventKind::Access(AccessKind::Close(AccessMode::Write)))
             .add_path(gone.clone())
             .add_path(root.path().to_path_buf());
 
         let records = map(root.path(), arrival(Ok(close)), &mut volumes);
-        let storage = volumes.root().kind;
 
         assert_eq!(stat(&gone).entry, Entry::Gone);
         assert_eq!(
