@@ -73,6 +73,7 @@ fn prints_the_events_of_a_folder_that_was_never_set_up() {
             "trace",
             "trace",
             "trace",
+            "step",
             "verdict"
         ]
     );
@@ -81,11 +82,13 @@ fn prints_the_events_of_a_folder_that_was_never_set_up() {
         json!({ "event": "changes", "set": 1, "changes": [{ "created": "patients.csv" }] })
     );
     assert_eq!(events[2]["trace"]["dmp_version"]["origin"], "file");
+    assert_eq!(events[8]["step"], "model");
     assert_eq!(
-        events[8],
+        events[9],
         json!({
             "event": "verdict",
             "set": 1,
+            "step": "model",
             "verdict": {
                 "contradicts": true,
                 "dmp_field": "dataset[0].personal_data",
@@ -101,6 +104,67 @@ fn prints_the_events_of_a_folder_that_was_never_set_up() {
     assert_eq!(requests[1].1["reasoning_effort"], "ultra");
     assert_eq!(run.stop(), Some(0));
     assert!(!project.join(".fair-witness").exists());
+}
+
+#[test]
+fn logs_what_the_pre_filter_by_file_type_would_decide_and_has_the_model_review_regardless() {
+    let (root, dmp_file) = unset_folder_with_a_dmp();
+    let (endpoint, server) = fake_model(vec![no_contradiction("Only code.")]);
+
+    let run = Run::start(
+        root.path(),
+        &[
+            "--dmp-file",
+            &dmp_file,
+            "--ai-url",
+            &endpoint,
+            "--model",
+            "test",
+            "--skip-model-check",
+            "--shadow",
+            "file-types",
+        ],
+    );
+    run.stderr_until("Comparing");
+    std::fs::write(root.path().join("fit.py"), "print('fit')\n").unwrap();
+    let events = run.events_until_verdict();
+
+    let mut steps: Vec<Value> = events
+        .iter()
+        .filter(|event| event["event"] == "step")
+        .cloned()
+        .collect();
+    for step in &mut steps {
+        let elapsed = step.as_object_mut().unwrap().remove("elapsed_ms");
+        assert!(elapsed.is_some_and(|elapsed| elapsed.is_u64()), "{step}");
+    }
+    assert_eq!(
+        steps,
+        [
+            json!({
+                "event": "step",
+                "set": 1,
+                "step": "file-types",
+                "shadow": true,
+                "outcome": { "decided": {
+                    "contradicts": false,
+                    "explanation": "Every change is to analysis code, notes, figures or folders, \
+                                    or is a rename that keeps the file type, which a DMP does not \
+                                    cover."
+                } }
+            }),
+            json!({
+                "event": "step",
+                "set": 1,
+                "step": "model",
+                "outcome": { "decided": { "contradicts": false, "explanation": "Only code." } },
+                "measures": { "tokens_in": 1, "tokens_out": 1 }
+            }),
+        ]
+    );
+    assert_eq!(events.last().unwrap()["step"], "model");
+    assert_eq!(server.join().unwrap().len(), 1);
+    assert_eq!(run.stop(), Some(0));
 }
 
 #[test]
@@ -149,6 +213,7 @@ fn reaches_a_verdict_after_a_failure_that_goes_away() {
         &json!({
             "event": "verdict",
             "set": 1,
+            "step": "model",
             "verdict": { "contradicts": false, "explanation": "Soil samples, as planned." }
         })
     );
@@ -254,7 +319,8 @@ fn says_in_the_failed_event_when_a_set_goes_again_and_ends_with_its_verdict() {
 
     let of_the_set: Vec<&Value> = events
         .iter()
-        .filter(|event| event["event"] != "trace")
+        // The steps hold how long they took.
+        .filter(|event| !matches!(event["event"].as_str(), Some("trace" | "step")))
         .collect();
     assert_eq!(
         of_the_set,
@@ -274,6 +340,7 @@ fn says_in_the_failed_event_when_a_set_goes_again_and_ends_with_its_verdict() {
             &json!({
                 "event": "verdict",
                 "set": 1,
+                "step": "model",
                 "verdict": { "contradicts": false, "explanation": "Soil samples, as planned." }
             }),
         ]

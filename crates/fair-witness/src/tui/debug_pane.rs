@@ -1,6 +1,6 @@
 use fair_witness_core::dmp::{DmpOrigin, DmpVersion};
 use fair_witness_core::model::ModelChoice;
-use fair_witness_core::review::{Trace, Verdict, first_message};
+use fair_witness_core::review::{MODEL_STEP, StepResult, Trace, Verdict, first_message};
 use fair_witness_core::session::{Event, Record};
 use jiff::tz::TimeZone;
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -51,6 +51,13 @@ enum Entry {
         body: String,
     },
     Failed(String),
+    /// A step other than the AI ran on the set, such as a pre-filter.
+    Step {
+        name: String,
+        shadow: bool,
+        outcome: StepResult,
+        elapsed_ms: u64,
+    },
 }
 
 /// A request to the AI and, once it comes, the reply.
@@ -161,6 +168,20 @@ impl DebugPane {
                 self.push(Entry::Review { set: *set, time });
             }
             Event::Trace { trace, .. } => self.add_trace(trace.clone()),
+            // The AI's own step is what the turns show.
+            Event::Step { step, .. } if step == MODEL_STEP => {}
+            Event::Step {
+                step,
+                shadow,
+                outcome,
+                elapsed_ms,
+                ..
+            } => self.push(Entry::Step {
+                name: step.clone(),
+                shadow: *shadow,
+                outcome: outcome.clone(),
+                elapsed_ms: *elapsed_ms,
+            }),
             _ => {}
         }
     }
@@ -395,6 +416,40 @@ fn render(entry: &Entry, width: usize, collapsed: bool, lines: &mut Vec<Line<'st
             lines.push(badge("ERROR", Color::Red, "the request failed"));
             let body = text_lines(e, Style::new().fg(Color::Red));
             push_body(lines, &indent, &body, width);
+        }
+        Entry::Step {
+            name,
+            shadow,
+            outcome,
+            elapsed_ms,
+        } => {
+            let seconds = format!("{:.1} s", *elapsed_ms as f64 / 1000.0);
+            let details = if *shadow {
+                format!("shadow, changes nothing · {seconds}")
+            } else {
+                seconds
+            };
+            lines.push(badge(&name.to_uppercase(), Color::Green, &details));
+            let decides = if *shadow { "would decide" } else { "decided" };
+            let (text, style) = match outcome {
+                StepResult::Decided(verdict) => {
+                    let verdict_is = if verdict.contradicts {
+                        "contradicts the DMP"
+                    } else {
+                        "in line with the DMP"
+                    };
+                    let text = format!("{decides} {verdict_is}: {}", verdict.explanation);
+                    (text, Style::new())
+                }
+                StepResult::Undecided { finding: None } => {
+                    ("leaves the set to the AI".to_string(), Style::new())
+                }
+                StepResult::Undecided {
+                    finding: Some(finding),
+                } => (format!("leaves the set to the AI: {finding}"), Style::new()),
+                StepResult::Failed(e) => (format!("failed: {e}"), Style::new().fg(Color::Red)),
+            };
+            push_body(lines, &indent, &text_lines(&text, style), width);
         }
     }
 }
@@ -935,6 +990,60 @@ mod tests {
                 " DMP   downloaded · 9f86d081884c · 2026-11-07T10:00:00.000+00:00",
                 "",
                 " DMP   file · 9f86d081884c",
+            ]
+        );
+    }
+
+    #[test]
+    fn shows_what_each_pre_filter_made_of_the_set_but_not_the_ai_s_step_again() {
+        let mut pane = DebugPane::default();
+        let step = |step: &str, shadow, outcome| Record {
+            time: Timestamp::UNIX_EPOCH,
+            event: Event::Step {
+                set: 1,
+                step: step.to_string(),
+                shadow,
+                outcome,
+                elapsed_ms: 1250,
+                measures: Default::default(),
+            },
+        };
+        let cleared = Verdict {
+            contradicts: false,
+            dmp_field: None,
+            explanation: "Only notes.".to_string(),
+        };
+
+        pane.add(&step(
+            "file-types",
+            true,
+            StepResult::Decided(cleared.clone()),
+        ));
+        pane.add(&step(
+            "file-types",
+            false,
+            StepResult::Undecided {
+                finding: Some("a.csv is not a note".to_string()),
+            },
+        ));
+        pane.add(&step(
+            "jev",
+            true,
+            StepResult::Failed("no answer".to_string()),
+        ));
+        pane.add(&step(MODEL_STEP, false, StepResult::Decided(cleared)));
+
+        assert_eq!(
+            texts(&mut pane, 80),
+            [
+                " FILE-TYPES   shadow, changes nothing · 1.2 s",
+                "  would decide in line with the DMP: Only notes.",
+                "",
+                " FILE-TYPES   1.2 s",
+                "  leaves the set to the AI: a.csv is not a note",
+                "",
+                " JEV   shadow, changes nothing · 1.2 s",
+                "  failed: no answer",
             ]
         );
     }

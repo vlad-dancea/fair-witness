@@ -8,7 +8,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::dmp::{Dmp, DmpSource};
 use crate::project::{self, Project};
-use crate::review::Reviewer;
+use crate::review::{PreFilter, Reviewer};
 use crate::state::{FolderState, StateKeeper};
 use crate::watcher::{self, Change, FolderWatcher, WatchError};
 
@@ -60,6 +60,14 @@ impl Session {
     pub fn reviewing(self, dmp: Dmp, reviewer: Arc<dyn Reviewer>) -> Self {
         Self {
             reviews: self.reviews.reviewing(dmp, reviewer),
+            ..self
+        }
+    }
+
+    /// Runs `pre_filters` in turn before the model on each change set it reviews.
+    pub fn pre_filters(self, pre_filters: Vec<PreFilter>) -> Self {
+        Self {
+            reviews: self.reviews.pre_filters(pre_filters),
             ..self
         }
     }

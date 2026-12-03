@@ -93,6 +93,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         }) => {
             let replay = replay
                 .reviewing(dmp.clone(), reviewer)
+                .pre_filters(args.ai.pre_filters())
                 .following(Arc::new(file));
             (replay, Some(dmp), unchecked)
         }

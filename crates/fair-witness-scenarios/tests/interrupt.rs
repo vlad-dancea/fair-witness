@@ -17,7 +17,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// What the stand-in for fair-witness prints: a change set and its verdict.
 const EVENTS: &str = r#"{"time":"2026-10-27T11:00:00Z","event":"changes","set":1,"changes":[{"created":"notes.txt"}]}
-{"time":"2026-10-27T11:00:01Z","event":"verdict","set":1,"verdict":{"contradicts":false,"explanation":"Fine."}}
+{"time":"2026-10-27T11:00:01Z","event":"verdict","set":1,"step":"model","verdict":{"contradicts":false,"explanation":"Fine."}}
 "#;
 
 /// The runner, killed if the test fails before it exits.

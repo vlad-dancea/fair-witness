@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Mutex;
 
 use super::*;
-use crate::review::{Input, ReviewFuture, Trace};
+use crate::review::{Input, MODEL_STEP, ReviewFuture, Trace};
 use crate::session::fixtures::{Scripted, describe, down, fine, refused};
 use crate::testing::{GitRepo, empty_dmp};
 use crate::watcher::Change;
@@ -75,7 +75,7 @@ async fn reported(replay: Replay) -> Vec<Event> {
     } = replay.start();
     let mut events = Vec::new();
     while let Some(record) = records.recv().await {
-        if !matches!(record.event, Event::Trace { .. }) {
+        if !matches!(record.event, Event::Trace { .. } | Event::Step { .. }) {
             events.push(record.event);
         }
     }
@@ -94,7 +94,11 @@ fn changes(set: usize, changes: Vec<Change>, commit: &str) -> Event {
 
 fn verdicts(set: usize) -> [Event; 2] {
     let verdict = fine().unwrap();
-    [Event::Reviewing { set }, Event::Verdict { set, verdict }]
+    let step = MODEL_STEP.to_string();
+    [
+        Event::Reviewing { set },
+        Event::Verdict { set, step, verdict },
+    ]
 }
 
 #[tokio::test]

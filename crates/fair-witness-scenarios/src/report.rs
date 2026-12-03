@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::mem;
 
 use fair_witness_core::escape;
 use fair_witness_core::model::Effort;
-use fair_witness_core::review::{Trace, Verdict};
+use fair_witness_core::review::{StepResult, Trace, Verdict};
 use fair_witness_core::session::{Event, Record};
 use fair_witness_core::watcher::Change;
 use jiff::Timestamp;
@@ -73,6 +74,9 @@ pub(crate) struct SetOutcome {
     pub review_ms: Option<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
+    /// What each pre-filter in shadow mode made of the set in the last attempt, by its name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shadow: BTreeMap<String, StepResult>,
     #[serde(skip)]
     reviewing: Option<Timestamp>,
     /// The tool calls that failed, with why.
@@ -146,6 +150,7 @@ impl SetOutcome {
             tokens_out: 0,
             review_ms: None,
             problems: Vec::new(),
+            shadow: BTreeMap::new(),
             reviewing: None,
             failed_calls: Vec::new(),
         }
@@ -173,6 +178,14 @@ impl SetOutcome {
             } => {
                 self.tokens_in += tokens_in.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
                 self.tokens_out += tokens_out.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+            }
+            Event::Step {
+                step,
+                shadow: true,
+                outcome,
+                ..
+            } => {
+                self.shadow.insert(step.clone(), outcome.clone());
             }
             Event::Verdict { verdict, .. } => {
                 self.verdict = Some(verdict.clone());
@@ -295,6 +308,7 @@ pub(crate) fn judge(scenario: &Scenario, model: &Model, repeat: usize, ran: &Ran
             Event::Changes { set, .. }
             | Event::Reviewing { set }
             | Event::Trace { set, .. }
+            | Event::Step { set, .. }
             | Event::Verdict { set, .. }
             | Event::ReviewFailed { set, .. }
             | Event::Settled { set, .. } => *set,

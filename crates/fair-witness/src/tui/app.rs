@@ -452,7 +452,7 @@ mod tests {
 
     use fair_witness_core::dmp::{Dmp, DmpOrigin, DmpVersion};
     use fair_witness_core::project::Project;
-    use fair_witness_core::review::{ModelReviewer, Trace, Verdict};
+    use fair_witness_core::review::{MODEL_STEP, ModelReviewer, Trace, Verdict};
     use fair_witness_core::testing::api;
     use fair_witness_core::watcher::Change;
     use ratatui::Terminal;
@@ -532,6 +532,7 @@ mod tests {
             },
             Event::Verdict {
                 set: 1,
+                step: MODEL_STEP.to_string(),
                 verdict: Verdict {
                     contradicts: false,
                     dmp_field: None,
@@ -593,6 +594,7 @@ mod tests {
             },
             Event::Verdict {
                 set: 2,
+                step: MODEL_STEP.to_string(),
                 verdict: Verdict {
                     contradicts: true,
                     dmp_field: Some("dataset[0].personal_data".to_string()),

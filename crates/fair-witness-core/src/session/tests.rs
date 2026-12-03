@@ -3,7 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::json;
+use anyhow::anyhow;
+use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::fixtures::{Scripted, describe, descriptions, down, fine, refused, statuses};
@@ -11,7 +12,10 @@ use super::{Event, Record, Session};
 use crate::dmp::{DamapDmp, Dmp, DmpOrigin, DmpVersion};
 use crate::model::{Effort, ModelChoice};
 use crate::project::{Credentials, DamapLogin, Project};
-use crate::review::{Input, ModelReviewer, ReviewFuture, Reviewer, Trace};
+use crate::review::{
+    FileTypes, Input, ModelReviewer, PreFilter, ReviewFuture, Reviewer, Step, StepFuture,
+    StepOutcome, StepRun, Trace,
+};
 use crate::state::StateKeeper;
 use crate::testing::{
     Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer, too_many_requests,
@@ -199,18 +203,21 @@ async fn collects_the_changes_made_during_a_review_in_sets_of_their_own() {
             r#"#2 changes [Changed("results.csv")]"#,
             r#"#3 changes [Deleted("results.csv")]"#,
             "#1 reply 1: report_verdict",
+            "#1 model decided: contradicts false",
             "#1 verdict: contradicts false (None): Results, as planned.",
             "#2 reviewing",
             "#2 DMP File 44136fa355b3",
             "#2 prompt changed: results.csv (gone since, so it can no longer be read)",
             "#2 request 1",
             "#2 reply 1: report_verdict",
+            "#2 model decided: contradicts false",
             "#2 verdict: contradicts false (None): New results, as planned.",
             "#3 reviewing",
             "#3 DMP File 44136fa355b3",
             "#3 prompt deleted: results.csv",
             "#3 request 1",
             "#3 reply 1: report_verdict",
+            "#3 model decided: contradicts false",
             "#3 verdict: contradicts false (None): Nothing is left to check.",
         ]
     );
@@ -263,6 +270,7 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
             "#1 prompt created: notes.txt",
             "#1 request 1",
             "#1 reply 1: report_verdict",
+            "#1 model decided: contradicts false",
             "#1 verdict: contradicts false (None): Notes are not data.",
             r#"#2 changes [Created("patients.csv")]"#,
             "#2 reviewing",
@@ -273,6 +281,7 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
             "#2 read_file: name\nAnna Muster\n",
             "#2 request 2",
             "#2 reply 2: report_verdict",
+            "#2 model decided: contradicts true",
             "#2 verdict: contradicts true (Some(\"dataset[0].personal_data\")): \
              Patient names, but the DMP says no personal data.",
         ]
@@ -358,6 +367,7 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
             "#1 request 1",
             "#1 request 1 waits 2000 ms: the API did not answer within 1 s",
             "#1 failed: the model test gave no verdict within 2 s",
+            "#1 model failed: the model test gave no verdict within 2 s",
             "#1 attempt 1 failed, again in 60000 ms: the model test gave no verdict within 2 s",
             r#"#2 changes [Created("survey.csv")]"#,
             "#2 reviewing",
@@ -365,6 +375,7 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
             "#2 prompt created: survey.csv",
             "#2 request 1",
             "#2 reply 1: report_verdict",
+            "#2 model decided: contradicts false",
             "#2 verdict: contradicts false (None): Survey answers, as planned.",
         ]
     );
@@ -421,6 +432,7 @@ async fn reviews_a_failed_set_again_under_its_number_once_a_later_set_gets_its_v
             "#1 prompt created: notes.txt".to_string(),
             "#1 request 1".to_string(),
             "#1 failed: the API answered 429 Too Many Requests: Daily quota exceeded.".to_string(),
+            format!("#1 model failed: {OUT_OF_QUOTA}"),
             format!("#1 attempt 1 failed, again in 60000 ms: {OUT_OF_QUOTA}"),
             r#"#2 changes [Created("survey.csv")]"#.to_string(),
             "#2 reviewing".to_string(),
@@ -428,12 +440,14 @@ async fn reviews_a_failed_set_again_under_its_number_once_a_later_set_gets_its_v
             "#2 prompt created: survey.csv".to_string(),
             "#2 request 1".to_string(),
             "#2 reply 1: report_verdict".to_string(),
+            "#2 model decided: contradicts false".to_string(),
             "#2 verdict: contradicts false (None): Survey answers, as planned.".to_string(),
             "#1 reviewing".to_string(),
             "#1 DMP File 44136fa355b3".to_string(),
             "#1 prompt created: notes.txt".to_string(),
             "#1 request 1".to_string(),
             "#1 reply 1: report_verdict".to_string(),
+            "#1 model decided: contradicts false".to_string(),
             "#1 verdict: contradicts false (None): Notes are not data.".to_string(),
         ]
     );
@@ -482,6 +496,7 @@ async fn settles_a_failed_set_when_a_newer_verdict_covers_all_its_paths() {
             "#3 prompt created: notes.txt",
             "#3 request 1",
             "#3 reply 1: report_verdict",
+            "#3 model decided: contradicts false",
             "#3 verdict: contradicts false (None): Notes are not data.",
         ]
     );
@@ -885,5 +900,105 @@ async fn reviews_each_set_against_the_plan_as_damap_has_it_then() {
         damap.token_requests.join().unwrap().len(),
         2,
         "refreshes once before each review"
+    );
+}
+
+/// A pre-filter named `.0` that gives what `.1` makes.
+pub(super) struct Gives(
+    pub(super) &'static str,
+    pub(super) fn() -> anyhow::Result<StepOutcome>,
+);
+
+impl Step for Gives {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+
+    fn run<'a>(&'a self, _: &'a Input<'a>) -> StepFuture<'a> {
+        let outcome = (self.1)();
+        Box::pin(async move { StepRun::from(outcome) })
+    }
+}
+
+/// Reviews a new `analysis.py` with `pre_filters` and a model that finds nothing wrong, and gives
+/// back what the session reported until the set was decided and the requests the model got.
+async fn review_code_with(
+    pre_filters: Vec<PreFilter>,
+    replies: usize,
+) -> (Vec<String>, Vec<Value>) {
+    let root = tempfile::tempdir().unwrap();
+    let verdict = json!({ "contradicts": false, "explanation": "Code is not data." });
+    let (endpoint, server) = fake_model(vec![tool_call("report_verdict", verdict); replies]);
+    let mut events = Session::new(Project::new(root.path().to_path_buf()))
+        .debounce(Duration::from_millis(50))
+        .reviewing(empty_dmp(), reviewer(endpoint))
+        .pre_filters(pre_filters)
+        .start()
+        .unwrap();
+
+    fs::write(root.path().join("analysis.py"), "print('fit')\n").unwrap();
+    let seen = until_decided(&mut events).await;
+
+    let asked = server
+        .join()
+        .unwrap()
+        .into_iter()
+        .map(|(_, body)| body)
+        .collect();
+    (descriptions(&seen), asked)
+}
+
+#[tokio::test]
+async fn logs_what_shadow_steps_decided_and_asks_the_model_the_same_as_without_them() {
+    let (plain, asked) = review_code_with(Vec::new(), 1).await;
+    let shadows = vec![
+        PreFilter::Shadow(Arc::new(FileTypes)),
+        PreFilter::Shadow(Arc::new(Gives("finds", || {
+            Ok(StepOutcome::Undecided {
+                finding: Some("a finding the model must not see".to_string()),
+            })
+        }))),
+        PreFilter::Shadow(Arc::new(Gives("fails", || Err(anyhow!("Jev is down"))))),
+    ];
+
+    let (shadowed, asked_with_shadows) = review_code_with(shadows, 1).await;
+
+    assert_eq!(asked_with_shadows, asked);
+    let mut expected = plain.clone();
+    let after_dmp = 1 + expected
+        .iter()
+        .position(|line| line.starts_with("#1 DMP"))
+        .unwrap();
+    expected.splice(
+        after_dmp..after_dmp,
+        [
+            "#1 file-types in shadow decided: contradicts false".to_string(),
+            r#"#1 finds in shadow undecided: Some("a finding the model must not see")"#.to_string(),
+            "#1 fails in shadow failed: Jev is down".to_string(),
+        ],
+    );
+    assert_eq!(shadowed, expected);
+    assert_eq!(
+        shadowed[shadowed.len() - 2..],
+        [
+            "#1 model decided: contradicts false",
+            "#1 verdict: contradicts false (None): Code is not data.",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn names_the_pre_filter_that_decided_and_asks_the_model_nothing() {
+    let (seen, asked) = review_code_with(vec![PreFilter::Deciding(Arc::new(FileTypes))], 0).await;
+
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(
+        seen[seen.len() - 2..],
+        [
+            "#1 file-types decided: contradicts false",
+            "#1 verdict by file-types: contradicts false (None): Every change is to analysis \
+             code, notes, figures or folders, or is a rename that keeps the file type, which a \
+             DMP does not cover.",
+        ]
     );
 }

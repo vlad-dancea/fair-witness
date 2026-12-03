@@ -251,6 +251,7 @@ fn print_report(mode: Mode, finished: &Finished, tried: usize, one_each: bool) -
         }
         Mode::Real => {}
     }
+    print!("{}", tables::shadow(outcomes));
     print!("{}", tables::refused(refused));
     print!("{}", tables::problems(outcomes, mode, one_each));
     let passed = outcomes.iter().filter(|outcome| outcome.passed).count();

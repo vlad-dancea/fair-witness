@@ -14,7 +14,8 @@ fair-witness run --headless --project ~/research/my-project --dmp-file dmp.json 
 {"time":"2026-10-23T13:48:20.105Z","event":"reviewing","set":1}
 {"time":"2026-10-23T13:48:20.105Z","event":"trace","set":1,"trace":{"dmp_version":{"origin":"file","modified":"2026-10-20T08:15:00.000+00:00","hash":"44136fa355b3"}}}
 {"time":"2026-10-23T13:48:20.105Z","event":"trace","set":1,"trace":{...}}
-{"time":"2026-10-23T13:48:24.913Z","event":"verdict","set":1,"verdict":{"contradicts":true,"dmp_field":"dataset[0].personal_data","explanation":"..."}}
+{"time":"2026-10-23T13:48:24.913Z","event":"step","set":1,"step":"model","outcome":{"decided":{...}},"elapsed_ms":4808,"measures":{"tokens_in":9787,"tokens_out":212}}
+{"time":"2026-10-23T13:48:24.913Z","event":"verdict","set":1,"step":"model","verdict":{"contradicts":true,"dmp_field":"dataset[0].personal_data","explanation":"..."}}
 ```
 
 Messages for people as `run` starts, such as which DMP it uses, go to stderr. Nothing more goes to stderr until `run` stops.
@@ -27,8 +28,9 @@ Each line on stdout is one event, the same as in the events log in `.fair-witnes
 |---|---|---|
 | `changes` | `set`, `changes`, `since_last_run`, `commit` | A change set ended. Each entry of `changes` is `{"created":path}`, `{"changed":path}`, `{"deleted":path}` or `{"renamed":{"from":path,"to":path}}`. `since_last_run` is `true` on the set of changes made while `run` was off, as [While `run` is off](how-reviews-work.md#while-run-is-off) describes. `commit` is the id of the git commit that the set holds, and only `replay` gives it, as [Replaying a git history](#replaying-a-git-history) describes |
 | `reviewing` | `set` | A review of the set starts, for the first attempt and for each later one |
-| `trace` | `set`, `trace` | The review took a step, as the debug pane shows it. [Review steps](#review-steps) lists them |
-| `verdict` | `set`, `verdict` | The model gave its verdict. `verdict` has `contradicts`, `explanation` and, when the model names one, the `dmp_field` that a contradiction clashes with |
+| `trace` | `set`, `trace` | The model's review did something, as the debug pane shows it. [Traces](#traces) lists them |
+| `step` | `set`, `step`, `shadow`, `outcome`, `elapsed_ms`, `measures` | A step of the review ended on the set, after `elapsed_ms` milliseconds. [Steps](#steps) explains the fields |
+| `verdict` | `set`, `step`, `verdict` | A step decided the set. `step` names it, and is `model` in a log from before there were other steps. `verdict` has `contradicts`, `explanation` and, when the step names one, the `dmp_field` that a contradiction clashes with |
 | `review_failed` | `set`, `error`, `attempt`, `retry_in_ms` | A review failed. `attempt` counts the failed attempts at the set from 1. [How a set ends](#how-a-set-ends) explains `retry_in_ms` |
 | `settled` | `set`, `by` | The verdict on the newer set `by` covers all that was left of this failed set |
 | `watch_errors` | `set`, `errors` | Watching failed for some folders, or the system dropped events, so changes may go unseen. [Troubleshooting](troubleshooting.md) lists the causes. Watching goes on. The changes that `run` finds by looking through the folder again come in the next set. `set` is the number of the set before them, or 0 before the first set |
@@ -50,11 +52,11 @@ Paths are relative to the project folder. They are written as the Changes pane a
 
 JSON then doubles each backslash, as in `{"created":"latin1-\\xe9t\\xe9.csv"}`.
 
-### Review steps
+### Traces
 
-The `trace` of a `trace` event is an object with one key, the kind of step. A step that holds only text has a string as its value, as in `{"failed":"..."}`.
+The `trace` of a `trace` event is an object with one key, the kind of trace. A trace that holds only text has a string as its value, as in `{"failed":"..."}`.
 
-| Step | Fields | What it is |
+| Trace | Fields | What it is |
 |---|---|---|
 | `dmp_version` | `origin`, `modified`, `hash` | The version of the DMP the review uses. It is the first step of every review |
 | `setup` | `system`, `dmp`, `tools` | What the model gets before any change: the system prompt, the DMP and the tools it may call. It comes only when it differs from the last one |
@@ -70,6 +72,17 @@ The `trace` of a `trace` event is an object with one key, the kind of step. A st
 | `failed` | text | Why a request or the whole review failed |
 
 [When a request fails](how-reviews-work.md#when-a-request-fails) describes when fair-witness sends a request again.
+
+### Steps
+
+A review runs its steps in turn, and each sends a `step` event when it ends. The model is the last step, named `model`, and runs on every set unless a step before it decides. Its `step` event comes after its traces.
+
+- `outcome` is `{"decided":verdict}` with a verdict like that of the `verdict` event, `{"undecided":{"finding":"..."}}` when the step leaves the set to the next step, or `{"failed":"..."}`. A finding goes to the log alone, never to the model.
+- `shadow` is `true` for a step in shadow mode. Such a step runs before the model, and the review then goes on as if it had not run: its verdict decides nothing, its finding goes nowhere, and its failure fails nothing. The model gets the same messages as without it.
+- `measures` holds numbers that the step measured, by name. The `model` step gives `tokens_in` and `tokens_out`, which add up the tokens of its replies.
+- A step before the model that gives no answer within 60 seconds fails.
+
+The hidden `--shadow <STEP>` option of `run` and `replay` adds a step in shadow mode, for a study that compares what a step would decide with the model's verdicts. Repeat it for more steps. The only step is `file-types`, the pre-filter by file type in [`review/file_types.rs`](../crates/fair-witness-core/src/review/file_types.rs). It would decide that a set does not contradict the DMP when each change is to analysis code, notes, figures or folders, or is a rename that keeps the file type. `CLEARED_KINDS` there lists the extensions of each kind.
 
 ## How a set ends
 

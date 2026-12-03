@@ -6,12 +6,13 @@ use super::event::Events;
 use super::retry::{FailedSets, RETRY_WAITS, Retries};
 use super::review_loop::ReviewLoop;
 use crate::dmp::{Dmp, DmpSource};
-use crate::review::Reviewer;
+use crate::review::{PreFilter, Reviewer};
 use crate::watcher::Filter;
 
 /// The options for reviewing that a session and a replay have in common.
 pub(super) struct Reviews {
     review: Option<ReviewSettings>,
+    pre_filters: Vec<PreFilter>,
     dmp_source: Option<Arc<dyn DmpSource>>,
     retry_waits: Vec<Duration>,
 }
@@ -25,6 +26,7 @@ impl Reviews {
     pub(super) fn new() -> Self {
         Self {
             review: None,
+            pre_filters: Vec::new(),
             dmp_source: None,
             retry_waits: RETRY_WAITS.to_vec(),
         }
@@ -33,6 +35,13 @@ impl Reviews {
     pub(super) fn reviewing(self, dmp: Dmp, reviewer: Arc<dyn Reviewer>) -> Self {
         Self {
             review: Some(ReviewSettings { dmp, reviewer }),
+            ..self
+        }
+    }
+
+    pub(super) fn pre_filters(self, pre_filters: Vec<PreFilter>) -> Self {
+        Self {
+            pre_filters,
             ..self
         }
     }
@@ -61,12 +70,14 @@ impl Reviews {
     ) -> Option<ReviewLoop> {
         let Self {
             review,
+            pre_filters,
             dmp_source,
             retry_waits,
         } = self;
         let ReviewSettings { dmp, reviewer } = review?;
         let retries = Retries::new(retry_waits);
         Some(ReviewLoop {
+            pre_filters,
             reviewer,
             dmp,
             dmp_source,

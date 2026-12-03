@@ -13,7 +13,7 @@ use super::reviews::Reviews;
 use crate::dmp::{Dmp, DmpSource};
 pub use crate::history::Range;
 use crate::history::{History, Step};
-use crate::review::Reviewer;
+use crate::review::{PreFilter, Reviewer};
 
 /// Reviews a git history one commit at a time, as `fair-witness replay` does.
 pub struct Replay {
@@ -47,6 +47,14 @@ impl Replay {
     pub fn reviewing(self, dmp: Dmp, reviewer: Arc<dyn Reviewer>) -> Self {
         Self {
             reviews: self.reviews.reviewing(dmp, reviewer),
+            ..self
+        }
+    }
+
+    /// Runs `pre_filters` in turn before the model on each change set it reviews.
+    pub fn pre_filters(self, pre_filters: Vec<PreFilter>) -> Self {
+        Self {
+            reviews: self.reviews.pre_filters(pre_filters),
             ..self
         }
     }
