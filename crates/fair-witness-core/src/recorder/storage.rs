@@ -7,6 +7,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_os = "linux")]
+use linux::volume;
+#[cfg(target_os = "macos")]
+use macos::volume;
+#[cfg(windows)]
+use windows::volume;
+
 /// The storage of a folder, with what the system said about it, so a study can sort it again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Storage {
@@ -148,84 +155,41 @@ fn sync_marker(folder: &Path) -> Option<String> {
     journal.then(|| "nextcloud".to_string())
 }
 
-#[cfg(target_os = "linux")]
-fn volume(path: &Path) -> (Option<String>, Option<Place>) {
-    match linux::mount(path) {
-        Some(mount) => {
-            let place = linux::place(&mount);
-            (Some(mount.filesystem), Some(place))
-        }
-        None => (None, None),
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn volume(path: &Path) -> (Option<String>, Option<Place>) {
-    macos::volume(path)
-}
-
-#[cfg(windows)]
-fn volume(path: &Path) -> (Option<String>, Option<Place>) {
-    windows::volume(path)
-}
-
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn volume(_path: &Path) -> (Option<String>, Option<Place>) {
     (None, None)
 }
 
-/// Whether a Linux file system type is reached over the network: systemd's list of network file
-/// systems, the FUSE ones that reach a server, and the shares of a virtual machine's host, where
-/// inotify sees only what this machine changes.
-#[cfg(any(target_os = "linux", test))]
-fn is_network(filesystem: &str) -> bool {
-    const NETWORK: [&str; 23] = [
-        "afs",
-        "ceph",
-        "cifs",
-        "smb3",
-        "smbfs",
-        "sshfs",
-        "ncp",
-        "ncpfs",
-        "nfs",
-        "nfs4",
-        "gfs",
-        "gfs2",
-        "glusterfs",
-        "lustre",
-        "ocfs2",
-        "orangefs",
-        "pvfs2",
-        "davfs",
-        "davfs2",
-        "gvfsd-fuse",
-        "rclone",
-        "9p",
-        "virtiofs",
-    ];
-    let name = filesystem.strip_prefix("fuse.").unwrap_or(filesystem);
-    NETWORK.contains(&name)
-}
-
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 mod linux {
-    #[cfg(target_os = "linux")]
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
     use std::path::Path;
 
-    #[cfg(target_os = "linux")]
-    use super::{Place, is_network};
+    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+
+    use super::Place;
+
+    pub(super) fn volume(path: &Path) -> (Option<String>, Option<Place>) {
+        match mount(path) {
+            Some(mount) => {
+                let place = place(&mount);
+                (Some(mount.filesystem), Some(place))
+            }
+            None => (None, None),
+        }
+    }
 
     /// A line of `/proc/self/mountinfo`, as proc_pid_mountinfo(5) describes it.
     #[derive(Debug, PartialEq)]
-    pub(super) struct Mount {
-        pub(super) id: u64,
-        pub(super) filesystem: String,
-        pub(super) source: String,
+    struct Mount {
+        id: u64,
+        filesystem: String,
+        source: String,
     }
 
     impl Mount {
-        pub(super) fn parse(line: &str) -> Option<Self> {
+        fn parse(line: &str) -> Option<Self> {
             let (fields, rest) = line.split_once(" - ")?;
             let id = fields.split(' ').next()?.parse().ok()?;
             let mut rest = rest.split(' ');
@@ -241,23 +205,19 @@ mod linux {
 
     /// The mount that holds `path`, found by its mount id. The device number would not do: on
     /// btrfs, `stat` gives each subvolume a device number that mountinfo does not list.
-    #[cfg(target_os = "linux")]
-    pub(super) fn mount(path: &Path) -> Option<Mount> {
-        use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
-
+    fn mount(path: &Path) -> Option<Mount> {
         let statx = statx(CWD, path, AtFlags::empty(), StatxFlags::MNT_ID).ok()?;
         if !StatxFlags::from_bits_retain(statx.stx_mask).contains(StatxFlags::MNT_ID) {
             return None;
         }
-        std::fs::read_to_string("/proc/self/mountinfo")
+        fs::read_to_string("/proc/self/mountinfo")
             .ok()?
             .lines()
             .filter_map(Mount::parse)
             .find(|mount| mount.id == statx.stx_mnt_id)
     }
 
-    #[cfg(target_os = "linux")]
-    pub(super) fn place(mount: &Mount) -> Place {
+    fn place(mount: &Mount) -> Place {
         if is_network(&mount.filesystem) {
             Place::Network
         } else if removable(&mount.source) {
@@ -267,17 +227,47 @@ mod linux {
         }
     }
 
+    /// Whether a Linux file system type is reached over the network: systemd's list of network
+    /// file systems, the FUSE ones that reach a server, and the shares of a virtual machine's
+    /// host, where inotify sees only what this machine changes.
+    fn is_network(filesystem: &str) -> bool {
+        const NETWORK: [&str; 23] = [
+            "afs",
+            "ceph",
+            "cifs",
+            "smb3",
+            "smbfs",
+            "sshfs",
+            "ncp",
+            "ncpfs",
+            "nfs",
+            "nfs4",
+            "gfs",
+            "gfs2",
+            "glusterfs",
+            "lustre",
+            "ocfs2",
+            "orangefs",
+            "pvfs2",
+            "davfs",
+            "davfs2",
+            "gvfsd-fuse",
+            "rclone",
+            "9p",
+            "virtiofs",
+        ];
+        let name = filesystem.strip_prefix("fuse.").unwrap_or(filesystem);
+        NETWORK.contains(&name)
+    }
+
     /// Whether the block device `source` sits on USB, an SD card or FireWire, or says it is
     /// removable. A partition has no `removable` of its own, so its disk's counts, and a USB disk
     /// often reads 0 there, which is why the bus counts first.
-    #[cfg(target_os = "linux")]
     fn removable(source: &str) -> bool {
-        use std::os::unix::fs::MetadataExt;
-
         if !source.starts_with("/dev/") {
             return false;
         }
-        let Ok(device) = std::fs::metadata(source) else {
+        let Ok(device) = fs::metadata(source) else {
             return false;
         };
         let rdev = device.rdev();
@@ -286,7 +276,7 @@ mod linux {
             rustix::fs::major(rdev),
             rustix::fs::minor(rdev)
         );
-        let Ok(sysfs) = std::fs::canonicalize(block) else {
+        let Ok(sysfs) = fs::canonicalize(block) else {
             return false;
         };
         let on_bus = sysfs.components().any(|component| {
@@ -297,9 +287,45 @@ mod linux {
             || [sysfs.as_path(), sysfs.parent().unwrap_or(&sysfs)]
                 .iter()
                 .any(|dir| {
-                    std::fs::read_to_string(dir.join("removable"))
-                        .is_ok_and(|value| value.trim() == "1")
+                    fs::read_to_string(dir.join("removable")).is_ok_and(|value| value.trim() == "1")
                 })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn reads_the_mount_id_type_and_source_of_a_mountinfo_line() {
+            let line = "36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 shared:7 - fuse.sshfs \
+                        ada@lab:/data rw,user_id=1000";
+
+            assert_eq!(
+                Mount::parse(line),
+                Some(Mount {
+                    id: 36,
+                    filesystem: "fuse.sshfs".to_string(),
+                    source: "ada@lab:/data".to_string(),
+                })
+            );
+        }
+
+        #[test]
+        fn counts_shares_and_fuse_clients_of_servers_as_network() {
+            for name in [
+                "nfs4",
+                "cifs",
+                "fuse.sshfs",
+                "fuse.rclone",
+                "fuse.gvfsd-fuse",
+                "9p",
+            ] {
+                assert!(is_network(name), "{name}");
+            }
+            for name in ["ext4", "btrfs", "tmpfs", "fuse.portal", "overlay", "vfat"] {
+                assert!(!is_network(name), "{name}");
+            }
+        }
     }
 }
 
@@ -319,10 +345,10 @@ mod macos {
         let Ok(statfs) = rustix::fs::statfs(path) else {
             return (None, None);
         };
-        // SAFETY: the kernel ends `f_fstypename` with a NUL inside the array.
-        let name = unsafe { CStr::from_ptr(statfs.f_fstypename.as_ptr()) }
-            .to_string_lossy()
-            .into_owned();
+        let name = statfs.f_fstypename.map(|c| c.cast_unsigned());
+        let name = CStr::from_bytes_until_nul(&name)
+            .ok()
+            .map(|name| name.to_string_lossy().into_owned());
         let place = if statfs.f_flags & MNT_LOCAL == 0 {
             Place::Network
         } else if statfs.f_flags & MNT_REMOVABLE != 0 {
@@ -330,7 +356,7 @@ mod macos {
         } else {
             Place::Local
         };
-        (Some(name), Some(place))
+        (name, Some(place))
     }
 
     /// The client behind a File Provider folder in `~/Library/CloudStorage/`, named like
@@ -447,40 +473,7 @@ mod windows {
 
 #[cfg(test)]
 mod tests {
-    use super::linux::Mount;
     use super::*;
-
-    #[test]
-    fn reads_the_mount_id_type_and_source_of_a_mountinfo_line() {
-        let line = "36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 shared:7 - fuse.sshfs \
-                    ada@lab:/data rw,user_id=1000";
-
-        assert_eq!(
-            Mount::parse(line),
-            Some(Mount {
-                id: 36,
-                filesystem: "fuse.sshfs".to_string(),
-                source: "ada@lab:/data".to_string(),
-            })
-        );
-    }
-
-    #[test]
-    fn counts_shares_and_fuse_clients_of_servers_as_network() {
-        for name in [
-            "nfs4",
-            "cifs",
-            "fuse.sshfs",
-            "fuse.rclone",
-            "fuse.gvfsd-fuse",
-            "9p",
-        ] {
-            assert!(is_network(name), "{name}");
-        }
-        for name in ["ext4", "btrfs", "tmpfs", "fuse.portal", "overlay", "vfat"] {
-            assert!(!is_network(name), "{name}");
-        }
-    }
 
     #[test]
     fn finds_the_sync_client_by_its_marker_in_a_folder_above() {
