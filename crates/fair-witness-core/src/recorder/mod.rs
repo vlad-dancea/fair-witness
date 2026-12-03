@@ -33,6 +33,8 @@ const EVENTS_FILE: &str = "events.jsonl";
 /// Held by the recorder while it runs. The system lets go of it when the process ends, also
 /// when it crashes.
 const LOCK_FILE: &str = "lock";
+/// How long a start tries for the lock, which `record status` also holds for a moment.
+const LOCK_PATIENCE: Duration = Duration::from_millis(100);
 /// Created by `record stop`, which works the same on every system, unlike signals.
 const STOP_FILE: &str = "stop";
 /// A longer gap between `alive` lines means the computer slept or the recorder was not running.
@@ -301,14 +303,20 @@ impl Recorder {
             .write(true)
             .open(&path)
             .with_context(|| format!("could not open {}", path.display()))?;
-        match lock.try_lock() {
-            Ok(()) => Ok(lock),
-            Err(fs::TryLockError::WouldBlock) => bail!(
-                "a recording of {} is already running; stop it with `fair-witness record stop`",
-                self.root.display()
-            ),
-            Err(fs::TryLockError::Error(e)) => {
-                Err(e).with_context(|| format!("could not lock {}", path.display()))
+        let deadline = Instant::now() + LOCK_PATIENCE;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(fs::TryLockError::WouldBlock) => bail!(
+                    "a recording of {} is already running; stop it with `fair-witness record stop`",
+                    self.root.display()
+                ),
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(e).with_context(|| format!("could not lock {}", path.display()));
+                }
             }
         }
     }

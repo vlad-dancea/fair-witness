@@ -373,6 +373,24 @@ fn stops_at_its_size_limit_and_does_not_start_over_it() {
 }
 
 #[test]
+fn starts_while_a_status_check_holds_the_lock_for_a_moment() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join(".fair-witness/recording");
+    fs::create_dir_all(&dir).unwrap();
+    let held = File::create(dir.join("lock")).unwrap();
+    held.try_lock().unwrap();
+    let checking = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(20));
+        drop(held);
+    });
+
+    let running = recorder(root.path()).start();
+    checking.join().unwrap();
+
+    assert_eq!(stop(running.unwrap()), StopReason::Stopped);
+}
+
+#[test]
 fn says_whether_it_runs_and_stops_on_request() {
     let root = tempfile::tempdir().unwrap();
     let recording = recording(root.path());
