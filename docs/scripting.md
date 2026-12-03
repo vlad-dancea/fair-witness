@@ -105,7 +105,7 @@ When `run` stops, it drops the failed sets that still wait. In a folder that is 
 
 ## Replaying a git history
 
-`fair-witness replay` prints the events of a git repository's history, with the same lines on stdout as `run --headless`. Each commit becomes one change set, so a script can review a finished history instead of a folder that changes. Run twice on the same repository and range, it prints the same sets, since no timing decides what a set holds:
+`fair-witness replay` prints the events of a git repository's history, with the same kind of lines on stdout as `run --headless`. Each commit becomes one change set, so a script can review a finished history instead of a folder that changes. Two runs on the same repository and range print the same sets, since no timing decides what a set holds:
 
 ```sh
 fair-witness replay ~/research/my-project --from v1.0 --to v2.0 --dmp-file dmp.json \
@@ -117,18 +117,20 @@ fair-witness replay ~/research/my-project --from v1.0 --to v2.0 --dmp-file dmp.j
 {"time":"2026-11-12T09:14:02.511Z","event":"reviewing","set":1}
 ```
 
-`replay` clones the repository into a temporary folder, never writes into the repository, and removes the clone when it ends. It needs `git` on the `PATH`. The reviews read the files of the commit being replayed, in a folder without a `.git`, so the model cannot read the history or the commits to come. `replay` checks out the next commit only after the set before it is decided.
+`replay` clones the repository into a temporary folder, never writes into the repository, and removes the clone when it ends. It needs git 2.32 or later on the `PATH`, since `replay` sets `GIT_CONFIG_GLOBAL` to keep your git configuration out of the sets, and earlier versions ignore that variable. The reviews read the files of the commit being replayed, in a folder without a `.git`, so the model cannot read the history or the commits to come. `replay` checks out the next commit only after the set before it is decided.
 
 Before the events, stderr says `Replaying 12 commits of ~/research/my-project`, and then which DMP the reviews use. When `<repo>` is a URL, `replay` leaves the user name and password out of that line and of its errors, so `https://user:token@host/x.git` shows as `https://host/x.git`. Without `--dmp-file` and a model, `replay` prints the sets only, and stderr says that the changes are not checked.
 
 ### What a set holds
+
+A set holds what one commit changed, so it can differ from the sets that `run` would have reported while people worked on the files, which depend on when they saved.
 
 - `replay` follows the first parent of each commit, as `git rev-list --first-parent` does. A commit on a side branch gets no set of its own. The merge commit that brought it in gets one set against its first parent, so the set lists what the merge added to that line.
 - `--from` and `--to` take any revision git knows, and the commits are those that `git rev-list --first-parent from..to` lists. A commit that can be reached from `--from` is not replayed, also through the second parent of a merge. Git looks for the revision in the clone, which has the branches and tags of the repository but no remote-tracking branches such as `origin/main`.
 - A commit's changes are those against its first parent. The first commit of the history is measured against an empty folder, so it creates every file.
 - Git finds renames, and counts a file as renamed when at least half of its content matches. Git looks for renames with changed content only in a commit that deletes and creates fewer than about 1,000 files each. A larger commit shows those renames as deletions and creations. It still shows renames of unchanged files as renames.
 - A set names files and never folders. A live set can name a new folder, such as `data`, but a replayed set names the files in it.
-- A commit gets no set, and no number, when none of its changes is one that `run` would report. That holds for an empty commit and for a commit that only changes ignored files, such as `.venv/`. Sets are numbered from 1 in order.
+- A commit gets no set, and no number, when none of its changes names a path that `replay` keeps. That holds for an empty commit and for a commit that only changes ignored files, such as `.venv/`. Sets are numbered from 1 in order.
 - `replay` ignores what [`run` ignores by default](configuration.md#what-is-ignored), including `.fair-witness/` and folders tagged as caches, and reads no `.fair-witness/ignore` from the repository. A rename into or out of what is ignored is a creation or a deletion, as in a live set. The files of the commit decide what it creates or changes, and the files of the commit before decide what it deletes, so a commit that deletes a cache reports no deletions.
 - A submodule is not a file of the folder, so no set names it, also when its commit changes. A file that becomes a submodule is a deletion, and a submodule that becomes a file is a creation.
 - A symlink and a binary file are files like any other.

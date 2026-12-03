@@ -34,7 +34,7 @@
 
 ## `replay` options
 
-`replay <repo>` takes the history of a git repository instead of a folder, as [Replaying a git history](scripting.md#replaying-a-git-history) describes. It needs no project and writes nothing into the current folder or into the repository.
+`replay <repo>` takes the history of a git repository instead of a folder, as [Replaying a git history](scripting.md#replaying-a-git-history) describes. It needs git 2.32 or later but no project, and it writes nothing into the current folder or into the repository.
 
 | Flag | Environment variable | |
 |---|---|---|

@@ -66,8 +66,8 @@ Exit codes: 0 when every commit was replayed or it was stopped, 1 when it fails 
 
 /// Why fair-witness stopped with an error, which decides its exit code.
 pub(crate) enum Failure {
-    /// `run` could not start watching, such as in a folder that is not set up, or `replay` could
-    /// not clone the repository.
+    /// `run` or `replay` could not start, such as when `run` is in a folder that is not set up or
+    /// `replay` cannot clone the repository.
     NotStarted(anyhow::Error),
     /// Any other error, such as one while `run` watches or from `setup`.
     Failed(anyhow::Error),

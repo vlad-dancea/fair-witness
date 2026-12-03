@@ -276,7 +276,8 @@ fn short(id: &str) -> &str {
     id.get(..12).unwrap_or(id)
 }
 
-/// A git command that reads nothing from the user's setup and asks nothing.
+/// A git command that reads nothing from the user's setup and does not ask for an HTTPS login,
+/// though ssh can still ask for a passphrase on the terminal.
 pub(crate) fn git() -> Command {
     let mut command = Command::new("git");
     for name in INHERITED_ENVIRONMENT {
