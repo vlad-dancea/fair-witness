@@ -11,7 +11,7 @@ use std::thread;
 
 use serde_json::{Value, json};
 
-use crate::dmp::{Dmp, DmpOrigin};
+use crate::dmp::{Dmp, DmpOrigin, RdaDmp};
 use crate::history;
 use crate::net::WebUrl;
 use crate::review::Api;
@@ -266,10 +266,15 @@ pub fn fake_model(replies: Vec<impl Into<Reply>>) -> (String, thread::JoinHandle
     (url, server)
 }
 
+/// `document` as an RDA DMP, which has to hold the plan under `dmp`.
+pub fn rda_dmp(document: Value) -> RdaDmp {
+    RdaDmp::try_from(document).unwrap()
+}
+
 /// An empty DMP that nothing keeps up to date, for a session under test.
 pub fn empty_dmp() -> Dmp {
     let status = "Comparing changes with the DMP in the test.".to_string();
-    Dmp::from_rda(&json!({ "dmp": {} }), DmpOrigin::File, status).unwrap()
+    Dmp::from_rda(&rda_dmp(json!({ "dmp": {} })), DmpOrigin::File, status)
 }
 
 /// What happens to one download from a fake DAMAP.

@@ -5,7 +5,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -28,8 +28,7 @@ pub enum DmpOrigin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DmpVersion {
     pub origin: DmpOrigin,
-    /// When the plan last changed, as `dmp.modified` says. DAMAP always gives it, and a file may
-    /// leave it out.
+    /// When the plan last changed, as `dmp.modified` says. A file may leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modified: Option<String>,
     /// The start of the SHA-256 of the text.
@@ -48,16 +47,11 @@ pub struct Dmp {
 }
 
 impl Dmp {
-    /// The DMP in `document`, JSON of the RDA DMP Common Standard with the plan under `dmp`, as
-    /// DAMAP's RDA export gives it.
-    pub fn from_rda(document: &Value, origin: DmpOrigin, status: String) -> Result<Self> {
-        let text = serde_json::to_string_pretty(document)?;
-        let modified = plan(document)?
-            .get("modified")
-            .and_then(Value::as_str)
-            .map(str::to_string);
+    pub fn from_rda(document: &RdaDmp, origin: DmpOrigin, status: String) -> Self {
+        let text = format!("{:#}", document.0);
+        let modified = document.plan("modified").map(str::to_string);
         let hash = short_hash(&text);
-        Ok(Self {
+        Self {
             text,
             version: DmpVersion {
                 origin,
@@ -66,15 +60,47 @@ impl Dmp {
             },
             status,
             warning: None,
-        })
+        }
     }
 }
 
-fn plan(document: &Value) -> Result<&Value> {
-    document
-        .get("dmp")
-        .filter(|plan| plan.is_object())
-        .context("it has no `dmp` object, where the RDA DMP Common Standard puts the plan")
+/// A DMP as JSON of the RDA DMP Common Standard, with the plan under `dmp`, as DAMAP's RDA export
+/// gives it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Value", into = "Value")]
+pub struct RdaDmp(Value);
+
+impl TryFrom<Value> for RdaDmp {
+    type Error = anyhow::Error;
+
+    fn try_from(document: Value) -> Result<Self> {
+        if !document.get("dmp").is_some_and(Value::is_object) {
+            bail!("the JSON has no `dmp` object, where the RDA DMP Common Standard puts the plan");
+        }
+        Ok(Self(document))
+    }
+}
+
+impl From<RdaDmp> for Value {
+    fn from(document: RdaDmp) -> Self {
+        document.0
+    }
+}
+
+impl RdaDmp {
+    /// The text of the plan's field `name`, if it has one.
+    fn plan(&self, name: &str) -> Option<&str> {
+        self.0["dmp"].get(name).and_then(Value::as_str)
+    }
+
+    /// The project's title, the same one DAMAP's list of DMPs shows, or else the DMP's.
+    fn title(&self) -> Option<&str> {
+        let project = self
+            .0
+            .pointer("/dmp/project/0/title")
+            .and_then(Value::as_str);
+        damap::first_title([project, self.plan("title")])
+    }
 }
 
 fn short_hash(text: &str) -> String {
@@ -134,10 +160,12 @@ impl FileDmp {
         let shown = self.shown.display();
         let text =
             fs::read_to_string(&self.path).with_context(|| format!("could not read {shown}"))?;
-        let not_rda = || format!("{shown} is not an RDA DMP JSON file");
-        let document: Value = serde_json::from_str(&text).with_context(not_rda)?;
+        let document = serde_json::from_str::<Value>(&text)
+            .map_err(anyhow::Error::from)
+            .and_then(RdaDmp::try_from)
+            .with_context(|| format!("{shown} is not an RDA DMP JSON file"))?;
         let status = format!("Comparing changes with the DMP in {shown}.");
-        Dmp::from_rda(&document, DmpOrigin::File, status).with_context(not_rda)
+        Ok(Dmp::from_rda(&document, DmpOrigin::File, status))
     }
 }
 
@@ -173,10 +201,9 @@ impl DamapDmp {
         let status = format!(
             "Comparing changes with project #{} - {}.",
             self.id,
-            title(&document).unwrap_or("(untitled)")
+            document.title().unwrap_or("(untitled)")
         );
-        let mut dmp = Dmp::from_rda(&document, DmpOrigin::Downloaded, status)
-            .with_context(|| format!("DAMAP did not answer with DMP #{} as RDA JSON", self.id))?;
+        let mut dmp = Dmp::from_rda(&document, DmpOrigin::Downloaded, status);
         // The DMP is downloaded, so a copy that cannot be saved only costs the fallback.
         if self.is_chosen()
             && let Err(e) = self.project.save_dmp(&self.url, self.id, &document)
@@ -196,10 +223,7 @@ impl DamapDmp {
             "Comparing changes with the saved copy of project #{}.",
             self.id
         );
-        // Only an edit by hand leaves a copy without `dmp`, and the download's error says more.
-        let Ok(mut dmp) = Dmp::from_rda(&document, DmpOrigin::SavedCopy, status) else {
-            return Ok(None);
-        };
+        let mut dmp = Dmp::from_rda(&document, DmpOrigin::SavedCopy, status);
         dmp.warning = Some(kept_warning(DmpOrigin::SavedCopy, why));
         Ok(Some(dmp))
     }
@@ -219,22 +243,6 @@ impl DmpSource for DamapDmp {
     }
 }
 
-/// What DAMAP's RDA export writes for a DMP or project without a title, where its list of DMPs
-/// has none.
-const UNTITLED: [&str; 2] = ["Untitled DMP", "Untitled Project"];
-
-/// The project's title in `document`, the same one DAMAP's list of DMPs shows, or else the DMP's.
-fn title(document: &Value) -> Option<&str> {
-    let project = document
-        .pointer("/dmp/project/0/title")
-        .and_then(Value::as_str);
-    let dmp = document.pointer("/dmp/title").and_then(Value::as_str);
-    [project, dmp]
-        .into_iter()
-        .flatten()
-        .find(|title| !title.trim().is_empty() && !UNTITLED.contains(title))
-}
-
 /// Tells nobody how a login goes, since a session's reviews run under the screen.
 struct Quiet;
 
@@ -251,7 +259,7 @@ mod tests {
 
     use super::*;
     use crate::project::{Config, Credentials, DamapConfig, DamapLogin};
-    use crate::testing::{Download, FakeDamap, Request, answer, fake_damap};
+    use crate::testing::{Download, FakeDamap, Request, answer, fake_damap, rda_dmp};
 
     const ID: i64 = 3;
 
@@ -336,7 +344,10 @@ mod tests {
             project.credentials().unwrap().damap.unwrap().refresh_token,
             "second"
         );
-        assert_eq!(project.saved_dmp(&damap.url, ID).unwrap(), Some(document));
+        assert_eq!(
+            project.saved_dmp(&damap.url, ID).unwrap(),
+            Some(rda_dmp(document))
+        );
     }
 
     #[tokio::test]
@@ -435,32 +446,16 @@ mod tests {
 
         assert_eq!(
             format!("{error:#}"),
-            "DAMAP did not answer with DMP #3 as RDA JSON: it has no `dmp` object, where the RDA \
-             DMP Common Standard puts the plan"
+            "DAMAP did not answer with DMP #3 as RDA JSON: the JSON has no `dmp` object, where the \
+             RDA DMP Common Standard puts the plan"
         );
         assert_eq!(project.saved_dmp(&damap.url, ID).unwrap(), None);
     }
 
     #[test]
-    fn leaves_out_a_saved_copy_without_a_dmp_so_the_download_error_stands() {
-        let damap = fake_damap(Vec::new());
-        let (_root, project) = folder(&damap, ID);
-        project
-            .save_dmp(&damap.url, ID, &json!({ "title": "edited by hand" }))
-            .unwrap();
-
-        let copy = DamapDmp::new(project, damap.url.clone(), ID)
-            .saved_copy(&anyhow::anyhow!("DAMAP has no DMP #3"))
-            .unwrap();
-
-        assert_eq!(copy, None);
-    }
-
-    #[test]
     fn reads_the_time_a_plan_changed_from_inside_dmp() {
         let modified = |document: Value| {
-            Dmp::from_rda(&document, DmpOrigin::File, String::new())
-                .unwrap()
+            Dmp::from_rda(&rda_dmp(document), DmpOrigin::File, String::new())
                 .version
                 .modified
         };
@@ -478,7 +473,11 @@ mod tests {
 
     #[test]
     fn gives_the_hash_of_the_text_as_sha256sum_does() {
-        let dmp = Dmp::from_rda(&json!({ "dmp": {} }), DmpOrigin::File, String::new()).unwrap();
+        let dmp = Dmp::from_rda(
+            &rda_dmp(json!({ "dmp": {} })),
+            DmpOrigin::File,
+            String::new(),
+        );
 
         // `printf '{\n  "dmp": {}\n}' | sha256sum`
         assert_eq!(
@@ -513,8 +512,8 @@ mod tests {
         );
         assert_eq!(
             format!("{unwrapped:#}"),
-            "dmp.json is not an RDA DMP JSON file: it has no `dmp` object, where the RDA DMP \
-             Common Standard puts the plan"
+            "dmp.json is not an RDA DMP JSON file: the JSON has no `dmp` object, where the RDA \
+             DMP Common Standard puts the plan"
         );
         assert!(
             format!("{gone:#}").starts_with("could not read dmp.json: "),

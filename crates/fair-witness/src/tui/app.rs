@@ -453,7 +453,7 @@ mod tests {
     use fair_witness_core::dmp::{Dmp, DmpOrigin, DmpVersion};
     use fair_witness_core::project::Project;
     use fair_witness_core::review::{MODEL_STEP, ModelReviewer, Trace, Verdict};
-    use fair_witness_core::testing::api;
+    use fair_witness_core::testing::{api, rda_dmp};
     use fair_witness_core::watcher::Change;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -474,7 +474,11 @@ mod tests {
             api,
         };
         let status = "Comparing changes with project #7 - Sleep and screen time.".to_string();
-        let dmp = Dmp::from_rda(&json!({ "dmp": {} }), DmpOrigin::Downloaded, status).unwrap();
+        let dmp = Dmp::from_rda(
+            &rda_dmp(json!({ "dmp": {} })),
+            DmpOrigin::Downloaded,
+            status,
+        );
         let reviewing = Reviewing { dmp, settings };
         Screen::new(root, Some(reviewing), Vec::new(), true)
     }

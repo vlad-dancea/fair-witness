@@ -289,7 +289,7 @@ mod tests {
     use crate::review::{ReviewFuture, Step, StepFuture};
     use crate::session::fixtures::{Scripted, describe, down, fine, refused, statuses};
     use crate::session::{Event, RETRY_WAITS, Record};
-    use crate::testing::empty_dmp;
+    use crate::testing::{empty_dmp, rda_dmp};
     use crate::watcher::Change;
 
     fn created(set: usize, path: &str) -> (usize, Undecided) {
@@ -583,12 +583,8 @@ mod tests {
 
     fn plan(text: &str) -> Dmp {
         let status = format!("Comparing changes with {text}.");
-        Dmp::from_rda(
-            &json!({ "dmp": { "title": text } }),
-            DmpOrigin::Downloaded,
-            status,
-        )
-        .unwrap()
+        let document = rda_dmp(json!({ "dmp": { "title": text } }));
+        Dmp::from_rda(&document, DmpOrigin::Downloaded, status)
     }
 
     /// A reviewer that decides each set is fine and notes the DMP it was given.

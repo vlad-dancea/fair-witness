@@ -1,7 +1,7 @@
 //! Where the DMP comes from: a file, DAMAP, or the saved copy when DAMAP fails.
 
 use fair_witness_core::project::{Config, Credentials, DamapConfig, DamapLogin, Project};
-use fair_witness_core::testing::{Download, answer, fake_damap, fake_model, one_token};
+use fair_witness_core::testing::{Download, answer, fake_damap, fake_model, one_token, rda_dmp};
 use serde_json::{Value, json};
 
 use super::harness::*;
@@ -211,7 +211,7 @@ fn checks_against_the_last_plan_when_damap_fails_during_a_run_and_writes_nothing
     );
     assert_eq!(
         project.saved_dmp(&damap.url, 3).unwrap(),
-        Some(plan("Water samples"))
+        Some(rda_dmp(plan("Water samples")))
     );
 }
 

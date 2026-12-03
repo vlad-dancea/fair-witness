@@ -18,8 +18,8 @@ use crate::review::{
 };
 use crate::state::StateKeeper;
 use crate::testing::{
-    Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer, too_many_requests,
-    tool_call,
+    Download, Reply, api, empty_dmp, fake_damap, fake_model, held, no_answer, rda_dmp,
+    too_many_requests, tool_call,
 };
 
 /// Long enough for the watcher to wait out its debounce and the review to finish.
@@ -850,11 +850,10 @@ async fn reviews_each_set_against_the_plan_as_damap_has_it_then() {
         in_line("Against the plan after the edit."),
     ]);
     let first = Dmp::from_rda(
-        &before,
+        &rda_dmp(before),
         DmpOrigin::Downloaded,
         "Comparing changes with project #3 - Soil samples.".to_string(),
-    )
-    .unwrap();
+    );
     let mut events = Session::new(project.clone())
         .debounce(Duration::from_millis(50))
         .reviewing(first.clone(), reviewer(endpoint))
@@ -879,7 +878,7 @@ async fn reviews_each_set_against_the_plan_as_damap_has_it_then() {
         "{}",
         prompt(1)
     );
-    let new = Dmp::from_rda(&after, DmpOrigin::Downloaded, String::new()).unwrap();
+    let new = Dmp::from_rda(&rda_dmp(after), DmpOrigin::Downloaded, String::new());
     let versions: Vec<&DmpVersion> = seen
         .iter()
         .filter_map(|record| match &record.event {

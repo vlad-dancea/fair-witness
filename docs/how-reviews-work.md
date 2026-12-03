@@ -14,7 +14,9 @@ Changes you make while the model checks a set show up at once as new sets. The m
 
 The model gets the DMP as RDA DMP JSON, the JSON format of the RDA DMP Common Standard, with the plan under `dmp`. The model also gets the list of changed paths. When the names alone are not enough, the model can list folders, 200 entries at a time, and read the first 16 KB of files. It cannot look outside the project folder or at what `run` ignores, such as `.fair-witness/`.
 
-`run` downloads the DMP from DAMAP's RDA export, `/api/rda/dmps/<id>`, which DAMAP has had since version 5.0. A file given with `--dmp-file` needs the same `dmp` object.
+`run` downloads the DMP from DAMAP's RDA export, `/api/rda/dmps/<id>`, which needs DAMAP 5.0.1 or later. DAMAP 5.0.0 has the export but fails it for a dataset over 2 GB. A file given with `--dmp-file` needs the same `dmp` object.
+
+The export leaves out some of what a plan in DAMAP holds, so the model does not see it. Examples are the measures that protect personal and sensitive data, such as informed consent or pseudonymisation, and the plan-wide answers about legal restrictions.
 
 ## When the DMP changes
 
