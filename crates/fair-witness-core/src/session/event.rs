@@ -2,11 +2,12 @@ use std::fs::File;
 use std::io::Write;
 use std::sync::{Mutex, PoisonError};
 
-use jiff::{Timestamp, Unit};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::dmp::DmpVersion;
+use crate::now;
 use crate::review::{self, Trace, Verdict};
 use crate::watcher::Change;
 
@@ -190,12 +191,6 @@ impl Events {
         *last = Some(trace.clone());
         false
     }
-}
-
-/// The time to the millisecond, which is as fine as the log needs.
-fn now() -> Timestamp {
-    let now = Timestamp::now();
-    now.round(Unit::Millisecond).unwrap_or(now)
 }
 
 #[cfg(test)]

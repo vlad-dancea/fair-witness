@@ -72,8 +72,10 @@ pub(crate) fn explain(mut error: notify::Error, restart: &str) -> (Option<PathBu
     (folder, cause)
 }
 
-pub(super) fn not_started(error: notify::Error, root: &Path) -> anyhow::Error {
-    let (folder, cause) = explain(error, RESTART);
+/// What a watch error says when it keeps watching from starting, with `restart`, the command to
+/// start again.
+pub(crate) fn not_started(error: notify::Error, root: &Path, restart: &str) -> anyhow::Error {
+    let (folder, cause) = explain(error, restart);
     anyhow!(
         "could not watch {}: {cause}",
         folder.as_deref().unwrap_or(root).display()

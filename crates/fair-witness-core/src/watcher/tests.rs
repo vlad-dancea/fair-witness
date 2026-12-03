@@ -766,7 +766,7 @@ async fn names_the_folder_the_limit_and_the_command_when_the_system_allows_no_mo
     // As starting to watch fails when the system allows no more inotify instances.
     let too_many = notify::Error::io(io::Error::from_raw_os_error(24));
     assert_eq!(
-        not_started(too_many, root).to_string(),
+        not_started(too_many, root, RESTART).to_string(),
         format!(
             "could not watch {}: {}",
             root.display(),

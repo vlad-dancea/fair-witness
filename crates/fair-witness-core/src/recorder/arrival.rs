@@ -1,19 +1,16 @@
 use std::fs;
-use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::Timestamp;
 use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{ErrorKind, Event, EventKind};
 
+use super::RESTART;
 use super::record::{Entry, EventName, GapReason, Record};
 use super::storage::{Volumes, device};
 use crate::escape;
 use crate::project::DIR_NAME;
-use crate::watcher::explain;
-
-/// The command that starts the recorder again.
-pub(super) const RESTART: &str = "fair-witness record";
+use crate::watcher::{explain, missing};
 
 /// What notify reported, with what the callback saw when it arrived.
 pub(super) struct Arrival {
@@ -78,11 +75,7 @@ pub(super) fn stat(path: &Path) -> Stat {
         }
         Err(e) => e,
     };
-    // A path whose parent is now a file is gone as well.
-    let gone = matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-    );
+    let gone = missing(&error);
     let device = path
         .parent()
         .and_then(|parent| fs::symlink_metadata(parent).ok())
@@ -217,6 +210,8 @@ pub(super) fn relative(root: &Path, path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use notify::event::Flag;
 
     use super::*;

@@ -18,3 +18,11 @@ pub mod state;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod watcher;
+
+use jiff::{Timestamp, Unit};
+
+/// The time to the millisecond, which is as fine as the logs and the recording need.
+pub(crate) fn now() -> Timestamp {
+    let now = Timestamp::now();
+    now.round(Unit::Millisecond).unwrap_or(now)
+}

@@ -16,17 +16,20 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use jiff::{Timestamp, Unit};
+use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _, WatcherKind};
 
-use arrival::{Arrival, RESTART, map, relative, stat};
+use arrival::{Arrival, map, relative, stat};
 pub use record::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
 use storage::Volumes;
 pub use storage::{Storage, StorageKind};
 
+use crate::now;
 use crate::project::{DIR_NAME, Project, RECORDING_DIR, append_private, write_gitignore};
-use crate::watcher::explain;
+use crate::watcher::{explain, not_started};
 
+/// The command that starts the recorder again.
+const RESTART: &str = "fair-witness record";
 /// The limit on the recording's size, in MB, unless the user sets another.
 pub const DEFAULT_MAX_SIZE_MB: u64 = 2048;
 const EVENTS_FILE: &str = "events.jsonl";
@@ -255,8 +258,7 @@ impl Recorder {
             _ => Coverage::Recursive,
         };
 
-        let session = Timestamp::now();
-        let session = session.round(Unit::Millisecond).unwrap_or(session);
+        let session = now();
         let volumes = Volumes::new(&root);
         let start = Record::Start {
             format: FORMAT,
@@ -414,13 +416,9 @@ impl Thread {
             Coverage::PerFolder => RecursiveMode::NonRecursive,
             Coverage::Recursive => RecursiveMode::Recursive,
         };
-        self.watcher.watch(&self.root, mode).map_err(|e| {
-            let (folder, cause) = explain(e, RESTART);
-            anyhow!(
-                "could not watch {}: {cause}",
-                folder.as_deref().unwrap_or(&self.root).display()
-            )
-        })
+        self.watcher
+            .watch(&self.root, mode)
+            .map_err(|e| not_started(e, &self.root, RESTART))
     }
 
     fn run(mut self) -> Result<StopReason> {
