@@ -74,7 +74,7 @@ pub(crate) struct SetOutcome {
     pub review_ms: Option<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<String>,
-    /// What each pre-filter in shadow mode made of the set in the last attempt, by its name.
+    /// What each pre-filter in shadow mode made of the set in the first attempt, by its name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub shadow: BTreeMap<String, StepResult>,
     #[serde(skip)]
@@ -185,7 +185,11 @@ impl SetOutcome {
                 outcome,
                 ..
             } => {
-                self.shadow.insert(step.clone(), outcome.clone());
+                // The first attempt is at the whole set, and a deciding pre-filter would have
+                // ended the review there.
+                self.shadow
+                    .entry(step.clone())
+                    .or_insert_with(|| outcome.clone());
             }
             Event::Verdict { verdict, .. } => {
                 self.verdict = Some(verdict.clone());

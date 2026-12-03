@@ -51,7 +51,7 @@ impl Replay {
         }
     }
 
-    /// Runs `pre_filters` in turn before the model on each change set it reviews.
+    /// Runs `pre_filters` on each change set it reviews, as `PreFilter` says.
     pub fn pre_filters(self, pre_filters: Vec<PreFilter>) -> Self {
         Self {
             reviews: self.reviews.pre_filters(pre_filters),

@@ -20,7 +20,7 @@ use crate::watcher::Filter;
 /// How long asking for the DMP may hold up a review, for all its requests together, since each has
 /// a limit of 15 s of its own.
 const DMP_WITHIN: Duration = Duration::from_secs(20);
-/// How long a step before the model may take, after which it counts as failed.
+/// How long a pre-filter may take, after which it counts as failed.
 const STEP_WITHIN: Duration = Duration::from_secs(60);
 
 /// Reviews the change sets that the watcher queues, and keeps the ones that fail for another
@@ -113,8 +113,7 @@ impl ReviewLoop {
         }
     }
 
-    /// Runs the pre-filters and then the model on `set`, and gives the verdict with the name of
-    /// the step that gave it.
+    /// Reviews `set` and gives the verdict with the name of the step that gave it.
     async fn review_set(
         &mut self,
         set: usize,
@@ -129,8 +128,7 @@ impl ReviewLoop {
         if let Some(source) = &self.dmp_source {
             bring_up_to_date(&mut self.dmp, source.as_ref(), &self.events).await;
         }
-        let events = &self.events;
-        events.send(Event::Trace {
+        self.events.send(Event::Trace {
             set,
             trace: Trace::DmpVersion(self.dmp.version.clone()),
         });
@@ -141,38 +139,35 @@ impl ReviewLoop {
             changes: &undecided.changes,
             since_last_run: undecided.since_last_run,
         };
-        for pre_filter in &self.pre_filters {
-            let step = pre_filter.step();
-            let started = Instant::now();
-            let run = tokio::time::timeout(STEP_WITHIN, step.run(&input))
-                .await
-                .unwrap_or_else(|_| {
-                    StepRun::from(Err(anyhow!("no answer within {}", spoken(STEP_WITHIN))))
-                });
-            events.send(Event::Step {
-                set,
-                step: step.name().to_string(),
-                shadow: pre_filter.is_shadow(),
-                outcome: StepResult::from(&run.outcome),
-                elapsed_ms: elapsed_ms(started),
-                measures: run.measures,
-            });
-            match (pre_filter, run.outcome) {
-                (PreFilter::Shadow(_), _)
-                | (PreFilter::Deciding(_), Ok(StepOutcome::Undecided { .. })) => {}
-                (PreFilter::Deciding(_), Ok(StepOutcome::Decided(verdict))) => {
-                    return Ok((step.name(), verdict));
-                }
-                (PreFilter::Deciding(_), Err(e)) => return Err(e),
+        // Side by side, so that the model looks at the folder when it would without the shadow
+        // steps, and the verdict comes after what they made of the set.
+        let ((), decided) = tokio::join!(self.shadow(set, &input), self.judge(set, &input));
+        decided
+    }
+
+    /// Runs the pre-filters in shadow mode one after another.
+    async fn shadow(&self, set: usize, input: &Input<'_>) {
+        for pre_filter in self.pre_filters.iter().filter(|p| p.is_shadow()) {
+            // What it made of the set is logged and changes nothing.
+            let _ = self.run_step(set, pre_filter, input).await;
+        }
+    }
+
+    /// Runs the deciding pre-filters until one decides, and otherwise the model.
+    async fn judge(&self, set: usize, input: &Input<'_>) -> Result<(&'static str, Verdict)> {
+        for pre_filter in self.pre_filters.iter().filter(|p| !p.is_shadow()) {
+            if let StepOutcome::Decided(verdict) = self.run_step(set, pre_filter, input).await? {
+                return Ok((pre_filter.step().name(), verdict));
             }
         }
+        let events = &self.events;
         let tokens = Mutex::new(Measures::new());
         let trace = |trace: Trace| {
             add_tokens(&tokens, &trace);
             events.send(Event::Trace { set, trace });
         };
         let started = Instant::now();
-        let reviewed = self.reviewer.review(&input, &trace).await;
+        let reviewed = self.reviewer.review(input, &trace).await;
         events.send(Event::Step {
             set,
             step: MODEL_STEP.to_string(),
@@ -185,6 +180,31 @@ impl ReviewLoop {
             measures: tokens.into_inner().unwrap_or_else(PoisonError::into_inner),
         });
         reviewed.map(|verdict| (MODEL_STEP, verdict))
+    }
+
+    /// Runs `pre_filter` on `set`, as failed after `STEP_WITHIN`, and logs how it ended.
+    async fn run_step(
+        &self,
+        set: usize,
+        pre_filter: &PreFilter,
+        input: &Input<'_>,
+    ) -> Result<StepOutcome> {
+        let step = pre_filter.step();
+        let started = Instant::now();
+        let run = tokio::time::timeout(STEP_WITHIN, step.run(input))
+            .await
+            .unwrap_or_else(|_| {
+                StepRun::from(Err(anyhow!("no answer within {}", spoken(STEP_WITHIN))))
+            });
+        self.events.send(Event::Step {
+            set,
+            step: step.name().to_string(),
+            shadow: pre_filter.is_shadow(),
+            outcome: StepResult::from(&run.outcome),
+            elapsed_ms: elapsed_ms(started),
+            measures: run.measures,
+        });
+        run.outcome
     }
 }
 
@@ -692,7 +712,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn gives_up_on_a_shadow_step_after_a_minute_and_reviews_the_set_regardless() {
+    async fn asks_the_model_at_once_and_gives_up_on_a_shadow_step_after_a_minute() {
         let scripted = Scripted::new([fine()]);
         let mut reviews = Reviews::new(scripted.clone());
         reviews.review_loop.pre_filters = vec![PreFilter::Shadow(Arc::new(Hangs))];
@@ -703,8 +723,17 @@ mod tests {
 
         reviews.review_loop.run(queued).await;
 
-        assert_eq!(started.elapsed(), STEP_WITHIN);
+        assert_eq!(
+            started.elapsed(),
+            STEP_WITHIN,
+            "the verdict waits for the shadow step"
+        );
         assert_eq!(scripted.paths(), ["a.csv"]);
+        assert_eq!(
+            scripted.asked.lock().unwrap()[0].0,
+            started,
+            "the model does not wait for the shadow step"
+        );
         let steps: Vec<String> = reviews
             .records()
             .iter()
@@ -719,8 +748,8 @@ mod tests {
         assert_eq!(
             steps,
             [
-                "#1 hangs in shadow failed: no answer within 60 s",
                 "#1 model decided: contradicts false",
+                "#1 hangs in shadow failed: no answer within 60 s",
                 "#1 verdict: contradicts false (None): Fine.",
             ]
         );

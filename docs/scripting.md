@@ -75,14 +75,14 @@ The `trace` of a `trace` event is an object with one key, the kind of trace. A t
 
 ### Steps
 
-A review runs its steps in turn, and each sends a `step` event when it ends. The model is the last step, named `model`, and runs on every set unless a step before it decides. Its `step` event comes after its traces.
+Each step of a review sends a `step` event when it ends. The model is the last step, named `model`, and runs on every set unless a step before it decides. Its `step` event comes after its traces.
 
 - `outcome` is `{"decided":verdict}` with a verdict like that of the `verdict` event, `{"undecided":{"finding":"..."}}` when the step leaves the set to the next step, or `{"failed":"..."}`. A finding goes to the log alone, never to the model.
-- `shadow` is `true` for a step in shadow mode. Such a step runs before the model, and the review then goes on as if it had not run: its verdict decides nothing, its finding goes nowhere, and its failure fails nothing. The model gets the same messages as without it.
+- `shadow` is `true` for a step in shadow mode. Such a step runs at the same time as the model, which starts as it would without it, so the model gets the same messages. Its verdict decides nothing, its finding goes nowhere, and its failure fails nothing. The `verdict` event waits until the step ends.
 - `measures` holds numbers that the step measured, by name. The `model` step gives `tokens_in` and `tokens_out`, which add up the tokens of its replies.
-- A step before the model that gives no answer within 60 seconds fails.
+- A step other than the model that gives no answer within 60 seconds fails.
 
-The hidden `--shadow <STEP>` option of `run` and `replay` adds a step in shadow mode, for a study that compares what a step would decide with the model's verdicts. Repeat it for more steps. The only step is `file-types`, the pre-filter by file type in [`review/file_types.rs`](../crates/fair-witness-core/src/review/file_types.rs). It would decide that a set does not contradict the DMP when each change is to analysis code, notes, figures or folders, or is a rename that keeps the file type. `CLEARED_KINDS` there lists the extensions of each kind.
+The hidden `--shadow <STEP>` option of `run` and `replay` adds a step in shadow mode, for a study that compares what a step would decide with the model's verdicts. Repeat it for more steps. The only step is `file-types`, the pre-filter by file type in [`review/file_types.rs`](../crates/fair-witness-core/src/review/file_types.rs). It would decide that a set does not contradict the DMP when each change creates or changes analysis code, notes, figures or folders, or is a rename that keeps the file type. A deletion never clears a set, since a deleted folder comes as one change without its files. `CLEARED_KINDS` there lists the extensions of each kind.
 
 ## How a set ends
 

@@ -68,7 +68,7 @@ pub(super) struct AiArgs {
         hide = true,
         value_enum,
         value_name = "STEP",
-        help = "Run this pre-filter before the model in shadow mode, which logs what it would \
+        help = "Run this pre-filter in shadow mode, which logs what it would \
                 decide and changes no review, for a study; repeat for more"
     )]
     pub(super) shadow: Vec<Shadowed>,

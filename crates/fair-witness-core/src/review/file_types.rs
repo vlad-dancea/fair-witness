@@ -18,13 +18,14 @@ pub struct Kind {
 ///
 /// Some extensions are left out on purpose, because research data comes in them too: `txt`,
 /// `csv`, `json` and `sql` for exports and dumps, `docx` and `odt` for transcripts and consent
-/// forms, `pdf` for papers and forms, and `jpg` and `tif` for photos and microscopy.
+/// forms, `pdf` for papers and forms, `jpg` and `tif` for photos and microscopy, `ts` for video
+/// in an MPEG transport stream, and `js` for the X archive that data donation studies collect.
 pub const CLEARED_KINDS: &[Kind] = &[
     Kind {
         name: "analysis code",
         extensions: &[
             "py", "ipynb", "r", "rmd", "qmd", "jl", "m", "do", "sas", "sps", "stan", "sh", "ps1",
-            "c", "h", "cpp", "hpp", "rs", "go", "java", "js", "ts", "f90", "pl", "rb",
+            "c", "h", "cpp", "hpp", "rs", "go", "java", "f90", "pl", "rb",
         ],
     },
     Kind {
@@ -40,14 +41,15 @@ pub const CLEARED_KINDS: &[Kind] = &[
 /// The pre-filter by file type. It clears a change set, with a verdict that it does not contradict
 /// the DMP, when every change in it is one of these:
 ///
-/// - A file of one of the `CLEARED_KINDS` created, changed or deleted.
-/// - A folder created or changed, which is a folder at the time of the review. The files in a new
-///   folder come as changes of their own.
+/// - A file of one of the `CLEARED_KINDS` created or changed.
+/// - A folder created or changed, which is a folder that fair-witness can list at the time of the
+///   review. The files in a new folder come as changes of their own.
 /// - A rename that keeps the extension, or a missing one, such as of a folder, or whose both names
 ///   are of the `CLEARED_KINDS`.
 ///
-/// A deleted path without such an extension never clears, since a deleted folder comes as one
-/// change, without the files that were in it.
+/// A deletion never clears. A deleted folder comes as one change, without the files that were in
+/// it, and once it is gone nothing tells it from a file, as with a folder `physionet.org` that
+/// wget made for a download.
 pub struct FileTypes;
 
 impl FileTypes {
@@ -81,10 +83,12 @@ impl Step for FileTypes {
 fn uncleared(root: &Path, change: &Change) -> Option<String> {
     match change {
         Change::Created(path) | Change::Changed(path) => {
-            let folder = fs::symlink_metadata(root.join(path)).is_ok_and(|meta| meta.is_dir());
-            (kind(path).is_none() && !folder).then(|| not_cleared(path))
+            (kind(path).is_none() && !readable_folder(&root.join(path))).then(|| not_cleared(path))
         }
-        Change::Deleted(path) => kind(path).is_none().then(|| not_cleared(path)),
+        Change::Deleted(path) => Some(format!(
+            "{} was deleted, which may have been a folder of data",
+            escape::path(path)
+        )),
         Change::Renamed { from, to } => {
             let same_type = extension(from) == extension(to);
             let both_cleared = kind(from).is_some() && kind(to).is_some();
@@ -97,6 +101,12 @@ fn uncleared(root: &Path, change: &Change) -> Option<String> {
             })
         }
     }
+}
+
+/// Whether `path` is a folder whose files the watcher could list, so that they come as changes
+/// of their own.
+fn readable_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) && fs::read_dir(path).is_ok()
 }
 
 fn not_cleared(path: &Path) -> String {
@@ -163,7 +173,7 @@ mod tests {
             &[
                 Change::Created("analysis/clean.PY".into()),
                 Change::Changed("notes/2026-11-03.md".into()),
-                Change::Deleted("figures/old.svg".into()),
+                Change::Created("figures/ph.svg".into()),
                 Change::Created("results".into()),
                 renamed("data", "raw"),
                 renamed("raw/site-1.csv", "raw/site-01.csv"),
@@ -182,15 +192,39 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
-    async fn leaves_data_deleted_folders_and_new_file_types_to_the_model() {
+    async fn leaves_a_new_folder_it_cannot_list_to_the_model() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("patients");
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        let listable = fs::read_dir(&folder).is_ok();
+
+        let outcome = run(root.path(), &[Change::Created("patients".into())]).await;
+
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        // Root can list any folder, and then the folder clears.
+        if !listable {
+            assert_eq!(
+                finding(outcome),
+                Some("patients is not analysis code, notes, a figure or a folder".to_string())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn leaves_data_deletions_and_new_file_types_to_the_model() {
         let root = tempfile::tempdir().unwrap();
         let sets = [
             vec![
                 Change::Created("plot.png".into()),
                 Change::Created("raw/site-01.csv".into()),
             ],
-            vec![Change::Deleted("raw".into())],
+            vec![Change::Deleted("physionet.org".into())],
+            vec![Change::Created("interviews/07.ts".into())],
             vec![Change::Created("gone".into())],
             vec![renamed("raw/site-01.csv", "raw/site-01.xlsx")],
             vec![renamed("analysis.py", "analysis.txt")],
@@ -205,7 +239,8 @@ mod tests {
             findings,
             [
                 Some("raw/site-01.csv is not analysis code, notes, a figure or a folder".into()),
-                Some("raw is not analysis code, notes, a figure or a folder".into()),
+                Some("physionet.org was deleted, which may have been a folder of data".into()),
+                Some("interviews/07.ts is not analysis code, notes, a figure or a folder".into()),
                 Some("gone is not analysis code, notes, a figure or a folder".into()),
                 Some("renaming raw/site-01.csv to raw/site-01.xlsx changes its file type".into()),
                 Some("renaming analysis.py to analysis.txt changes its file type".into()),

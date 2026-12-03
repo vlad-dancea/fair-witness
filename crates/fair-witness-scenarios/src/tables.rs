@@ -448,6 +448,9 @@ mod tests {
             review.insert(2, shadowed(set, outcome));
             records.extend(review);
         }
+        // A later attempt at set 2 counts for nothing, since a deciding pre-filter would have
+        // ended the review at the first.
+        records.push(shadowed(2, json!({ "failed": "down" })));
         // The model's own step is no shadow step.
         records.push(record(json!({
             "event": "step", "set": 1, "step": "model", "outcome": cleared, "elapsed_ms": 1

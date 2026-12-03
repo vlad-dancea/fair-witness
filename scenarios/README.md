@@ -242,7 +242,7 @@ The `status` in `results.json` is one of these:
 
 A set's last outcome is what counts, so a set that failed and then got a verdict counts as a verdict. In `results.json`, each set has its `attempts`. `earlier_attempts` lists the attempts that failed before the last one, with their errors, tokens and milliseconds.
 
-`shadow` holds what each pre-filter in shadow mode made of the set in its last attempt, by the pre-filter's name, as the `outcome` of a [`step` event](../docs/scripting.md#steps):
+`shadow` holds what each pre-filter in shadow mode made of the set in its first attempt, which is at the whole set and where a deciding pre-filter would have ended the review, by the pre-filter's name, as the `outcome` of a [`step` event](../docs/scripting.md#steps):
 
 ```json
 "shadow": {

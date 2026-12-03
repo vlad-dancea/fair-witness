@@ -44,7 +44,7 @@ impl From<Result<StepOutcome>> for StepRun {
 
 pub type StepFuture<'a> = Pin<Box<dyn Future<Output = StepRun> + Send + 'a>>;
 
-/// Something that looks at a change set before the model does, such as a pre-filter.
+/// Something that looks at a change set besides the model, such as a pre-filter.
 pub trait Step: Send + Sync {
     /// The name the log gives the step. It stays the same across versions, since analyses of
     /// old logs look for it.
@@ -53,15 +53,15 @@ pub trait Step: Send + Sync {
     fn run<'a>(&'a self, input: &'a Input<'a>) -> StepFuture<'a>;
 }
 
-/// A step that runs before the model, and whether its outcome counts.
+/// A step other than the model, and whether its outcome counts.
 #[derive(Clone)]
 pub enum PreFilter {
     /// A verdict of the step ends the review, so the model never sees the set, and its failure
     /// fails the review.
     Deciding(Arc<dyn Step>),
-    /// The log records what the step made of the set, and the review goes on as if it had not
-    /// run: the model reviews every set with the same prompt, and a failure of the step fails
-    /// nothing.
+    /// The log records what the step made of the set, and the review goes on as if it did not
+    /// run. The step runs at the same time as the rest of the review, so the model starts when
+    /// it would without it, and a failure of the step fails nothing. The verdict waits for it.
     Shadow(Arc<dyn Step>),
 }
 
