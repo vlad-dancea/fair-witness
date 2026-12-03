@@ -25,6 +25,8 @@ const PARTIAL_SUFFIX: &str = ".part";
 /// contributors' e-mail addresses, so it stays out of git.
 const OLD_MADMP_PARTIAL_FILE: &str = "madmp.json.partial";
 const LOG_DIR: &str = "log";
+/// Where `fair-witness record` writes, which holds file names, so it stays out of git.
+pub(crate) const RECORDING_DIR: &str = "recording";
 const IGNORE_TEMPLATE: &str = "\
 # Ignore paths with .gitignore syntax, relative to the project folder.
 # Use ! to check a path again, including paths fair-witness skips on its own.
@@ -379,13 +381,13 @@ fn write_ignore(dir: &Path) -> Result<()> {
         .with_context(|| format!("could not write {}", path.display()))
 }
 
-fn write_gitignore(dir: &Path) -> Result<()> {
+pub(crate) fn write_gitignore(dir: &Path) -> Result<()> {
     write_file(
         dir,
         ".gitignore",
         format!(
             "{CREDENTIALS_FILE}\n{MADMP_FILE}\n{STATE_FILE}\n*{PARTIAL_SUFFIX}\n\
-             {OLD_MADMP_PARTIAL_FILE}\n{LOG_DIR}/\n"
+             {OLD_MADMP_PARTIAL_FILE}\n{LOG_DIR}/\n{RECORDING_DIR}/\n"
         )
         .as_bytes(),
         false,

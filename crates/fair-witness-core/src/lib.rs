@@ -11,6 +11,7 @@ mod history;
 pub mod model;
 pub mod net;
 pub mod project;
+pub mod recorder;
 pub mod review;
 pub mod session;
 pub mod state;

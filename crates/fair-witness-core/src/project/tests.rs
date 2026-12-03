@@ -440,7 +440,7 @@ fn keeps_the_credentials_and_the_dmp_private() {
 
     assert_eq!(
         fs::read_to_string(dir.join(".gitignore")).unwrap(),
-        "credentials.toml\nmadmp.json\nstate.json\n*.part\nmadmp.json.partial\nlog/\n"
+        "credentials.toml\nmadmp.json\nstate.json\n*.part\nmadmp.json.partial\nlog/\nrecording/\n"
     );
     project
         .save_madmp("https://a.example.org", 3, &serde_json::json!({}))

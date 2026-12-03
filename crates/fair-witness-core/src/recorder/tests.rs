@@ -1,0 +1,389 @@
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::*;
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn recording(root: &Path) -> Recording {
+    Recording::of(&Project::new(root.to_path_buf()))
+}
+
+fn recorder(root: &Path) -> Recorder {
+    Recorder::new(root.to_path_buf(), recording(root), "1.2.3")
+}
+
+/// Starts recording `root` and waits until every folder in it is watched.
+fn start(recorder: Recorder, root: &Path) -> Running {
+    let running = recorder.start().unwrap();
+    // The thread walks the folders before it records any event, so the event of a file made
+    // afterwards comes only once the walk is done.
+    fs::write(root.join("ready"), "").unwrap();
+    wait_for(root, |events| {
+        events.iter().any(|(_, path, _, _)| path == "ready")
+    });
+    running
+}
+
+/// Every line of the recording, which all have to read as lines.
+fn lines(root: &Path) -> Vec<Line> {
+    fs::read_to_string(recording(root).events())
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}")))
+        .collect()
+}
+
+type Seen = (EventName, String, Entry, Option<u64>);
+
+fn events(lines: &[Line]) -> Vec<Seen> {
+    lines
+        .iter()
+        .filter_map(|line| match &line.record {
+            Record::Event {
+                event,
+                path,
+                entry,
+                size,
+                ..
+            } => Some((*event, path.clone(), *entry, *size)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn wait_for(root: &Path, done: impl Fn(&[Seen]) -> bool) -> Vec<Line> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let lines = lines(root);
+        if done(&events(&lines)) {
+            return lines;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "not in time: {:#?}",
+            events(&lines)
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn stop(running: Running) -> StopReason {
+    running.stopper.stop();
+    running.ended.join().unwrap().unwrap()
+}
+
+fn of(events: &[Seen], path: &str) -> Vec<Seen> {
+    events
+        .iter()
+        .filter(|seen| seen.1 == path)
+        .cloned()
+        .collect()
+}
+
+fn names(events: &[Seen], path: &str) -> Vec<EventName> {
+    of(events, path).iter().map(|seen| seen.0).collect()
+}
+
+#[test]
+fn records_a_file_that_lives_for_milliseconds_and_the_names_of_a_rename() {
+    let root = tempfile::tempdir().unwrap();
+    let running = start(recorder(root.path()), root.path());
+
+    fs::write(root.path().join("brief.tmp"), "").unwrap();
+    fs::remove_file(root.path().join("brief.tmp")).unwrap();
+    fs::write(root.path().join("a.csv"), "1,2\n").unwrap();
+    fs::rename(root.path().join("a.csv"), root.path().join("b.csv")).unwrap();
+    let lines = wait_for(root.path(), |events| !of(events, "b.csv").is_empty());
+    stop(running);
+
+    let events = events(&lines);
+    let brief = of(&events, "brief.tmp");
+    assert_eq!(
+        names(&events, "brief.tmp"),
+        [
+            EventName::CreateFile,
+            EventName::CloseWrite,
+            EventName::RemoveFile
+        ]
+    );
+    assert_eq!(
+        brief[2],
+        (
+            EventName::RemoveFile,
+            "brief.tmp".to_string(),
+            Entry::Gone,
+            None
+        )
+    );
+    let renamed: Vec<_> = lines
+        .iter()
+        .filter_map(|line| match &line.record {
+            Record::Event {
+                event: event @ (EventName::RenameFrom | EventName::RenameTo),
+                path,
+                entry,
+                size,
+                tracker,
+                ..
+            } => Some((*event, path.as_str(), *entry, *size, tracker.is_some())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        renamed,
+        [
+            (EventName::RenameFrom, "a.csv", Entry::Gone, None, true),
+            (EventName::RenameTo, "b.csv", Entry::File, Some(4), true),
+        ]
+    );
+}
+
+#[test]
+fn records_what_the_live_watcher_skips_but_not_its_own_files() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("node_modules")).unwrap();
+    fs::create_dir_all(root.path().join(".git")).unwrap();
+    let running = start(recorder(root.path()), root.path());
+
+    fs::write(root.path().join("node_modules/x.js"), "x").unwrap();
+    fs::write(root.path().join(".git/HEAD"), "ref").unwrap();
+    fs::write(root.path().join(".fair-witness/ignore"), "*.log\n").unwrap();
+    fs::write(root.path().join("last"), "").unwrap();
+    let lines = wait_for(root.path(), |events| !of(events, "last").is_empty());
+    stop(running);
+
+    let events = events(&lines);
+    let written = [
+        EventName::CreateFile,
+        EventName::Write,
+        EventName::CloseWrite,
+    ];
+    assert_eq!(names(&events, "node_modules/x.js"), written);
+    assert_eq!(names(&events, ".git/HEAD"), written);
+    let own: Vec<_> = events
+        .iter()
+        .filter(|seen| seen.1.contains(".fair-witness"))
+        .collect();
+    assert_eq!(own, [] as [&Seen; 0]);
+}
+
+#[test]
+fn records_the_files_of_a_new_folder_and_watches_a_folder_moved_in() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir_in(root.path().parent().unwrap()).unwrap();
+    fs::create_dir_all(elsewhere.path().join("moved/deep")).unwrap();
+    let running = start(recorder(root.path()), root.path());
+
+    fs::create_dir_all(root.path().join("new/sub")).unwrap();
+    fs::write(root.path().join("new/sub/early.csv"), "12").unwrap();
+    fs::rename(elsewhere.path().join("moved"), root.path().join("moved")).unwrap();
+    wait_for(root.path(), |events| !of(events, "moved").is_empty());
+    fs::write(root.path().join("moved/deep/later.csv"), "123").unwrap();
+    let lines = wait_for(root.path(), |events| {
+        !of(events, "moved/deep/later.csv").is_empty()
+            && !of(events, "new/sub/early.csv").is_empty()
+    });
+    stop(running);
+
+    let events = events(&lines);
+    // The file comes as an event if the folder's watch was in place in time, or else as found.
+    let early = of(&events, "new/sub/early.csv");
+    assert!(
+        early
+            .iter()
+            .any(|seen| matches!(seen.0, EventName::Found | EventName::CreateFile)),
+        "{events:#?}"
+    );
+    assert_eq!(
+        names(&events, "moved/deep/later.csv"),
+        [
+            EventName::CreateFile,
+            EventName::Write,
+            EventName::CloseWrite
+        ]
+    );
+}
+
+#[test]
+fn records_a_folder_it_cannot_watch_as_a_gap_and_watches_the_rest() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let private = root.path().join("private");
+    fs::create_dir(&private).unwrap();
+    fs::create_dir(root.path().join("open")).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&private).is_ok() {
+        // Running as root, which reads any folder.
+        return;
+    }
+    let running = start(recorder(root.path()), root.path());
+
+    fs::write(root.path().join("open/data.csv"), "").unwrap();
+    let lines = wait_for(root.path(), |events| {
+        !of(events, "open/data.csv").is_empty()
+    });
+    stop(running);
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let gaps: Vec<_> = lines
+        .iter()
+        .filter(|line| matches!(line.record, Record::Gap { .. }))
+        .map(|line| &line.record)
+        .collect();
+    assert_eq!(
+        gaps,
+        [&Record::Gap {
+            reason: GapReason::Unwatched,
+            path: Some("private".to_string()),
+            message: "Permission denied (os error 13)".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn appends_each_session_after_a_line_cut_short() {
+    let root = tempfile::tempdir().unwrap();
+    let first = start(recorder(root.path()), root.path());
+    assert_eq!(stop(first), StopReason::Stopped);
+    let events = recording(root.path()).events();
+    let mut cut = fs::read(&events).unwrap();
+    cut.extend_from_slice(br#"{"time":"2026-"#);
+    fs::write(&events, cut).unwrap();
+
+    let second = recorder(root.path()).start().unwrap();
+    assert_eq!(stop(second), StopReason::Stopped);
+
+    let text = fs::read_to_string(&events).unwrap();
+    let (lines, bad): (Vec<_>, Vec<_>) = text
+        .lines()
+        .map(|line| serde_json::from_str::<Line>(line).map_err(|_| line))
+        .partition(Result::is_ok);
+    assert_eq!(bad, [Err(r#"{"time":"2026-"#)]);
+    let lines: Vec<Line> = lines.into_iter().map(Result::unwrap).collect();
+    let sessions: Vec<_> = lines
+        .iter()
+        .filter(|line| matches!(line.record, Record::Start { .. } | Record::Stop { .. }))
+        .map(|line| (line.time == line.session, &line.record))
+        .collect();
+    let start = Record::Start {
+        format: FORMAT,
+        version: "1.2.3".to_string(),
+        os: "linux".to_string(),
+        backend: "inotify".to_string(),
+        storage: Volumes::new(root.path()).root().clone(),
+    };
+    let stopped = Record::Stop {
+        reason: StopReason::Stopped,
+    };
+    assert_eq!(
+        sessions,
+        [
+            (true, &start),
+            (false, &stopped),
+            (true, &start),
+            (false, &stopped)
+        ]
+    );
+    let first = lines.first().unwrap().session;
+    let last = lines.last().unwrap().session;
+    assert!(first < last);
+}
+
+#[test]
+fn says_it_is_alive_and_stops_when_the_folder_goes() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let running = recorder(&root)
+        .alive_every(Duration::from_millis(50))
+        .start()
+        .unwrap();
+    let log = parent.path().join("events.jsonl");
+    let recording = recording(&root);
+    let deadline = Instant::now() + PATIENCE;
+    while !fs::read_to_string(recording.events())
+        .unwrap()
+        .contains(r#""record":"alive""#)
+    {
+        assert!(Instant::now() < deadline, "no alive line in time");
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    fs::rename(recording.events(), &log).unwrap();
+    fs::remove_dir_all(&root).unwrap();
+
+    assert_eq!(
+        running.ended.join().unwrap().unwrap(),
+        StopReason::FolderGone
+    );
+    let last: Line =
+        serde_json::from_str(fs::read_to_string(&log).unwrap().lines().last().unwrap()).unwrap();
+    assert_eq!(
+        last.record,
+        Record::Stop {
+            reason: StopReason::FolderGone
+        }
+    );
+}
+
+#[test]
+fn stops_at_its_size_limit_and_does_not_start_over_it() {
+    let root = tempfile::tempdir().unwrap();
+    let running = recorder(root.path()).max_size(2000).start().unwrap();
+
+    for n in 0..200 {
+        if running.ended.is_finished() {
+            break;
+        }
+        fs::write(root.path().join(format!("{n}.csv")), "").unwrap();
+        thread::sleep(Duration::from_millis(5));
+    }
+    let reason = running.ended.join().unwrap().unwrap();
+    let again = recorder(root.path()).max_size(2000).start();
+
+    assert_eq!(reason, StopReason::SizeLimit);
+    let last = lines(root.path()).pop().unwrap();
+    assert_eq!(
+        last.record,
+        Record::Stop {
+            reason: StopReason::SizeLimit
+        }
+    );
+    let error = again.err().unwrap().to_string();
+    assert!(
+        error.ends_with("move it away, or start again with a larger --max-size"),
+        "{error}"
+    );
+}
+
+#[test]
+fn says_whether_it_runs_and_stops_on_request() {
+    let root = tempfile::tempdir().unwrap();
+    let recording = recording(root.path());
+    assert!(!recording.status().unwrap().running);
+    assert!(!recording.request_stop().unwrap());
+    let running = start(recorder(root.path()), root.path());
+
+    let status = recording.status().unwrap();
+    let second = recorder(root.path()).start();
+    assert!(recording.request_stop().unwrap());
+
+    assert!(status.running);
+    assert!(status.size.is_some_and(|size| size > 0), "{status:?}");
+    assert!(second.is_err());
+    assert_eq!(running.ended.join().unwrap().unwrap(), StopReason::Stopped);
+    let status = recording.status().unwrap();
+    assert!(!status.running);
+    assert_eq!(
+        status.last.map(|line| line.record),
+        Some(Record::Stop {
+            reason: StopReason::Stopped
+        })
+    );
+}
