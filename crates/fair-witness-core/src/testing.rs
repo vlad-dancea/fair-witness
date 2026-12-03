@@ -266,15 +266,15 @@ pub fn fake_model(replies: Vec<impl Into<Reply>>) -> (String, thread::JoinHandle
     (url, server)
 }
 
-/// An empty maDMP that nothing keeps up to date, for a session under test.
+/// An empty DMP that nothing keeps up to date, for a session under test.
 pub fn empty_dmp() -> Dmp {
     let status = "Comparing changes with the DMP in the test.".to_string();
-    Dmp::from_madmp(&json!({}), DmpOrigin::File, status).unwrap()
+    Dmp::from_rda(&json!({ "dmp": {} }), DmpOrigin::File, status).unwrap()
 }
 
 /// What happens to one download from a fake DAMAP.
 pub enum Download {
-    /// The session refreshes to the given token and the download gets the given maDMP.
+    /// The session refreshes to the given token and the download gets the given RDA export.
     Gives(&'static str, Value),
     /// The login server answers the refresh with the given reply, so the download ends there.
     Refused(Reply),
@@ -299,11 +299,11 @@ pub fn fake_damap(downloads: Vec<Download>) -> FakeDamap {
     let mut damap = Vec::new();
     for download in downloads {
         match download {
-            Download::Gives(refresh_token, madmp) => {
+            Download::Gives(refresh_token, document) => {
                 let reply = json!({ "access_token": "access", "refresh_token": refresh_token });
                 tokens.push(reply.into());
                 discoveries += 1;
-                damap.extend([None, Some(madmp.into())]);
+                damap.extend([None, Some(document.into())]);
             }
             Download::Refused(reply) => {
                 tokens.push(reply);

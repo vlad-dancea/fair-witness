@@ -45,7 +45,7 @@ pub(super) struct Args {
     #[arg(
         long,
         value_name = "PATH",
-        help = "Check changes against the maDMP JSON in this file, which needs a model too"
+        help = "Check changes against the RDA DMP JSON in this file, which needs a model too"
     )]
     dmp_file: Option<PathBuf>,
     #[command(flatten)]

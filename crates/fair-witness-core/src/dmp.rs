@@ -28,7 +28,8 @@ pub enum DmpOrigin {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DmpVersion {
     pub origin: DmpOrigin,
-    /// When the plan last changed, as the maDMP says. DAMAP leaves it out until the first edit.
+    /// When the plan last changed, as `dmp.modified` says. DAMAP always gives it, and a file may
+    /// leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modified: Option<String>,
     /// The start of the SHA-256 of the text.
@@ -47,9 +48,11 @@ pub struct Dmp {
 }
 
 impl Dmp {
-    pub fn from_madmp(madmp: &Value, origin: DmpOrigin, status: String) -> Result<Self> {
-        let text = serde_json::to_string_pretty(madmp)?;
-        let modified = plan(madmp)
+    /// The DMP in `document`, JSON of the RDA DMP Common Standard with the plan under `dmp`, as
+    /// DAMAP's RDA export gives it.
+    pub fn from_rda(document: &Value, origin: DmpOrigin, status: String) -> Result<Self> {
+        let text = serde_json::to_string_pretty(document)?;
+        let modified = plan(document)?
             .get("modified")
             .and_then(Value::as_str)
             .map(str::to_string);
@@ -67,10 +70,11 @@ impl Dmp {
     }
 }
 
-/// The plan in `madmp`: DAMAP's API answers with it as it is, and the RDA standard's files hold it
-/// under `dmp`.
-fn plan(madmp: &Value) -> &Value {
-    madmp.get("dmp").unwrap_or(madmp)
+fn plan(document: &Value) -> Result<&Value> {
+    document
+        .get("dmp")
+        .filter(|plan| plan.is_object())
+        .context("it has no `dmp` object, where the RDA DMP Common Standard puts the plan")
 }
 
 fn short_hash(text: &str) -> String {
@@ -110,7 +114,7 @@ pub trait DmpSource: Send + Sync {
     fn fetch(&self) -> DmpFuture<'_>;
 }
 
-/// The maDMP in a file, as `--dmp-file` names it.
+/// The DMP in a file, as `--dmp-file` names it.
 #[derive(Clone)]
 pub struct FileDmp {
     path: PathBuf,
@@ -130,10 +134,10 @@ impl FileDmp {
         let shown = self.shown.display();
         let text =
             fs::read_to_string(&self.path).with_context(|| format!("could not read {shown}"))?;
-        let madmp: Value = serde_json::from_str(&text)
-            .with_context(|| format!("{shown} is not a maDMP JSON file"))?;
+        let not_rda = || format!("{shown} is not an RDA DMP JSON file");
+        let document: Value = serde_json::from_str(&text).with_context(not_rda)?;
         let status = format!("Comparing changes with the DMP in {shown}.");
-        Dmp::from_madmp(&madmp, DmpOrigin::File, status)
+        Dmp::from_rda(&document, DmpOrigin::File, status).with_context(not_rda)
     }
 }
 
@@ -165,16 +169,17 @@ impl DamapDmp {
         // Read each time, since the last refresh or a `setup` or `logout` meanwhile changed it.
         let saved = self.project.credentials()?.damap;
         let damap = damap::log_in(&self.project, damap, &instance, saved.as_ref(), login).await?;
-        let madmp = damap.madmp(self.id).await?;
+        let document = damap.rda_dmp(self.id).await?;
         let status = format!(
             "Comparing changes with project #{} - {}.",
             self.id,
-            title(&madmp).unwrap_or("(untitled)")
+            title(&document).unwrap_or("(untitled)")
         );
-        let mut dmp = Dmp::from_madmp(&madmp, DmpOrigin::Downloaded, status)?;
+        let mut dmp = Dmp::from_rda(&document, DmpOrigin::Downloaded, status)
+            .with_context(|| format!("DAMAP did not answer with DMP #{} as RDA JSON", self.id))?;
         // The DMP is downloaded, so a copy that cannot be saved only costs the fallback.
         if self.is_chosen()
-            && let Err(e) = self.project.save_madmp(&self.url, self.id, &madmp)
+            && let Err(e) = self.project.save_dmp(&self.url, self.id, &document)
         {
             dmp.warning = Some(format!("Warning: could not save a copy of the DMP: {e:#}"));
         }
@@ -184,15 +189,14 @@ impl DamapDmp {
     /// The copy of the DMP an earlier run saved, if there is one, in place of the one that could
     /// not be downloaded because of `why`.
     pub fn saved_copy(&self, why: &anyhow::Error) -> Result<Option<Dmp>> {
-        let Some(text) = self.project.madmp(&self.url, self.id)? else {
+        let Some(document) = self.project.saved_dmp(&self.url, self.id)? else {
             return Ok(None);
         };
-        let madmp: Value = serde_json::from_str(&text)?;
         let status = format!(
             "Comparing changes with the saved copy of project #{}.",
             self.id
         );
-        let mut dmp = Dmp::from_madmp(&madmp, DmpOrigin::SavedCopy, status)?;
+        let mut dmp = Dmp::from_rda(&document, DmpOrigin::SavedCopy, status)?;
         dmp.warning = Some(kept_warning(DmpOrigin::SavedCopy, why));
         Ok(Some(dmp))
     }
@@ -212,11 +216,12 @@ impl DmpSource for DamapDmp {
     }
 }
 
-/// The project's title in `madmp`, the same one DAMAP's list of DMPs shows, or else the DMP's.
-fn title(madmp: &Value) -> Option<&str> {
-    let plan = plan(madmp);
-    let project = plan.pointer("/project/0/title").and_then(Value::as_str);
-    let dmp = plan.get("title").and_then(Value::as_str);
+/// The project's title in `document`, the same one DAMAP's list of DMPs shows, or else the DMP's.
+fn title(document: &Value) -> Option<&str> {
+    let project = document
+        .pointer("/dmp/project/0/title")
+        .and_then(Value::as_str);
+    let dmp = document.pointer("/dmp/title").and_then(Value::as_str);
     [project, dmp]
         .into_iter()
         .flatten()
@@ -286,13 +291,16 @@ mod tests {
 
     #[tokio::test]
     async fn keeps_the_refreshed_session_for_the_next_start_and_the_copy_current() {
-        let madmp = json!({
-            "project": [{ "title": "Soil samples" }],
-            "modified": "2026-11-07T10:00:00.000+00:00",
+        let document = json!({
+            "dmp": {
+                "project": [{ "title": "Soil samples" }],
+                "modified": "2026-11-07T10:00:00.4Z",
+            },
+            "id": "3",
         });
         let damap = fake_damap(vec![
-            Download::Gives("first", madmp.clone()),
-            Download::Gives("second", madmp.clone()),
+            Download::Gives("first", document.clone()),
+            Download::Gives("second", document.clone()),
         ]);
         let (_root, project) = folder(&damap, ID);
 
@@ -302,13 +310,13 @@ mod tests {
         let next_start = DamapDmp::new(project.clone(), damap.url.clone(), ID);
         next_start.download(Login::SavedOnly(&Quiet)).await.unwrap();
 
-        let text = serde_json::to_string_pretty(&madmp).unwrap();
+        let text = serde_json::to_string_pretty(&document).unwrap();
         assert_eq!(
             dmp,
             Dmp {
                 version: DmpVersion {
                     origin: DmpOrigin::Downloaded,
-                    modified: Some("2026-11-07T10:00:00.000+00:00".to_string()),
+                    modified: Some("2026-11-07T10:00:00.4Z".to_string()),
                     hash: short_hash(&text),
                 },
                 text: text.clone(),
@@ -321,14 +329,14 @@ mod tests {
             project.credentials().unwrap().damap.unwrap().refresh_token,
             "second"
         );
-        assert_eq!(project.madmp(&damap.url, ID).unwrap(), Some(text));
+        assert_eq!(project.saved_dmp(&damap.url, ID).unwrap(), Some(document));
     }
 
     #[tokio::test]
     async fn saves_no_copy_of_a_dmp_that_is_no_longer_the_chosen_one() {
         let damap = fake_damap(vec![Download::Gives(
             "first",
-            json!({ "project": [], "title": "Another plan" }),
+            json!({ "dmp": { "project": [], "title": "Another plan" }, "id": "3" }),
         )]);
         let (_root, project) = folder(&damap, ID + 1);
 
@@ -341,12 +349,15 @@ mod tests {
             (dmp.status.as_str(), dmp.warning),
             ("Comparing changes with project #3 - Another plan.", None)
         );
-        assert_eq!(project.madmp(&damap.url, ID).unwrap(), None);
+        assert_eq!(project.saved_dmp(&damap.url, ID).unwrap(), None);
     }
 
     #[tokio::test]
     async fn warns_when_it_downloaded_a_dmp_but_cannot_save_its_copy() {
-        let damap = fake_damap(vec![Download::Gives("first", json!({ "project": [] }))]);
+        let damap = fake_damap(vec![Download::Gives(
+            "first",
+            json!({ "dmp": { "project": [] }, "id": "3" }),
+        )]);
         let (root, project) = folder(&damap, ID);
         // A folder under the name of the copy, which no rename can replace.
         fs::create_dir(root.path().join(".fair-witness/madmp.json")).unwrap();
@@ -400,34 +411,56 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn says_when_damap_answers_with_something_other_than_an_rda_dmp() {
+        // The plan as DAMAP's old maDMP export gave it, without the `dmp` around it.
+        let damap = fake_damap(vec![Download::Gives(
+            "first",
+            json!({ "project": [{ "title": "Soil samples" }] }),
+        )]);
+        let (_root, project) = folder(&damap, ID);
+
+        let error = DamapDmp::new(project.clone(), damap.url.clone(), ID)
+            .fetch()
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            format!("{error:#}"),
+            "DAMAP did not answer with DMP #3 as RDA JSON: it has no `dmp` object, where the RDA \
+             DMP Common Standard puts the plan"
+        );
+        assert_eq!(project.saved_dmp(&damap.url, ID).unwrap(), None);
+    }
+
     #[test]
-    fn reads_the_time_a_plan_changed_from_either_shape_of_madmp() {
-        let modified = |madmp: Value| {
-            Dmp::from_madmp(&madmp, DmpOrigin::File, String::new())
+    fn reads_the_time_a_plan_changed_from_inside_dmp() {
+        let modified = |document: Value| {
+            Dmp::from_rda(&document, DmpOrigin::File, String::new())
                 .unwrap()
                 .version
                 .modified
         };
-        let time = "2026-11-07T10:00:00.000+00:00";
+        let time = "2026-11-07T10:00:00Z";
 
         assert_eq!(
             [
-                modified(json!({ "modified": time })),
-                modified(json!({ "dmp": { "modified": time } })),
-                modified(json!({ "created": time })),
+                modified(json!({ "dmp": { "modified": time }, "id": "3" })),
+                modified(json!({ "dmp": { "created": time } })),
+                modified(json!({ "dmp": {}, "modified": time })),
             ],
-            [Some(time.to_string()), Some(time.to_string()), None]
+            [Some(time.to_string()), None, None]
         );
     }
 
     #[test]
     fn gives_the_hash_of_the_text_as_sha256sum_does() {
-        let dmp = Dmp::from_madmp(&json!({}), DmpOrigin::File, String::new()).unwrap();
+        let dmp = Dmp::from_rda(&json!({ "dmp": {} }), DmpOrigin::File, String::new()).unwrap();
 
-        // `printf '{}' | sha256sum`
+        // `printf '{\n  "dmp": {}\n}' | sha256sum`
         assert_eq!(
             (dmp.text.as_str(), dmp.version.hash.as_str()),
-            ("{}", "44136fa355b3")
+            ("{\n  \"dmp\": {}\n}", "ec89159f21fc")
         );
     }
 
@@ -443,6 +476,8 @@ mod tests {
         let second = source.fetch().await.unwrap();
         fs::write(&file, r#"{"dmp": {"tit"#).unwrap();
         let half_saved = source.fetch().await.unwrap_err();
+        fs::write(&file, r#"{"title": "unwrapped"}"#).unwrap();
+        let unwrapped = source.fetch().await.unwrap_err();
         fs::remove_file(&file).unwrap();
         let gone = source.fetch().await.unwrap_err();
 
@@ -450,8 +485,13 @@ mod tests {
         assert_ne!(first.version.hash, second.version.hash);
         assert_eq!(first.status, "Comparing changes with the DMP in dmp.json.");
         assert!(
-            format!("{half_saved:#}").starts_with("dmp.json is not a maDMP JSON file: "),
+            format!("{half_saved:#}").starts_with("dmp.json is not an RDA DMP JSON file: "),
             "{half_saved:#}"
+        );
+        assert_eq!(
+            format!("{unwrapped:#}"),
+            "dmp.json is not an RDA DMP JSON file: it has no `dmp` object, where the RDA DMP \
+             Common Standard puts the plan"
         );
         assert!(
             format!("{gone:#}").starts_with("could not read dmp.json: "),

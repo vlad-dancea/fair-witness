@@ -100,8 +100,10 @@ impl Damap {
         self.get_json("/api/dmps/list").await
     }
 
-    pub(crate) async fn madmp(&self, id: i64) -> Result<serde_json::Value> {
-        self.get_json(&format!("/api/madmp/{id}")).await
+    /// DMP `id` as DAMAP's RDA export gives it, `{"dmp": {...}, "id": "<id>"}`, which DAMAP
+    /// has since version 5.0.
+    pub(crate) async fn rda_dmp(&self, id: i64) -> Result<serde_json::Value> {
+        self.get_json(&format!("/api/rda/dmps/{id}")).await
     }
 
     async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
@@ -140,6 +142,10 @@ async fn send_json<T: DeserializeOwned>(request: RequestBuilder, path: &str) -> 
         StatusCode::FORBIDDEN => bail!(
             "the DAMAP login has no access to {path}; choose another DMP or log in as another \
              user with `fair-witness setup`"
+        ),
+        StatusCode::NOT_FOUND => bail!(
+            "DAMAP has nothing at {path}; the DMP may be deleted, or DAMAP is older than 5.0, \
+             which fair-witness needs; choose another DMP with `fair-witness setup`"
         ),
         status => bail!("{path} failed with {status}"),
     }
@@ -183,24 +189,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn names_the_command_that_fixes_a_refused_login() {
+    async fn names_the_command_that_fixes_a_refused_download() {
         let (url, server) = fake_model(vec![
             failure("401 Unauthorized", "expired"),
             failure("403 Forbidden", "not yours"),
+            failure("404 Not Found", ""),
         ]);
         let damap = Damap::new(&WebUrl::parse(&url).unwrap()).unwrap();
 
-        let rejected = damap.madmp(3).await.unwrap_err();
-        let refused = damap.madmp(3).await.unwrap_err();
+        let rejected = damap.rda_dmp(3).await.unwrap_err();
+        let refused = damap.rda_dmp(3).await.unwrap_err();
+        let missing = damap.rda_dmp(3).await.unwrap_err();
 
-        server.join().unwrap();
+        let requests = server.join().unwrap();
         assert_eq!(
-            [rejected.to_string(), refused.to_string()],
+            requests[0].0.lines().next(),
+            Some("GET /v1/api/rda/dmps/3 HTTP/1.1")
+        );
+        assert_eq!(
             [
-                "DAMAP rejected the login token on /api/madmp/3; log in again with \
+                rejected.to_string(),
+                refused.to_string(),
+                missing.to_string()
+            ],
+            [
+                "DAMAP rejected the login token on /api/rda/dmps/3; log in again with \
                  `fair-witness setup`",
-                "the DAMAP login has no access to /api/madmp/3; choose another DMP or log in as \
-                 another user with `fair-witness setup`"
+                "the DAMAP login has no access to /api/rda/dmps/3; choose another DMP or log in \
+                 as another user with `fair-witness setup`",
+                "DAMAP has nothing at /api/rda/dmps/3; the DMP may be deleted, or DAMAP is older \
+                 than 5.0, which fair-witness needs; choose another DMP with `fair-witness setup`"
             ]
         );
     }

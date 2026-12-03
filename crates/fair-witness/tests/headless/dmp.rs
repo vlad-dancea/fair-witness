@@ -78,7 +78,7 @@ fn follows_the_dmp_file_and_keeps_the_last_text_while_it_is_half_saved() {
     assert!(
         warning.starts_with(&format!(
             "Warning: could not read the DMP, so changes are checked against the last version \
-             read: {} is not a maDMP JSON file: ",
+             read: {} is not an RDA DMP JSON file: ",
             dmp_file.display()
         )),
         "{warning}"
@@ -110,7 +110,7 @@ fn follows_the_dmp_file_and_keeps_the_last_text_while_it_is_half_saved() {
 fn checks_against_the_last_plan_when_damap_fails_during_a_run_and_writes_nothing_on_stderr() {
     let root = tempfile::tempdir().unwrap();
     let project = Project::new(root.path().to_path_buf());
-    let plan = |title: &str| json!({ "project": [{ "title": title }] });
+    let plan = |title: &str| json!({ "dmp": { "project": [{ "title": title }] }, "id": "3" });
     let expired = |_| {
         answer(
             "400 Bad Request",
@@ -209,12 +209,9 @@ fn checks_against_the_last_plan_when_damap_fails_during_a_run_and_writes_nothing
         project.credentials().unwrap().damap,
         Some(saved_login("refreshed during the run"))
     );
-    assert!(
-        project
-            .madmp(&damap.url, 3)
-            .unwrap()
-            .unwrap()
-            .contains("Water samples")
+    assert_eq!(
+        project.saved_dmp(&damap.url, 3).unwrap(),
+        Some(plan("Water samples"))
     );
 }
 
@@ -231,7 +228,7 @@ fn checks_against_the_saved_copy_when_damap_cannot_be_reached() {
     };
     project.save_config(&config).unwrap();
     project
-        .save_madmp(
+        .save_dmp(
             &config.damap.frontend_url,
             3,
             &serde_json::from_str(DMP).unwrap(),

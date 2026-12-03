@@ -29,7 +29,7 @@ pub(super) struct Args {
     #[arg(
         long,
         value_name = "PATH",
-        help = "Check changes against the maDMP JSON in this file, without DAMAP"
+        help = "Check changes against the RDA DMP JSON in this file, without DAMAP"
     )]
     dmp_file: Option<PathBuf>,
     #[arg(

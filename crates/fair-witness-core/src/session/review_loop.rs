@@ -583,7 +583,12 @@ mod tests {
 
     fn plan(text: &str) -> Dmp {
         let status = format!("Comparing changes with {text}.");
-        Dmp::from_madmp(&json!({ "plan": text }), DmpOrigin::Downloaded, status).unwrap()
+        Dmp::from_rda(
+            &json!({ "dmp": { "title": text } }),
+            DmpOrigin::Downloaded,
+            status,
+        )
+        .unwrap()
     }
 
     /// A reviewer that decides each set is fine and notes the DMP it was given.
