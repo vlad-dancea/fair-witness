@@ -220,7 +220,8 @@ impl Recorder {
         self
     }
 
-    #[cfg(test)]
+    // Only the recorder's tests, which run on Linux, write `alive` faster.
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn alive_every(mut self, every: Duration) -> Self {
         self.alive_every = every;
         self
