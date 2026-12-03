@@ -6,6 +6,7 @@
 pub mod damap;
 pub mod dmp;
 pub mod escape;
+mod history;
 pub mod model;
 pub mod net;
 pub mod project;

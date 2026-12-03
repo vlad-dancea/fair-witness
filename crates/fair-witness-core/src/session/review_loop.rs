@@ -8,7 +8,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Instant;
 
 use super::event::{Event, Events};
-use super::retry::{FailedSets, Undecided};
+use super::retry::{FailedSets, Retries, Undecided};
 use crate::dmp::{Dmp, DmpSource, kept_warning};
 use crate::review::{Input, Reviewer, Trace, Verdict, spoken};
 use crate::state::StateKeeper;
@@ -28,6 +28,7 @@ pub(super) struct ReviewLoop {
     pub(super) filter: Filter,
     pub(super) events: Arc<Events>,
     pub(super) state: Option<Arc<StateKeeper>>,
+    pub(super) retries: Retries,
     pub(super) failed: FailedSets,
     pub(super) another_model: Arc<Notify>,
 }
@@ -80,6 +81,26 @@ impl ReviewLoop {
                     self.failed.settle(set, &undecided.changes, &self.events);
                 }
                 Err(e) => self.events.send(self.failed.add(set, undecided, &e)),
+            }
+        }
+    }
+
+    /// Reviews `set` until it has a verdict or a failure leaves no further attempt, so that no
+    /// failed set is left to be reviewed again once it returns.
+    pub(super) async fn decide(&mut self, set: usize, mut undecided: Undecided) {
+        loop {
+            let error = match self.review_set(set, &undecided).await {
+                Ok(verdict) => {
+                    self.events.send(Event::Verdict { set, verdict });
+                    return;
+                }
+                Err(error) => error,
+            };
+            let (failed, wait) = self.retries.after_failure(set, &mut undecided, &error);
+            self.events.send(failed);
+            match wait {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => return,
             }
         }
     }
@@ -188,6 +209,7 @@ mod tests {
         fn new(reviewer: Arc<dyn Reviewer>) -> Self {
             let root = tempfile::tempdir().unwrap();
             let (sender, reported) = mpsc::unbounded_channel();
+            let retries = Retries::new(RETRY_WAITS.to_vec());
             Self {
                 review_loop: ReviewLoop {
                     reviewer,
@@ -197,7 +219,8 @@ mod tests {
                     filter: Filter::new(root.path()).unwrap(),
                     events: Arc::new(Events::new(sender, None)),
                     state: None,
-                    failed: FailedSets::new(RETRY_WAITS.to_vec()),
+                    failed: FailedSets::new(retries.clone()),
+                    retries,
                     another_model: Arc::default(),
                 },
                 reported,

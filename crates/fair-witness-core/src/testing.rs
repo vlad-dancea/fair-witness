@@ -1,14 +1,18 @@
-//! A fake model that answers like an OpenAI-compatible API and a fake DAMAP, for tests here and in
-//! the crates that enable the `testing` feature.
+//! A fake model that answers like an OpenAI-compatible API, a fake DAMAP and `GitRepo`, which builds
+//! a git repository with the git binary, for tests here and in the crates that enable the `testing`
+//! feature.
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::thread;
 
 use serde_json::{Value, json};
 
 use crate::dmp::{Dmp, DmpOrigin};
+use crate::history;
 use crate::net::WebUrl;
 use crate::review::Api;
 
@@ -324,5 +328,117 @@ pub fn fake_damap(downloads: Vec<Download>) -> FakeDamap {
         login_server,
         token_endpoint,
         token_requests,
+    }
+}
+
+/// A git repository in a temporary folder, built with the git binary as `replay` runs it, and with
+/// the same author, committer and dates on every machine, so that the same steps give the same
+/// commits. It drops the variables that a git hook or `git rebase --exec` sets, such as `GIT_DIR`,
+/// so that tests which one of them runs never commit into its repository.
+pub struct GitRepo {
+    dir: tempfile::TempDir,
+}
+
+impl Default for GitRepo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GitRepo {
+    /// An empty repository whose branch is `main`.
+    pub fn new() -> Self {
+        let repo = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        repo.git(["init", "--quiet", "--initial-branch=main"]);
+        repo
+    }
+
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Runs git in the repository and gives what it wrote to stdout without the last line break.
+    pub fn git<S: AsRef<OsStr>>(&self, args: impl IntoIterator<Item = S>) -> String {
+        let output = history::git()
+            .current_dir(self.path())
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test Author")
+            .env("GIT_AUTHOR_EMAIL", "author@example.org")
+            .env("GIT_COMMITTER_NAME", "Test Committer")
+            .env("GIT_COMMITTER_EMAIL", "committer@example.org")
+            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim_end_matches('\n')
+            .to_string()
+    }
+
+    /// Writes `contents` to `path` in the repository, with the folders it needs.
+    pub fn write(&self, path: &str, contents: impl AsRef<[u8]>) {
+        let file = self.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, contents).unwrap();
+    }
+
+    /// Commits everything in the repository, also when nothing changed, and gives the commit's id.
+    pub fn commit(&self, message: &str) -> String {
+        self.git(["add", "--all"]);
+        self.git(["commit", "--quiet", "--allow-empty", "--message", message]);
+        self.git(["rev-parse", "HEAD"])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    const AS_A_HOOK: &str = "FAIR_WITNESS_TEST_AS_A_HOOK";
+
+    /// Does its work only in the test binary that the next test starts, with the variables of a
+    /// git hook set.
+    #[test]
+    fn builds_its_own_repository_whatever_git_variables_it_inherits() {
+        if std::env::var_os(AS_A_HOOK).is_none() {
+            return;
+        }
+        let repo = GitRepo::new();
+        repo.write("a.txt", "a\n");
+        repo.commit("Add a file");
+        assert_eq!(repo.git(["log", "--format=%s"]), "Add a file");
+    }
+
+    #[test]
+    fn leaves_the_repository_of_a_git_hook_that_runs_it_alone() {
+        let caller = tempfile::tempdir().unwrap();
+        // As a hook sets them for the commands it runs.
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "testing::tests::builds_its_own_repository_whatever_git_variables_it_inherits",
+            ])
+            .env(AS_A_HOOK, "1")
+            .env("GIT_DIR", caller.path())
+            .env("GIT_INDEX_FILE", caller.path().join("index"))
+            .output()
+            .unwrap();
+
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stdout)
+        );
+        assert_eq!(std::fs::read_dir(caller.path()).unwrap().count(), 0);
     }
 }

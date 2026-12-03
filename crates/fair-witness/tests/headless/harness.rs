@@ -41,10 +41,27 @@ impl Run {
 
     /// Like `start_with`, but nothing reads stdout, as with a reader that stopped reading.
     pub(crate) fn start_unread(here: &Path, arguments: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::spawn(here, &["run", "--headless"], arguments, env, Stdio::piped())
+    }
+
+    /// Starts `fair-witness replay` in the folder `here` with stdin closed, as a script that
+    /// runs it from a job or with `</dev/null` does.
+    pub(crate) fn replay(here: &Path, arguments: &[&str], env: &[(&str, &str)]) -> Self {
+        let mut run = Self::spawn(here, &["replay"], arguments, env, Stdio::null());
+        run.stdout = lines(run.unread.take().unwrap());
+        run
+    }
+
+    fn spawn(
+        here: &Path,
+        command: &[&str],
+        arguments: &[&str],
+        env: &[(&str, &str)],
+        stdin: Stdio,
+    ) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_fair-witness"))
             .current_dir(here)
-            .arg("run")
-            .arg("--headless")
+            .args(command)
             .args(arguments)
             .env("FAIR_WITNESS_DEBOUNCE_MS", "50")
             .env_remove("FAIR_WITNESS_AI_URL")
@@ -52,7 +69,7 @@ impl Run {
             .env_remove("FAIR_WITNESS_MODEL")
             .env_remove("FAIR_WITNESS_EFFORT")
             .envs(env.iter().copied())
-            .stdin(Stdio::piped())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

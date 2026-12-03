@@ -4,12 +4,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::damap::Notices;
+use fair_witness_core::dmp::Dmp;
 use fair_witness_core::session::{Event, Record};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::time::Instant;
-
-use crate::commands::{Reviewing, Start};
 
 const STOP_WRITING_WITHIN: Duration = Duration::from_secs(2);
 /// How many lines may wait for a reader that is behind, so that one that stops reading does not
@@ -28,13 +27,11 @@ impl Notices for ErrorOutput {
     }
 }
 
-/// Resolves when stdin closes, on Ctrl+C or on SIGTERM.
-pub(crate) fn stop_requested() -> Result<impl Future<Output = ()>> {
+/// Resolves on Ctrl+C or on SIGTERM.
+pub(crate) fn signalled() -> Result<impl Future<Output = ()>> {
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let interrupted = tokio::signal::ctrl_c();
-    let stdin_closed =
-        tokio::task::spawn_blocking(|| io::copy(&mut io::stdin().lock(), &mut io::sink()));
     Ok(async move {
         #[cfg(unix)]
         let terminated = terminate.recv();
@@ -43,33 +40,59 @@ pub(crate) fn stop_requested() -> Result<impl Future<Output = ()>> {
         tokio::select! {
             _ = terminated => {}
             _ = interrupted => {}
+        }
+    })
+}
+
+/// Resolves when stdin closes, on Ctrl+C or on SIGTERM.
+pub(crate) fn stop_requested() -> Result<impl Future<Output = ()>> {
+    let signalled = signalled()?;
+    let stdin_closed =
+        tokio::task::spawn_blocking(|| io::copy(&mut io::stdin().lock(), &mut io::sink()));
+    Ok(async move {
+        tokio::select! {
+            () = signalled => {}
             _ = stdin_closed => {}
         }
     })
 }
 
-/// Prints each event with its time as a line of JSON on stdout, as the log holds it, until
-/// `stopped` resolves.
-pub(crate) async fn print(start: Start, stopped: impl Future<Output = ()>) -> Result<()> {
-    let Start {
-        project,
-        records,
-        reviewing,
-        status,
-        ..
-    } = start;
-    eprintln!("Watching {}", project.root().display());
-    let dmp = reviewing.as_ref().map(|Reviewing { dmp, .. }| dmp);
+/// Says `heading` and then which DMP the reviews use on stderr, and prints each event with its
+/// time as a line of JSON on stdout, as the log holds it, until `stopped` resolves or, as
+/// `closing` says, the events end.
+pub(crate) async fn print(
+    heading: &str,
+    dmp: Option<&Dmp>,
+    status: &[String],
+    records: UnboundedReceiver<Record>,
+    stopped: impl Future<Output = ()>,
+    closing: Closing,
+) -> Result<()> {
+    eprintln!("{heading}");
+    announce(dmp, status);
+    write_events(records, io::stdout(), stopped, READ_WITHIN, closing).await
+}
+
+/// Tells on stderr which DMP the reviews use, and the lines `status` holds.
+fn announce(dmp: Option<&Dmp>, status: &[String]) {
     if let Some(dmp) = dmp {
         eprintln!("{}", dmp.status);
     }
-    for line in &status {
+    for line in status {
         eprintln!("{line}");
     }
     if let Some(warning) = dmp.and_then(|dmp| dmp.warning.as_ref()) {
         eprintln!("{warning}");
     }
-    write_events(records, io::stdout(), stopped, READ_WITHIN).await
+}
+
+/// What it means that the events end without a `WatchStopped`.
+#[derive(Clone, Copy)]
+pub(crate) enum Closing {
+    /// The session watches until something stops it, so a close is an error.
+    Unexpected,
+    /// A replay sends no final event, so the close itself is the end.
+    Complete,
 }
 
 /// Writes each record as a line of JSON to `out` until `stopped` resolves, and fails when the
@@ -79,6 +102,7 @@ async fn write_events(
     mut out: impl Write + Send + 'static,
     stopped: impl Future<Output = ()>,
     read_within: Duration,
+    closing: Closing,
 ) -> Result<()> {
     // Writing on its own thread keeps a reader that stops reading from blocking the stop.
     let (lines, mut to_write) = mpsc::channel::<String>(WAITING_LINES);
@@ -119,7 +143,9 @@ async fn write_events(
             behind = clock.fallen_behind(read_within) => return Err(behind),
             record = records.recv() => {
                 let Some(record) = record else {
-                    ended.get_or_insert_with(|| "stopped watching".to_string());
+                    if matches!(closing, Closing::Unexpected) {
+                        ended.get_or_insert_with(|| "stopped watching".to_string());
+                    }
                     break;
                 };
                 if let Event::WatchStopped { error } = &record.event {
@@ -254,6 +280,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fails_when_a_live_session_closes_its_channel_without_saying_why() {
+        let (sender, records) = mpsc::unbounded_channel();
+        drop(sender);
+
+        let written = write_events(
+            records,
+            io::sink(),
+            std::future::pending(),
+            Duration::from_secs(60),
+            Closing::Unexpected,
+        )
+        .await;
+
+        assert_eq!(written.unwrap_err().to_string(), "stopped watching");
+    }
+
+    #[tokio::test]
     async fn stops_when_stdout_is_not_read_even_with_one_event_waiting() {
         let (sender, records) = mpsc::unbounded_channel();
         send_events(&sender, 1);
@@ -264,6 +307,7 @@ mod tests {
             Reader::new(test_ended, 1, Duration::MAX),
             std::future::pending(),
             Duration::from_millis(200),
+            Closing::Unexpected,
         );
         let written = tokio::time::timeout(Duration::from_secs(2), written)
             .await
@@ -285,6 +329,7 @@ mod tests {
             Reader::new(test_ended, 100, Duration::from_millis(200)),
             std::future::pending(),
             Duration::from_millis(300),
+            Closing::Unexpected,
         );
         let written = tokio::time::timeout(Duration::from_secs(2), written)
             .await
@@ -311,6 +356,7 @@ mod tests {
                 let _ = stopped.await;
             },
             read_within,
+            Closing::Unexpected,
         ));
 
         send_events(&sender, burst);
@@ -343,6 +389,7 @@ mod tests {
             io::sink(),
             tokio::time::sleep(Duration::from_millis(100)),
             Duration::from_secs(60),
+            Closing::Unexpected,
         );
         let written = tokio::time::timeout(STOP_WRITING_WITHIN * 2, written)
             .await
@@ -373,6 +420,7 @@ mod tests {
             Reader::new(test_ended, 1, Duration::MAX),
             std::future::pending(),
             Duration::from_secs(60),
+            Closing::Unexpected,
         );
         let written = tokio::time::timeout(STOP_WRITING_WITHIN * 2, written)
             .await
@@ -395,6 +443,7 @@ mod tests {
             Reader::new(test_ended, 1, Duration::MAX),
             tokio::time::sleep(Duration::from_millis(100)),
             Duration::from_secs(60),
+            Closing::Unexpected,
         );
         let written = tokio::time::timeout(STOP_WRITING_WITHIN * 2, written)
             .await

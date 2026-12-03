@@ -23,6 +23,9 @@ pub enum Event {
         /// and found by comparing it with the saved state when this run started.
         #[serde(default, skip_serializing_if = "review::is_false")]
         since_last_run: bool,
+        /// The git commit whose changes the set holds, in a replay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
     },
     Reviewing {
         set: usize,
@@ -60,9 +63,9 @@ pub enum Event {
         set: usize,
         errors: Vec<String>,
     },
-    /// Watching ended for good, such as when the project folder was moved or deleted, and the
-    /// session ends with it, dropping the reviews still to come. Only a `LogStopped` can follow,
-    /// when this event could not be logged.
+    /// Watching ended for good, such as when the project folder was moved or deleted, or when a
+    /// replay could not read a commit, and the session ends with it, dropping the reviews still to
+    /// come. Only a `LogStopped` can follow, when this event could not be logged.
     WatchStopped {
         error: String,
     },
@@ -239,6 +242,7 @@ mod tests {
             set: 1,
             changes: Vec::new(),
             since_last_run: false,
+            commit: None,
         };
         assert_eq!(record.event, earlier);
         assert_eq!(
@@ -250,10 +254,29 @@ mod tests {
                 set: 1,
                 changes: Vec::new(),
                 since_last_run: true,
+                commit: None,
             })
             .unwrap(),
             json!({ "event": "changes", "set": 1, "changes": [], "since_last_run": true })
         );
+    }
+
+    #[test]
+    fn names_the_commit_of_a_replayed_set() {
+        let replayed = Event::Changes {
+            set: 1,
+            changes: Vec::new(),
+            since_last_run: false,
+            commit: Some("4730b84".to_string()),
+        };
+
+        let json = serde_json::to_value(&replayed).unwrap();
+
+        assert_eq!(
+            json,
+            json!({ "event": "changes", "set": 1, "changes": [], "commit": "4730b84" })
+        );
+        assert_eq!(serde_json::from_value::<Event>(json).unwrap(), replayed);
     }
 
     #[test]

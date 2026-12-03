@@ -25,7 +25,7 @@ Each line on stdout is one event, the same as in the events log in `.fair-witnes
 
 | `event` | Fields | When it comes |
 |---|---|---|
-| `changes` | `set`, `changes`, `since_last_run` | A change set ended. Each entry of `changes` is `{"created":path}`, `{"changed":path}`, `{"deleted":path}` or `{"renamed":{"from":path,"to":path}}`. `since_last_run` is `true` on the set of changes made while `run` was off, as [While `run` is off](how-reviews-work.md#while-run-is-off) describes |
+| `changes` | `set`, `changes`, `since_last_run`, `commit` | A change set ended. Each entry of `changes` is `{"created":path}`, `{"changed":path}`, `{"deleted":path}` or `{"renamed":{"from":path,"to":path}}`. `since_last_run` is `true` on the set of changes made while `run` was off, as [While `run` is off](how-reviews-work.md#while-run-is-off) describes. `commit` is the id of the git commit that the set holds, and only `replay` gives it, as [Replaying a git history](#replaying-a-git-history) describes |
 | `reviewing` | `set` | A review of the set starts, for the first attempt and for each later one |
 | `trace` | `set`, `trace` | The review took a step, as the debug pane shows it. [Review steps](#review-steps) lists them |
 | `verdict` | `set`, `verdict` | The model gave its verdict. `verdict` has `contradicts`, `explanation` and, when the model names one, the `dmp_field` that a contradiction clashes with |
@@ -102,6 +102,50 @@ A `dmp_status` event comes when the version, the line that names the DMP, or the
 `--headless` never asks you to log in to DAMAP. When the saved login has expired as `run` starts, `run` falls back to the saved copy of the DMP, or fails if there is none. When the login expires later, the reviews go on as [When the DMP changes](how-reviews-work.md#when-the-dmp-changes) describes.
 
 When `run` stops, it drops the failed sets that still wait. In a folder that is set up, their changes come back at the next start. `run` also stops when the project folder or a folder above it is moved, deleted or replaced. It stops too when it cannot watch the folder again after the system dropped events. In both cases it prints a `watch_stopped` event with the same error that stderr shows.
+
+## Replaying a git history
+
+`fair-witness replay` prints the events of a git repository's history, with the same kind of lines on stdout as `run --headless`. Each commit becomes one change set, so a script can review a finished history instead of a folder that changes. Two runs on the same repository and range print the same sets, since no timing decides what a set holds:
+
+```sh
+fair-witness replay ~/research/my-project --from v1.0 --to v2.0 --dmp-file dmp.json \
+  --ai-url http://localhost:11434/v1 --model qwen3:8b
+```
+
+```
+{"time":"2026-11-12T09:14:02.511Z","event":"changes","set":1,"changes":[{"created":"data/patients.csv"}],"commit":"4730b84c1d2e0f6a9b83c5d7e1f20a4b6c8d9e0f"}
+{"time":"2026-11-12T09:14:02.511Z","event":"reviewing","set":1}
+```
+
+`replay` clones the repository into a temporary folder, never writes into the repository, and removes the clone when it ends. It needs git 2.32 or later on the `PATH`, since `replay` sets `GIT_CONFIG_GLOBAL` to keep your git configuration out of the sets, and earlier versions ignore that variable. The reviews read the files of the commit being replayed, in a folder without a `.git`, so the model cannot read the history or the commits to come. `replay` checks out the next commit only after the set before it is decided.
+
+Before the events, stderr says `Replaying 12 commits of ~/research/my-project`, and then which DMP the reviews use. When `<repo>` is a URL, `replay` leaves the user name and password out of that line and of its errors, so `https://user:token@host/x.git` shows as `https://host/x.git`. Without `--dmp-file` and a model, `replay` prints the sets only, and stderr says that the changes are not checked.
+
+### What a set holds
+
+A set holds what one commit changed, so it can differ from the sets that `run` would have reported while people worked on the files, which depend on when they saved.
+
+- `replay` follows the first parent of each commit, as `git rev-list --first-parent` does. A commit on a side branch gets no set of its own. The merge commit that brought it in gets one set against its first parent, so the set lists what the merge added to that line.
+- `--from` and `--to` take any revision git knows, and the commits are those that `git rev-list --first-parent from..to` lists. A commit that can be reached from `--from` is not replayed, also through the second parent of a merge. Git looks for the revision in the clone, which has the branches and tags of the repository but no remote-tracking branches such as `origin/main`.
+- A commit's changes are those against its first parent. The first commit of the history is measured against an empty folder, so it creates every file.
+- Git finds renames, and counts a file as renamed when at least half of its content matches. Git looks for renames with changed content only in a commit that deletes and creates fewer than about 1,000 files each. A larger commit shows those renames as deletions and creations. It still shows renames of unchanged files as renames.
+- A set names files and never folders. A live set can name a new folder, such as `data`, but a replayed set names the files in it.
+- A commit gets no set, and no number, when none of its changes names a path that `replay` keeps. That holds for an empty commit and for a commit that only changes ignored files, such as `.venv/`. Sets are numbered from 1 in order.
+- `replay` ignores what [`run` ignores by default](configuration.md#what-is-ignored), including `.fair-witness/` and folders tagged as caches, and reads no `.fair-witness/ignore` from the repository. A rename into or out of what is ignored is a creation or a deletion, as in a live set. The files of the commit decide what it creates or changes, and the files of the commit before decide what it deletes, so a commit that deletes a cache reports no deletions.
+- A submodule is not a file of the folder, so no set names it, also when its commit changes. A file that becomes a submodule is a deletion, and a submodule that becomes a file is a creation.
+- A symlink and a binary file are files like any other.
+- Git LFS files appear as the pointer files that git stores, since `replay` reads no LFS setup.
+- `replay` ignores the global and system git configuration, the attributes file of your user and the git variables of a calling process, such as `GIT_DIR`. The same repository gives the same sets and the same files on every machine with the same git version.
+
+### Verdicts
+
+With a DMP and a model, a set that fails its review is tried again in place, after the waits that [When a review fails](how-reviews-work.md#when-a-review-fails) lists, before the next commit is checked out. The `review_failed` events say when. A refused request, or a set that runs out of attempts, ends with a `review_failed` without `retry_in_ms`, and `replay` goes on with the next commit. A replay gives no `settled` events, since each set keeps its own verdict.
+
+### Stopping and exit codes
+
+`replay` ends by itself after the last commit's set is decided, with exit code 0. A closed stdin does not stop it, so a script can run it with `</dev/null`. `Ctrl+C` or SIGTERM stops it once the git command in progress ends, with exit code 0. `replay` removes the clone before it exits.
+
+It exits with 2 before it prints an event when it cannot start. Examples are a repository that cannot be cloned, a revision git does not know, a DMP file that cannot be read, a model the API refuses, or `--dmp-file` without a model. It exits with 1 after a `watch_stopped` event, which `replay` prints when git cannot check out or read a commit, and when nothing reads its events, as for `run`. It also exits with 1, and prints no event, when a bug in `replay` stops it before the last commit, so that a script never takes the events it got for a whole history.
 
 ## API keys
 
