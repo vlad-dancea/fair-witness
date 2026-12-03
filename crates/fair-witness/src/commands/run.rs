@@ -174,7 +174,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     })
 }
 
-fn find_project(here: &Path, dir: Option<&Path>) -> Result<Project> {
+pub(super) fn find_project(here: &Path, dir: Option<&Path>) -> Result<Project> {
     let dir = match dir {
         // Resolved, so that `..` leads where the shell would and not to the current project.
         Some(dir) => here

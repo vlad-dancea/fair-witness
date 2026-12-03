@@ -4,6 +4,7 @@ mod dmp;
 mod harness;
 mod lifecycle;
 mod model;
+mod record;
 mod replay;
 mod secrets;
 mod stdout;
