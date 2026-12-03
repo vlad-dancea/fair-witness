@@ -453,6 +453,9 @@ impl Session {
         let mut next_alive = Instant::now() + self.alive_every;
         let mut next_stop_check = Instant::now() + STOP_CHECK_EVERY;
         loop {
+            if self.writer.full() {
+                return Ok(StopReason::SizeLimit);
+            }
             let wait = next_alive
                 .min(next_stop_check)
                 .saturating_duration_since(Instant::now());
@@ -500,6 +503,9 @@ impl Session {
         let time = arrival.time;
         for (record, walk) in map(&self.root, arrival, &mut self.volumes) {
             self.writer.write(time, record)?;
+            if self.writer.full() {
+                return Ok(());
+            }
             if let (Coverage::PerFolder, Some(walk)) = (self.coverage, walk) {
                 self.walk(walk.folder, walk.found)?;
             }
@@ -509,9 +515,13 @@ impl Session {
 
     /// Watches `folder` and every folder in it, each before listing it, so that what is made
     /// in it from then on comes as an event. With `found`, records each path already there.
+    /// Stops once the recording is full.
     fn walk(&mut self, folder: PathBuf, found: bool) -> Result<()> {
         let mut folders = vec![folder];
         while let Some(folder) = folders.pop() {
+            if self.writer.full() {
+                return Ok(());
+            }
             let Some(relative_folder) = relative(&self.root, &folder) else {
                 continue;
             };
@@ -555,6 +565,9 @@ impl Session {
                 }
                 if !found {
                     continue;
+                }
+                if self.writer.full() {
+                    return Ok(());
                 }
                 let record = event_record(
                     &self.root,

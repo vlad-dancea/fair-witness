@@ -416,6 +416,32 @@ fn stops_at_its_size_limit_and_does_not_start_over_it() {
 }
 
 #[test]
+fn passes_its_size_limit_by_at_most_the_line_that_reached_it_and_the_stop_line() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir_in(root.path().parent().unwrap()).unwrap();
+    fs::create_dir(elsewhere.path().join("many")).unwrap();
+    for n in 0..200 {
+        fs::write(elsewhere.path().join(format!("many/{n}.csv")), "").unwrap();
+    }
+    fill(root.path(), MB - 1000);
+    let running = recorder(root.path()).max_size(1).start().unwrap();
+
+    fs::rename(elsewhere.path().join("many"), root.path().join("many")).unwrap();
+
+    assert_eq!(
+        running.ended.join().unwrap().unwrap(),
+        StopReason::SizeLimit
+    );
+    let text = fs::read_to_string(recording(root.path()).events()).unwrap();
+    let last_two: usize = text.lines().rev().take(2).map(|line| line.len() + 1).sum();
+    assert!(
+        ((text.len() - last_two) as u64) < MB,
+        "{} bytes, the last two lines {last_two}",
+        text.len()
+    );
+}
+
+#[test]
 fn starts_while_a_status_check_holds_the_lock_for_a_moment() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join(".fair-witness/recording");
