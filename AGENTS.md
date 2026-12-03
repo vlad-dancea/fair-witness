@@ -59,7 +59,9 @@ The rules below need judgment. The table at the end lists the rules that a check
 
 - The model reads research data only through the path walk in `review/tools/walk.rs`. A new tool
   goes through the same walk, stays inside the project folder and away from what the watcher's
-  `Filter` skips, and gets a test like the existing ones.
+  `Filter` skips, and gets a test like the existing ones. `Filter` skips the `ReadBoundary`,
+  `.fair-witness/` and `.git/` at any depth, which no rule can open, and whatever the
+  `NoiseRules` mark as noise.
 - [Rules the code keeps](docs/development.md#rules-the-code-keeps) covers what no lint checks:
   error messages, doc comments and code comments. Doc comments leave out parameter lists,
   tutorial boilerplate and speculative documentation.

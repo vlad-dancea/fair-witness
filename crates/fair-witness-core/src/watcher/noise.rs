@@ -1,0 +1,270 @@
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+
+use crate::project::{DIR_NAME, IGNORE_FILE};
+
+/// Folders tools fill on their own and files editors, office suites,
+/// browsers, sync clients and file managers leave behind. The project's
+/// `.gitignore` is deliberately not read: data kept out of git is often
+/// exactly the data the DMP is about.
+const BUILT_IN: &[&str] = &[
+    // `ReadBoundary` keeps `.git` out whatever the rules say. It stays here so that the
+    // built-in rules remain the 24 patterns that derived rules are compared with.
+    ".git",
+    ".venv/",
+    "venv/",
+    "__pycache__/",
+    "node_modules/",
+    ".ipynb_checkpoints/",
+    "*.swp",
+    "*.swo",
+    "*.swx",
+    "*~",
+    ".#*",
+    // Escaped, because a line starting with `#` is a comment.
+    r"\#*#",
+    ".DS_Store",
+    // The locks LibreOffice and Microsoft Office keep next to an open
+    // document.
+    ".~lock.*#",
+    "~$*",
+    // Downloads still being written, by browsers and by the ownCloud and
+    // Nextcloud clients, which rename each into place once it is complete.
+    "*.part",
+    "*.crdownload",
+    ".*.~*",
+    // The journal and logs of the ownCloud and Nextcloud clients, which they
+    // rewrite on every sync. The patterns are the ones the clients skip.
+    ".sync_*.db*",
+    "._sync_*.db*",
+    ".csync_journal.db*",
+    ".owncloudsync.log*",
+    ".nextcloudsync.log*",
+    ".nextcloudpermissions.log*",
+];
+
+/// The file that marks a folder as a cache, as the Cache Directory Tagging
+/// Specification (https://bford.info/cachedir/) describes.
+pub(super) const CACHE_TAG: &str = "CACHEDIR.TAG";
+/// A tag only counts when it starts with this, so that a file that happens to
+/// have the name does not hide a folder.
+const CACHE_TAG_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
+
+/// Rules in the syntax of a `.gitignore` for the paths that are not research data, such as
+/// editor swap files. They judge a path relative to the project folder by its name alone, so
+/// they work without the folder, as on a list of recorded paths.
+#[derive(Clone)]
+pub struct NoiseRules {
+    rules: Gitignore,
+}
+
+impl NoiseRules {
+    pub fn new<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Result<Self> {
+        let mut builder = GitignoreBuilder::new("");
+        for pattern in patterns {
+            builder.add_line(None, pattern)?;
+        }
+        Self::build(&builder)
+    }
+
+    /// The 24 rules fair-witness uses when a project adds none.
+    pub fn built_in() -> Self {
+        Self::new(BUILT_IN.iter().copied()).expect("the built-in rules are valid")
+    }
+
+    /// The built-in rules, then the project's `.fair-witness/ignore`, which can add rules or
+    /// undo built-in ones with `!`, including the one for folders tagged as caches.
+    pub(crate) fn of_project(root: &Path) -> Result<Self> {
+        let mut builder = GitignoreBuilder::new("");
+        for rule in BUILT_IN {
+            builder.add_line(None, rule)?;
+        }
+        let file = root.join(DIR_NAME).join(IGNORE_FILE);
+        if file.is_file()
+            && let Some(e) = builder.add(&file)
+        {
+            // The error names the file and the line.
+            return Err(e).context("an ignore rule is invalid");
+        }
+        Self::build(&builder)
+    }
+
+    fn build(builder: &GitignoreBuilder) -> Result<Self> {
+        let rules = builder
+            .build()
+            .context("could not build the ignore rules")?;
+        Ok(Self { rules })
+    }
+
+    /// Whether `relative`, a path relative to the project folder, is noise by its name.
+    /// Unlike the watcher, it does not look for cache tags, which are on the disk.
+    pub fn is_noise(&self, relative: &Path, is_dir: bool) -> bool {
+        self.is_noise_where(relative, is_dir, |_| false)
+    }
+
+    /// Like `is_noise`, where a folder that no rule matches is also noise when `is_cache`
+    /// says it is one.
+    pub(super) fn is_noise_where(
+        &self,
+        relative: &Path,
+        is_dir: bool,
+        is_cache: impl Fn(&Path) -> bool,
+    ) -> bool {
+        if relative.as_os_str().is_empty() {
+            return false;
+        }
+        let skips_folder = |folder: &Path| match self.rules.matched(folder, true) {
+            Match::Ignore(_) => true,
+            Match::Whitelist(_) => false,
+            Match::None => is_cache(folder),
+        };
+        // As in git, a file in an ignored folder stays ignored even if a rule
+        // re-includes the file, which `matched_path_or_any_parents` allows.
+        let mut folders: Vec<&Path> = relative.ancestors().skip(1).collect();
+        folders.pop();
+        folders.iter().rev().any(|folder| skips_folder(folder))
+            || if is_dir {
+                skips_folder(relative)
+            } else {
+                self.rules.matched(relative, false).is_ignore()
+            }
+    }
+}
+
+/// Whether `folder` holds a valid cache tag. It reads the disk on every call, because a tool
+/// can tag a folder after creating it.
+pub(super) fn is_cache(folder: &Path) -> bool {
+    let path = folder.join(CACHE_TAG);
+    // The specification allows only a regular file, not a link. Opening a
+    // named pipe would also wait for a writer and stop the watcher.
+    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+    // In case a link or a pipe took its place since.
+    #[cfg(unix)]
+    let tag = {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        rustix::fs::open(&path, flags, Mode::empty()).map(File::from)
+    };
+    #[cfg(not(unix))]
+    let tag = File::open(&path);
+    let Ok(tag) = tag else {
+        return false;
+    };
+    if !tag.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+    let mut start = Vec::with_capacity(CACHE_TAG_SIGNATURE.len());
+    tag.take(CACHE_TAG_SIGNATURE.len() as u64)
+        .read_to_end(&mut start)
+        .is_ok()
+        && start == CACHE_TAG_SIGNATURE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_setup_template_adds_no_ignore_rules() {
+        let root = tempfile::tempdir().unwrap();
+        crate::project::Project::new(root.path().to_path_buf())
+            .create()
+            .unwrap();
+
+        let rules = NoiseRules::of_project(root.path()).unwrap().rules;
+
+        assert_eq!(rules.num_ignores(), BUILT_IN.len() as u64);
+        assert_eq!(rules.num_whitelists(), 0);
+    }
+
+    #[test]
+    fn judges_recorded_paths_by_a_list_of_patterns_without_a_folder() {
+        let built_in = NoiseRules::built_in();
+        let derived = NoiseRules::new(["*.log", "scratch/", "!.ipynb_checkpoints/"]).unwrap();
+        let paths = [
+            ("analysis/.ipynb_checkpoints/model-checkpoint.ipynb", false),
+            ("analysis/model.ipynb", false),
+            ("analysis/.model.ipynb.swp", false),
+            ("scratch", true),
+            ("scratch/run-3.csv", false),
+            ("logs/run-3.log", false),
+            ("data/campaign-2026-04.csv", false),
+        ];
+        let noise = |rules: &NoiseRules| -> Vec<&str> {
+            paths
+                .iter()
+                .filter(|(path, is_dir)| rules.is_noise(Path::new(path), *is_dir))
+                .map(|(path, _)| *path)
+                .collect()
+        };
+
+        assert_eq!(
+            noise(&built_in),
+            [
+                "analysis/.ipynb_checkpoints/model-checkpoint.ipynb",
+                "analysis/.model.ipynb.swp",
+            ]
+        );
+        assert_eq!(
+            noise(&derived),
+            ["scratch", "scratch/run-3.csv", "logs/run-3.log"]
+        );
+    }
+
+    #[test]
+    fn skips_what_office_browsers_and_sync_clients_write_beside_the_data() {
+        let rules = NoiseRules::built_in();
+        let paths = [
+            "reports/.~lock.summary.odt#",
+            "reports/~$summary.docx",
+            "reports/summary.odt",
+            "reports/summary.docx",
+            "downloads/era5-2026-10.nc.part",
+            "downloads/era5-2026-10.nc.crdownload",
+            "downloads/era5-2026-10.nc",
+            "data/.campaign-2026-04.csv.~3fa2b1c",
+            "data/campaign-2026-04.csv",
+            ".sync_3c1a2b4d5e6f.db",
+            ".sync_3c1a2b4d5e6f.db-wal",
+            ".sync_3c1a2b4d5e6f.db-shm",
+            "._sync_3c1a2b4d5e6f.db",
+            ".csync_journal.db-wal",
+            ".owncloudsync.log",
+            ".nextcloudsync.log.1",
+            ".nextcloudpermissions.log",
+            "data/sync_status.db",
+        ];
+
+        let kept: Vec<&str> = paths
+            .into_iter()
+            .filter(|path| !rules.is_noise(Path::new(path), false))
+            .collect();
+
+        assert_eq!(
+            kept,
+            [
+                "reports/summary.odt",
+                "reports/summary.docx",
+                "downloads/era5-2026-10.nc",
+                "data/campaign-2026-04.csv",
+                "data/sync_status.db",
+            ]
+        );
+    }
+
+    #[test]
+    fn refuses_an_invalid_pattern() {
+        let error = NoiseRules::new(["data/[z-a].csv"]).err().unwrap();
+        assert_eq!(
+            format!("{error:#}"),
+            "error parsing glob 'data/[z-a].csv': invalid range; 'z' > 'a'"
+        );
+    }
+}

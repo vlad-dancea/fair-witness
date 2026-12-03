@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use anyhow::{Context, Result, anyhow, bail};
 use tempfile::TempDir;
 
-use crate::watcher::{Change, Filter};
+use crate::watcher::{Change, Filter, NoiseRules};
 
 /// What git reads as an empty file.
 #[cfg(windows)]
@@ -70,8 +70,9 @@ pub(crate) struct History {
     /// Where a commit is checked out. It has no `.git`, so a model that reads it cannot read the
     /// history or the commits to come.
     work: PathBuf,
-    /// The rules that `run` applies, read before the first commit is checked out, so that no
-    /// commit can change which of its own paths a review may read.
+    /// The rules that `run` applies to a project without a `.fair-witness/ignore`. A commit's
+    /// own ignore file is not read, so that no commit can change which of its paths a review may
+    /// read.
     filter: Filter,
     /// What `open` was given as fair-witness shows it, which is without the user info of a URL.
     source: String,
@@ -99,7 +100,7 @@ impl History {
         let temp = tempfile::tempdir().context("could not make a folder for the history")?;
         let work = temp.path().join("work");
         std::fs::create_dir(&work).context("could not make a folder for the history")?;
-        let filter = Filter::new(&work)?;
+        let filter = Filter::with(&work, NoiseRules::built_in());
         let clone = temp.path().join("git");
         let shown = shown(source);
         let mut command = git();

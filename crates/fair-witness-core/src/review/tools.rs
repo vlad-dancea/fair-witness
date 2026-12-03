@@ -269,6 +269,8 @@ mod tests {
             ("data/.fair-witness/credentials.toml", "secret"),
             (".git/config", "url = https://token@example.org/lab.git\n"),
             ("scratch/tmp.csv", "id\n"),
+            ("data/.a.csv.swp", "id\n"),
+            ("data/.ipynb_checkpoints/a-checkpoint.csv", "id\n"),
         ] {
             let path = root.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -370,6 +372,8 @@ mod tests {
             "data/.fair-witness",
             ".git/config",
             "scratch/tmp.csv",
+            "data/.a.csv.swp",
+            "data/.ipynb_checkpoints/a-checkpoint.csv",
         ] {
             for tool in ["read_file", "list_dir"] {
                 assert_eq!(
@@ -379,6 +383,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn no_ignore_rule_opens_the_read_boundary() {
+        let (dir, _) = project();
+        let root = dir.path();
+        fs::write(
+            root.join(".fair-witness/ignore"),
+            "!.fair-witness\n!.fair-witness/\n!.fair-witness/**\n!**/.fair-witness/**\n\
+             !.git\n!.git/\n!.git/**\n!*\n!**\n",
+        )
+        .unwrap();
+        let tools = Tools::new(root, Filter::new(root).unwrap(), Vec::new()).unwrap();
+
+        for path in [
+            ".fair-witness",
+            ".fair-witness/credentials.toml",
+            "data/.fair-witness/credentials.toml",
+            ".git",
+            ".git/config",
+        ] {
+            for tool in ["read_file", "list_dir"] {
+                assert_eq!(
+                    call(&tools, tool, path),
+                    Err(format!("{path} is not part of the research data")),
+                    "{tool}"
+                );
+            }
+        }
+        // The rules did take effect on what is noise.
+        assert_eq!(
+            call(&tools, "read_file", "scratch/tmp.csv").unwrap(),
+            "id\n"
+        );
+        assert_eq!(
+            call(&tools, "read_file", "data/.a.csv.swp").unwrap(),
+            "id\n"
+        );
+        assert_eq!(call(&tools, "list_dir", ".").unwrap(), "data/\nscratch/");
     }
 
     #[test]

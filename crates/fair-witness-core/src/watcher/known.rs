@@ -9,7 +9,7 @@ use notify_debouncer_full::DebouncedEvent;
 use notify_debouncer_full::notify::event::RenameMode;
 
 use super::effect::{Effect, arrived_at};
-use super::filter::CACHE_TAG;
+use super::noise::CACHE_TAG;
 use super::set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set, take_under, written_at};
 use super::{Change, Filter, missing, walk};
 use crate::state::FolderState;

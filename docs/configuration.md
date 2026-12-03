@@ -59,7 +59,7 @@ A `.gitignore` inside `.fair-witness/` keeps `credentials.toml`, `madmp.json`, `
 Some files in a project are not research data, and checking them would only cost time and tokens. `run` does not report changes to them, and the model cannot read them:
 
 - `.fair-witness/`, even in a subfolder, such as one that `setup` made there or that came with a colleague's folder
-- `.git`, so a commit does not count as a change
+- `.git`, even in a subfolder, so a commit does not count as a change and the model cannot read a token in its `config`
 - folders that tools fill on their own: `.venv/`, `venv/`, `__pycache__/`, `node_modules/` and `.ipynb_checkpoints/`
 - folders a tool tagged as a cache with a [`CACHEDIR.TAG`](https://bford.info/cachedir/) file. Cargo tags `target/`, and pytest, mypy and ruff tag `.pytest_cache/`, `.mypy_cache/` and `.ruff_cache/`.
 - editor swap and backup files (`*.swp`, `*.swo`, `*.swx`, `*~`, `.#*`, `#*#`) and `.DS_Store`
@@ -68,7 +68,7 @@ Some files in a project are not research data, and checking them would only cost
 - the journal and logs of the ownCloud and Nextcloud clients (`.sync_*.db*`, `._sync_*.db*`, `.csync_journal.db*`, `.owncloudsync.log*`, `.nextcloudsync.log*`, `.nextcloudpermissions.log*`)
 - what a symbolic link leads to, such as a share linked into the project to reach large data without copying it. Only the link itself counts as a file.
 
-To ignore more, edit `.fair-witness/ignore`, which `setup` creates with a commented template. It uses the syntax of a `.gitignore`. Paths are relative to the project root. A line starting with `!` undoes a rule, including a built-in one or a folder's cache tag. A `.fair-witness/` folder is always skipped, wherever it is:
+To ignore more, edit `.fair-witness/ignore`, which `setup` creates with a commented template. It uses the syntax of a `.gitignore`. Paths are relative to the project root. A line starting with `!` undoes a rule, including a built-in one or a folder's cache tag. No rule can undo the first two items, so `.fair-witness/` and `.git` are always skipped, wherever they are:
 
 ```gitignore
 # scratch output of the analysis scripts

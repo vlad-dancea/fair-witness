@@ -3,6 +3,7 @@
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+mod boundary;
 pub mod damap;
 pub mod dmp;
 pub mod escape;
