@@ -1,9 +1,9 @@
 [tools]
 # Keep equal to cargo-dist-version in dist-workspace.toml: another dist version generates a
 # different release.yml.
-"aqua:axodotdev/cargo-dist" = "0.33.0"
+"aqua:axodotdev/cargo-dist" = "0.34.0"
 # clippy and rustfmt are listed so `check` finds them whatever rustup profile installs Rust.
-rust = { version = "1.99.1", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 
 [tasks.format]
 description = "Format the Rust sources"
