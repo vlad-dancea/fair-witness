@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
 use reqwest::{Client, ClientBuilder, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -120,15 +121,23 @@ impl<U: AsRef<str>> SecretUrl<U> {
         path: &str,
         token: Option<&str>,
     ) -> Result<RequestBuilder> {
-        let request = http.get(under(self.as_str(), path)?);
-        Ok(match token {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a token leaves only to a SecretUrl, which refuses plain HTTP to another machine"
-            )]
-            Some(token) => request.bearer_auth(token),
-            None => request,
-        })
+        Ok(with_token(http.get(under(self.as_str(), path)?), token))
+    }
+
+    /// A POST request for `path` on this server that carries the JSON `body`, with `token` as its
+    /// bearer token when there is one.
+    pub(crate) fn post_json(
+        &self,
+        http: &Client,
+        path: &str,
+        body: Vec<u8>,
+        token: Option<&str>,
+    ) -> Result<RequestBuilder> {
+        let request = http
+            .post(under(self.as_str(), path)?)
+            .header(CONTENT_TYPE, "application/json")
+            .body(body);
+        Ok(with_token(request, token))
     }
 
     /// A POST request to this address that carries `form`, which may hold a password or token.
@@ -138,6 +147,18 @@ impl<U: AsRef<str>> SecretUrl<U> {
             reason = "a form leaves only to a SecretUrl, which refuses plain HTTP to another machine"
         )]
         http.post(self.as_str()).form(form)
+    }
+}
+
+/// `request` to a `SecretUrl`, with `token` as its bearer token when there is one.
+fn with_token(request: RequestBuilder, token: Option<&str>) -> RequestBuilder {
+    match token {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a token leaves only to a SecretUrl, which refuses plain HTTP to another machine"
+        )]
+        Some(token) => request.bearer_auth(token),
+        None => request,
     }
 }
 

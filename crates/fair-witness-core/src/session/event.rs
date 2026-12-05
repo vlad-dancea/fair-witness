@@ -8,7 +8,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::dmp::DmpVersion;
 use crate::now;
-use crate::review::{self, MODEL_STEP, Measures, StepResult, Trace, Verdict};
+use crate::review::{self, MODEL_STEP, Measures, StepDetails, StepResult, Trace, Verdict};
 use crate::watcher::Change;
 
 /// Something that happened while watching, with the number of the change set it belongs to.
@@ -47,6 +47,9 @@ pub enum Event {
         elapsed_ms: u64,
         #[serde(default, skip_serializing_if = "Measures::is_empty")]
         measures: Measures,
+        /// What the step logs beyond its outcome and measures, if it logs more.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        details: Option<StepDetails>,
     },
     Verdict {
         set: usize,
@@ -216,10 +219,11 @@ impl Events {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Number, json};
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::review::{Decision, JevSetDetails};
     use crate::session::fixtures::describe;
 
     #[cfg(target_os = "linux")]
@@ -361,16 +365,32 @@ mod tests {
     }
 
     #[test]
-    fn writes_a_step_with_what_it_measured_and_whether_it_ran_in_shadow() {
+    fn writes_a_step_with_what_it_measured_its_details_and_whether_it_ran_in_shadow() {
+        let decision: Decision = serde_json::from_value(json!({
+            "id": "gen-dec-1",
+            "model": "typesafe/jev-1.14-20261014",
+            "provider": "TypeSafe",
+            "answers": { "contradicts": { "type": "noul", "noul": 0.4 } }
+        }))
+        .unwrap();
         let shadow = Event::Step {
             set: 4,
-            step: "file-types".to_string(),
+            step: "jev-set".to_string(),
             shadow: true,
             outcome: StepResult::Undecided {
-                finding: Some("raw/a.csv is not analysis code".to_string()),
+                finding: Some("Jev gives no contradiction a probability of 0.60".to_string()),
             },
-            elapsed_ms: 0,
-            measures: Measures::new(),
+            elapsed_ms: 410,
+            measures: Measures::from([
+                ("tokens_in".to_string(), 288.into()),
+                ("cost_usd".to_string(), Number::from_f64(0.000012).unwrap()),
+            ]),
+            details: Some(StepDetails::JevSet(Box::new(JevSetDetails {
+                threshold: 0.9,
+                request_bytes: 2154,
+                retries: 1,
+                decision: Some(decision),
+            }))),
         };
         let model = Event::Step {
             set: 4,
@@ -379,6 +399,7 @@ mod tests {
             outcome: StepResult::Failed("the API is down".to_string()),
             elapsed_ms: 2100,
             measures: Measures::from([("tokens_in".to_string(), 9787.into())]),
+            details: None,
         };
 
         let json = [&shadow, &model].map(|event| serde_json::to_value(event).unwrap());
@@ -389,10 +410,28 @@ mod tests {
                 json!({
                     "event": "step",
                     "set": 4,
-                    "step": "file-types",
+                    "step": "jev-set",
                     "shadow": true,
-                    "outcome": { "undecided": { "finding": "raw/a.csv is not analysis code" } },
-                    "elapsed_ms": 0
+                    "outcome": {
+                        "undecided": {
+                            "finding": "Jev gives no contradiction a probability of 0.60"
+                        }
+                    },
+                    "elapsed_ms": 410,
+                    "measures": { "tokens_in": 288, "cost_usd": 0.000012 },
+                    "details": {
+                        "jev_set": {
+                            "threshold": 0.9,
+                            "request_bytes": 2154,
+                            "retries": 1,
+                            "decision": {
+                                "id": "gen-dec-1",
+                                "model": "typesafe/jev-1.14-20261014",
+                                "provider": "TypeSafe",
+                                "answers": { "contradicts": { "type": "noul", "noul": 0.4 } }
+                            }
+                        }
+                    }
                 }),
                 json!({
                     "event": "step",

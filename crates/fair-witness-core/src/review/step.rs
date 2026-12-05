@@ -7,7 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
-use super::{Input, Verdict};
+use super::{Input, JevSetDetails, Verdict};
 
 /// The name the log gives the model's review, which is the last step of every review.
 pub const MODEL_STEP: &str = "model";
@@ -27,10 +27,19 @@ pub enum StepOutcome {
 /// it gave.
 pub type Measures = BTreeMap<String, Number>;
 
-/// What a step gives back: its outcome and what it measured, also when it failed.
+/// What a step gives back: its outcome, what it measured and its details, also when it failed.
 pub struct StepRun {
     pub outcome: Result<StepOutcome>,
     pub measures: Measures,
+    pub details: Option<StepDetails>,
+}
+
+/// What a step logs about its run beyond its outcome and measures, by the step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepDetails {
+    // Boxed, so that every event is not as large as these details.
+    JevSet(Box<JevSetDetails>),
 }
 
 impl From<Result<StepOutcome>> for StepRun {
@@ -38,6 +47,7 @@ impl From<Result<StepOutcome>> for StepRun {
         Self {
             outcome,
             measures: Measures::new(),
+            details: None,
         }
     }
 }

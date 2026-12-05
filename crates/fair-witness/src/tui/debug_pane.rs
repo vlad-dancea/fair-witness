@@ -1006,6 +1006,7 @@ mod tests {
                 outcome,
                 elapsed_ms: 1250,
                 measures: Default::default(),
+                details: None,
             },
         };
         let cleared = Verdict {

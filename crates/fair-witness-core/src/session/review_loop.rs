@@ -178,6 +178,7 @@ impl ReviewLoop {
             },
             elapsed_ms: elapsed_ms(started),
             measures: tokens.into_inner().unwrap_or_else(PoisonError::into_inner),
+            details: None,
         });
         reviewed.map(|verdict| (MODEL_STEP, verdict))
     }
@@ -203,6 +204,7 @@ impl ReviewLoop {
             outcome: StepResult::from(&run.outcome),
             elapsed_ms: elapsed_ms(started),
             measures: run.measures,
+            details: run.details,
         });
         run.outcome
     }
