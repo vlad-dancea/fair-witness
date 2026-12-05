@@ -8,7 +8,9 @@ use anyhow::{Result, anyhow, bail};
 use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{InTheClear, WebUrl, api_key_unencrypted};
 use fair_witness_core::project::{AiConfig, ApiKey};
-use fair_witness_core::review::{Api, ChoiceCheck, FileTypes, ModelReviewer, PreFilter};
+use fair_witness_core::review::{
+    Api, ChoiceCheck, FileTypes, Jev, JevSet, ModelReviewer, PreFilter, Step,
+};
 use fair_witness_core::session::RETRY_WAITS;
 
 /// What `--effort` takes besides a name, which `run` and `replay` word the same.
@@ -72,23 +74,57 @@ pub(super) struct AiArgs {
                 decide and changes no review, for a study; repeat for more"
     )]
     pub(super) shadow: Vec<Shadowed>,
+    #[arg(
+        long,
+        hide = true,
+        env = "FAIR_WITNESS_JEV_URL",
+        value_name = "URL",
+        help = "Base URL of OpenRouter's System One API, or of a proxy in front of it, for \
+                --shadow jev-set"
+    )]
+    pub(super) jev_url: Option<String>,
+    // So that a key exported for Jev never goes to another server.
+    #[arg(
+        long,
+        hide = true,
+        env = "FAIR_WITNESS_JEV_API_KEY",
+        hide_env_values = true,
+        requires = "jev_url",
+        help = "API key for the API at --jev-url, if it needs one"
+    )]
+    pub(super) jev_api_key: Option<String>,
 }
 
 /// A pre-filter that `--shadow` runs, by the name its `Step` gives the log.
 #[derive(Clone, Copy, PartialEq, Debug, clap::ValueEnum)]
 pub(super) enum Shadowed {
     FileTypes,
+    JevSet,
 }
 
 impl AiArgs {
     /// The pre-filters that `--shadow` asks for, each in shadow mode.
-    pub(super) fn pre_filters(&self) -> Vec<PreFilter> {
+    pub(super) fn pre_filters(&self) -> Result<Vec<PreFilter>> {
         self.shadow
             .iter()
-            .map(|shadowed| match shadowed {
-                Shadowed::FileTypes => PreFilter::Shadow(Arc::new(FileTypes)),
+            .map(|shadowed| {
+                let step: Arc<dyn Step> = match shadowed {
+                    Shadowed::FileTypes => Arc::new(FileTypes),
+                    Shadowed::JevSet => Arc::new(JevSet::new(self.jev()?)),
+                };
+                Ok(PreFilter::Shadow(step))
             })
             .collect()
+    }
+
+    fn jev(&self) -> Result<Jev> {
+        let Some(url) = &self.jev_url else {
+            bail!(
+                "--shadow jev-set needs --jev-url, the base URL of OpenRouter's System One API, \
+                 such as https://openrouter.ai/api/v1"
+            );
+        };
+        Jev::new(WebUrl::parse(url)?, self.jev_api_key.clone())
     }
 
     /// The waits between attempts at a failed set that `--retry-wait-ms` asks for, if it does.
@@ -238,6 +274,8 @@ mod tests {
             skip_model_check: false,
             retry_wait_ms: None,
             shadow: Vec::new(),
+            jev_url: None,
+            jev_api_key: None,
         }
     }
 
@@ -249,12 +287,27 @@ mod tests {
             let name = shadowed.to_possible_value().unwrap().get_name().to_string();
             let args = AiArgs {
                 shadow: vec![*shadowed],
+                jev_url: Some("http://127.0.0.1:8412/api/v1".to_string()),
                 ..args(None, None)
             };
-            let pre_filters = args.pre_filters();
+            let pre_filters = args.pre_filters().unwrap();
             assert_eq!(pre_filters[0].step().name(), name);
             assert!(pre_filters[0].is_shadow());
         }
+    }
+
+    #[test]
+    fn asks_for_jev_s_address_with_the_jev_step() {
+        let args = AiArgs {
+            shadow: vec![Shadowed::FileTypes, Shadowed::JevSet],
+            ..args(None, None)
+        };
+
+        assert_eq!(
+            args.pre_filters().err().unwrap().to_string(),
+            "--shadow jev-set needs --jev-url, the base URL of OpenRouter's System One API, such \
+             as https://openrouter.ai/api/v1"
+        );
     }
 
     #[test]

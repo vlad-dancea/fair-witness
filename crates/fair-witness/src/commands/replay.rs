@@ -56,6 +56,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     // Listening before startup, which can wait on a large clone, lets a script stop it then. Only
     // signals stop a replay, since a script may run it with stdin closed.
     let stopped = headless::signalled().map_err(Failure::NotStarted)?;
+    let pre_filters = args.ai.pre_filters().map_err(Failure::NotStarted)?;
     tokio::pin!(stopped);
     let checking = tokio::select! {
         checking = checking(here, &args) => checking.map_err(Failure::NotStarted)?,
@@ -93,7 +94,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         }) => {
             let replay = replay
                 .reviewing(dmp.clone(), reviewer)
-                .pre_filters(args.ai.pre_filters())
+                .pre_filters(pre_filters)
                 .following(Arc::new(file));
             (replay, Some(dmp), unchecked)
         }
