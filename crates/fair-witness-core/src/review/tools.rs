@@ -133,10 +133,15 @@ impl Tools {
             }
             "read_file" => {
                 let PathArgs { path } = arguments(args)?;
-                read_file(&path, self.find(&path)?.entry)
+                self.read(&path)
             }
             _ => Err(format!("unknown tool `{name}`")),
         }
+    }
+
+    /// What `read_file` gives the model for `path`, written as the model writes it.
+    pub(super) fn read(&self, path: &str) -> Result<String, String> {
+        read_file(path, self.find(path)?.entry)
     }
 
     /// What `path` leads to, if that is research data. Both the name, which the watcher and
