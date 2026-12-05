@@ -74,7 +74,7 @@ impl JevSet {
             None => bail!("Jev's answer has no answer to the question `{QUESTION}`"),
         };
         let threshold = Self::THRESHOLD;
-        let probability = format!("Jev gives no contradiction a probability of {no:.2}");
+        let probability = format!("Jev gives no contradiction a probability of {no:.3}");
         Ok(if no >= threshold {
             StepOutcome::Decided(Verdict {
                 contradicts: false,
@@ -328,7 +328,7 @@ mod tests {
                     Ok(StepOutcome::Decided(Verdict {
                         contradicts: false,
                         dmp_field: None,
-                        explanation: "Jev gives no contradiction a probability of 0.97, at \
+                        explanation: "Jev gives no contradiction a probability of 0.970, at \
                                       least 0.9."
                             .to_string(),
                     })),
@@ -344,7 +344,7 @@ mod tests {
                 (
                     Ok(StepOutcome::Undecided {
                         finding: Some(
-                            "Jev gives no contradiction a probability of 0.60, below 0.9"
+                            "Jev gives no contradiction a probability of 0.600, below 0.9"
                                 .to_string()
                         ),
                     }),

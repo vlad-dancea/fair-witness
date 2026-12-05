@@ -88,7 +88,6 @@ pub(super) struct AiArgs {
         hide = true,
         env = "FAIR_WITNESS_JEV_API_KEY",
         hide_env_values = true,
-        requires = "jev_url",
         help = "API key for the API at --jev-url, if it needs one"
     )]
     pub(super) jev_api_key: Option<String>,
