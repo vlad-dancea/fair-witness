@@ -83,7 +83,6 @@ pub(super) struct AiArgs {
                 --shadow jev-set"
     )]
     pub(super) jev_url: Option<String>,
-    // So that a key exported for Jev never goes to another server.
     #[arg(
         long,
         hide = true,

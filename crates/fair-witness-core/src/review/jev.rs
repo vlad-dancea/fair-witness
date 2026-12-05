@@ -1,10 +1,7 @@
-//! TypeSafe's Jev, a decision model that gives the probability of an answer instead of text,
-//! reached through OpenRouter's System One API.
-
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow};
 use reqwest::header::RETRY_AFTER;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -19,13 +16,13 @@ mod set;
 pub use set::{JevSet, JevSetDetails};
 
 const MODEL: &str = "typesafe/jev-1.14";
-/// OpenRouter runs a request with more text in long-context mode, which is slower and less
+/// A request with more text runs in TypeSafe's long-context mode, which is slower and less
 /// accurate.
 const MAX_REQUEST_BYTES: usize = 32_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// Jev's own deadline for a decision, after which no retry starts.
+/// How long `decide` keeps asking, well within the 60 s that a step may take, after which no
+/// retry starts.
 const DEADLINE: Duration = Duration::from_secs(20);
-/// The waits before each retry when the answer names none.
 const WAITS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
 /// The codes after which the same request may get an answer: 429 Too Many Requests, 502 Bad
 /// Gateway when the provider is down, and 529 when it is overloaded.
@@ -39,11 +36,9 @@ pub struct Jev {
     http: Client,
 }
 
-/// A question to Jev, by the kind of answer it takes.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Question {
-    /// A yes or no, which Jev answers with the probability of yes.
     Noul { instructions: &'static str },
 }
 
@@ -65,7 +60,6 @@ pub struct Decision {
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    /// The answer to each question, by the question's name.
     pub answers: BTreeMap<String, Answer>,
 }
 
@@ -103,7 +97,6 @@ impl From<Probability> for f64 {
     }
 }
 
-/// A decision with what it cost, as one response holds it.
 #[derive(Deserialize)]
 struct Answered {
     #[serde(flatten)]
@@ -121,7 +114,6 @@ struct Usage {
 }
 
 impl Answered {
-    /// What the decision cost, by the names the model step gives its tokens.
     fn measures(&self) -> Measures {
         let Some(usage) = &self.usage else {
             return Measures::new();
@@ -137,7 +129,6 @@ impl Answered {
     }
 }
 
-/// An error that OpenRouter or Jev answered with, by its HTTP status or the code in its body.
 #[derive(Deserialize)]
 struct ErrorBody {
     error: ErrorAnswer,
@@ -151,7 +142,6 @@ struct ErrorAnswer {
     message: String,
 }
 
-/// A request that Jev answered with an error code.
 struct Failed {
     code: u16,
     message: String,
@@ -185,31 +175,30 @@ impl Jev {
         Ok(Self { url, key, http })
     }
 
-    /// Sends `body`, a serialized request, again after an answer that Jev is busy, up to
-    /// `WAITS.len()` times and within `DEADLINE`. `retries`, from 0, counts the retries, also
-    /// when the request fails in the end.
-    async fn decide(&self, body: Vec<u8>, retries: &mut u32) -> Result<Answered> {
+    /// The answer to `body`, and how many times it was sent again, also when it failed.
+    async fn decide(&self, body: Vec<u8>) -> (Result<Answered>, u32) {
         let deadline = Instant::now() + DEADLINE;
+        let mut retries = 0;
         loop {
-            let failed = match self.ask(body.clone()).await? {
-                Ok(answered) => return Ok(answered),
-                Err(failed) => failed,
+            let failed = match self.ask(body.clone()).await {
+                Ok(Ok(answered)) => return (Ok(answered), retries),
+                Ok(Err(failed)) => failed,
+                Err(e) => return (Err(e), retries),
             };
             let wait = WAITS
-                .get(*retries as usize)
+                .get(retries as usize)
                 .filter(|_| BUSY.contains(&failed.code))
                 .map(|default| failed.wait.unwrap_or(*default));
             match wait {
                 Some(wait) if Instant::now() + wait <= deadline => {
                     tokio::time::sleep(wait).await;
-                    *retries += 1;
+                    retries += 1;
                 }
-                _ => bail!(failed.explain()),
+                _ => return (Err(anyhow!(failed.explain())), retries),
             }
         }
     }
 
-    /// Sends `body` once and reads the answer, or the error code Jev answered with.
     async fn ask(&self, body: Vec<u8>) -> Result<Result<Answered, Failed>> {
         let response = self
             .url
@@ -246,7 +235,6 @@ impl Jev {
     }
 }
 
-/// The body of a request that asks Jev `questions` about `state`, as it is sent.
 fn body(state: &Value, questions: &Questions) -> Result<Vec<u8>> {
     let request = Request {
         model: MODEL,

@@ -47,7 +47,6 @@ pub enum Event {
         elapsed_ms: u64,
         #[serde(default, skip_serializing_if = "Measures::is_empty")]
         measures: Measures,
-        /// What the step logs beyond its outcome and measures, if it logs more.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         details: Option<StepDetails>,
     },

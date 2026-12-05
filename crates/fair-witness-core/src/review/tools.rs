@@ -133,15 +133,17 @@ impl Tools {
             }
             "read_file" => {
                 let PathArgs { path } = arguments(args)?;
-                self.read(&path)
+                read_file(&path, self.find(&path)?.entry)
             }
             _ => Err(format!("unknown tool `{name}`")),
         }
     }
 
-    /// What `read_file` gives the model for `path`, written as the model writes it.
-    pub(super) fn read(&self, path: &str) -> Result<String, String> {
-        read_file(path, self.find(path)?.entry)
+    /// What `read_file` gives the model for the changed file at `path`.
+    pub(super) fn read(&self, path: &Path) -> Result<String, String> {
+        // As the model writes it, since the walk reads a backslash as an escape.
+        let path = escape::path(path);
+        read_file(&path, self.find(&path)?.entry)
     }
 
     /// What `path` leads to, if that is research data. Both the name, which the watcher and

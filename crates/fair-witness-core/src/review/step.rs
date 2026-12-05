@@ -38,7 +38,6 @@ pub struct StepRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepDetails {
-    // Boxed, so that every event is not as large as these details.
     JevSet(Box<JevSetDetails>),
 }
 

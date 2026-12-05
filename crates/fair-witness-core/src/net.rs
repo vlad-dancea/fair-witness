@@ -124,8 +124,6 @@ impl<U: AsRef<str>> SecretUrl<U> {
         Ok(with_token(http.get(under(self.as_str(), path)?), token))
     }
 
-    /// A POST request for `path` on this server that carries the JSON `body`, with `token` as its
-    /// bearer token when there is one.
     pub(crate) fn post_json(
         &self,
         http: &Client,
@@ -150,7 +148,6 @@ impl<U: AsRef<str>> SecretUrl<U> {
     }
 }
 
-/// `request` to a `SecretUrl`, with `token` as its bearer token when there is one.
 fn with_token(request: RequestBuilder, token: Option<&str>) -> RequestBuilder {
     match token {
         #[expect(
