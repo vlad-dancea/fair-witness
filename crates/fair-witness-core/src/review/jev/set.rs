@@ -521,6 +521,10 @@ mod tests {
             vec![noul(1.2).into()],
             vec![json!({ "model": "typesafe/jev-1.14-20261014", "answers": {} }).into()],
             vec![busy(), busy(), busy()],
+            vec![too_many_requests(
+                Some("18446744073709551616"),
+                "Rate limited",
+            )],
         ] {
             let (url, server) = fake_model(replies);
             let (outcome, _, details) = run(&url, None, root.path(), &changes).await;
@@ -548,8 +552,12 @@ mod tests {
                     "Jev answered 429 Too Many Requests: Rate limited".to_string(),
                     2
                 ),
+                (
+                    "Jev answered 429 Too Many Requests: Rate limited".to_string(),
+                    0
+                ),
             ]
         );
-        assert_eq!(asked, [1, 1, 1, 3]);
+        assert_eq!(asked, [1, 1, 1, 3, 1]);
     }
 }

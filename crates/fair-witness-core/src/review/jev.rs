@@ -202,7 +202,11 @@ impl Jev {
                 .filter(|_| BUSY.contains(&failed.code))
                 .map(|default| failed.wait.unwrap_or(*default));
             match wait {
-                Some(wait) if Instant::now() + wait <= deadline => {
+                Some(wait)
+                    if Instant::now()
+                        .checked_add(wait)
+                        .is_some_and(|at| at <= deadline) =>
+                {
                     tokio::time::sleep(wait).await;
                     retries += 1;
                 }
