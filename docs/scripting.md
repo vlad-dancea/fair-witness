@@ -29,7 +29,7 @@ Each line on stdout is one event, the same as in the events log in `.fair-witnes
 | `changes` | `set`, `changes`, `since_last_run`, `commit` | A change set ended. Each entry of `changes` is `{"created":path}`, `{"changed":path}`, `{"deleted":path}` or `{"renamed":{"from":path,"to":path}}`. `since_last_run` is `true` on the set of changes made while `run` was off, as [While `run` is off](how-reviews-work.md#while-run-is-off) describes. `commit` is the id of the git commit that the set holds, and only `replay` gives it, as [Replaying a git history](#replaying-a-git-history) describes |
 | `reviewing` | `set` | A review of the set starts, for the first attempt and for each later one |
 | `trace` | `set`, `trace` | The model's review did something, as the debug pane shows it. [Traces](#traces) lists them |
-| `step` | `set`, `step`, `shadow`, `outcome`, `elapsed_ms`, `measures` | A step of the review ended on the set, after `elapsed_ms` milliseconds. [Steps](#steps) explains the fields |
+| `step` | `set`, `step`, `shadow`, `outcome`, `elapsed_ms`, `measures`, `details` | A step of the review ended on the set, after `elapsed_ms` milliseconds. [Steps](#steps) explains the fields |
 | `verdict` | `set`, `step`, `verdict` | A step decided the set. `step` names it, and is `model` in a log from before there were other steps. `verdict` has `contradicts`, `explanation` and, when the step names one, the `dmp_field` that a contradiction clashes with |
 | `review_failed` | `set`, `error`, `attempt`, `retry_in_ms` | A review failed. `attempt` counts the failed attempts at the set from 1. [How a set ends](#how-a-set-ends) explains `retry_in_ms` |
 | `settled` | `set`, `by` | The verdict on the newer set `by` covers all that was left of this failed set |
@@ -79,10 +79,28 @@ Each step of a review sends a `step` event when it ends. The model is the last s
 
 - `outcome` is `{"decided":verdict}` with a verdict like that of the `verdict` event, `{"undecided":{"finding":"..."}}` when the step leaves the set to the next step, or `{"failed":"..."}`. A finding goes to the log alone, never to the model.
 - `shadow` is `true` for a step in shadow mode. Such a step runs at the same time as the model, which starts as it would without it, so the model gets the same messages. Its verdict decides nothing, its finding goes nowhere, and its failure fails nothing. The `verdict` event waits until the step ends.
-- `measures` holds numbers that the step measured, by name. The `model` step gives `tokens_in` and `tokens_out`, which add up the tokens of its replies.
+- `measures` holds numbers that the step measured, by name. The `model` step gives `tokens_in` and `tokens_out`, which add up the tokens of its replies. The `jev-set` step gives `tokens_in`, `tokens_out` and `cost_usd`, the price OpenRouter charged in US dollars.
+- `details` holds what a step logs beyond its outcome and measures. It is an object with one key, the step's name in snake case. Only `jev-set` gives it.
 - A step other than the model that gives no answer within 60 seconds fails.
 
-The hidden `--shadow <STEP>` option of `run` and `replay` adds a step in shadow mode, for a study that compares what a step would decide with the model's verdicts. Repeat it for more steps. The only step is `file-types`, the pre-filter by file type in [`review/file_types.rs`](../crates/fair-witness-core/src/review/file_types.rs). It would decide that a set does not contradict the DMP when each change creates or changes analysis code, notes, figures or folders, or is a rename that keeps the file type. A deletion never clears a set, since a deleted folder comes as one change without its files. `CLEARED_KINDS` there lists the extensions of each kind.
+The hidden `--shadow <STEP>` option of `run` and `replay` adds a step in shadow mode, for a study that compares what a step would decide with the model's verdicts. Repeat it for more steps. The steps are `file-types` and `jev-set`. `file-types` is the pre-filter by file type in [`review/file_types.rs`](../crates/fair-witness-core/src/review/file_types.rs). It would decide that a set does not contradict the DMP when each change creates or changes analysis code, notes, figures or folders, or is a rename that keeps the file type. A deletion never clears a set, since a deleted folder comes as one change without its files. `CLEARED_KINDS` there lists the extensions of each kind.
+
+The step `jev-set` in [`review/jev/set.rs`](../crates/fair-witness-core/src/review/jev/set.rs) asks TypeSafe's Jev decision model, through OpenRouter, whether the set contradicts the DMP. Jev gets the DMP without its contact, contributors and costs, one line per change in the words of the model's `list_changes`, and what the model's `read_file` gives for each changed file that the model may read. The question comes with criteria for yes and no, taken from the rules the model gets: data of a kind, format, size or sensitivity that the DMP does not describe contradicts it, and notes, scripts, drafts, figures and documentation do not. Jev answers with the probability of a contradiction. The step would clear the set when the probability of no contradiction is at least 0.9, and otherwise leave it to the model. It never finds a contradiction itself.
+
+A request to Jev holds at most 32,000 bytes, because a larger one runs in TypeSafe's long-context mode, which is slower and less accurate. The step adds the files in the order of the changes, and when the request would grow past that, it passes the set on without asking Jev. After an answer of 429, 502 or 529 it sends the request again, at most twice, unless the answer asks it to wait past 20 seconds from its first request. Any other error fails the step. The `details` of a `jev-set` event come also when the step fails or passes the set on:
+
+```
+{"event":"step","set":3,"step":"jev-set","shadow":true,"outcome":{"decided":{...}},"elapsed_ms":410,"measures":{"tokens_in":288,"tokens_out":3,"cost_usd":0.000012},"details":{"jev_set":{"threshold":0.9,"request_bytes":2154,"retries":0,"decision":{"id":"gen-dec-1","model":"typesafe/jev-1.14-20261014","provider":"TypeSafe","answers":{"contradicts":{"type":"noul","noul":0.03}}}}}}
+```
+
+- `threshold` is the probability of no contradiction from which the step clears a set.
+- `request_bytes` is the size of the request the step sent, or of the request at the point where it grew past 32,000 bytes.
+- `retries` counts the requests the step sent again.
+- `decision` is Jev's answer, when one came. `model` names the version of Jev that answered. `answers.contradicts` is `{"type":"noul","noul":p}`, where `p` is the probability of a contradiction, or `{"type":"refusal"}` when Jev refused, which passes the set on. An analysis can compute the outcome for another threshold from `p`.
+
+`jev-set` needs the hidden option `--jev-url <URL>`, or `FAIR_WITNESS_JEV_URL`, with the base URL of OpenRouter's System One API, such as `https://openrouter.ai/api/v1`, or of a proxy that adds the key. The hidden option `--jev-api-key`, or `FAIR_WITNESS_JEV_API_KEY`, gives the key, which goes only to `--jev-url`. Each request holds the project's files, so `--jev-url` must use HTTPS unless the server is on this machine.
+
+A set that is reviewed again runs its shadow steps again, so it can have more than one `step` event from a shadow step. The `verdict` goes with the `step` events after the set's last `reviewing` event.
 
 ## How a set ends
 

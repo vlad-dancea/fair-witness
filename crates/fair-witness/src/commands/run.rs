@@ -130,6 +130,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     }
     let saved = config.as_ref().and_then(|config| config.ai.as_ref());
     let ai = ai(saved, || Ok(project.credentials()?.ai), &args.ai)?;
+    let pre_filters = args.ai.pre_filters()?;
 
     // A folder that never ran `setup` gets neither a log nor a saved state, since `run` writes
     // nothing into it.
@@ -161,7 +162,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
         let reviewer = &checking.reviewing.settings.reviewer;
         session = session
             .reviewing(checking.reviewing.dmp.clone(), reviewer.clone())
-            .pre_filters(args.ai.pre_filters())
+            .pre_filters(pre_filters)
             .following(checking.dmp_source.clone())
             .trying_again_on(reviewer.choice_changed());
     }

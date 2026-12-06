@@ -1,5 +1,6 @@
 mod agent;
 mod file_types;
+mod jev;
 mod prompt;
 mod provider;
 mod reviewer;
@@ -15,11 +16,13 @@ use crate::model::ModelChoice;
 
 pub use agent::{ChoiceCheck, ModelReviewer, spoken};
 pub use file_types::{CLEARED_KINDS, FileTypes, Kind};
+pub use jev::{Answer, Decision, Jev, JevSet, JevSetDetails, Probability};
 pub use prompt::first_message;
 pub use provider::{Api, list_models};
 pub use reviewer::{Input, Refused, ReviewFuture, Reviewer};
 pub use step::{
-    MODEL_STEP, Measures, PreFilter, Step, StepFuture, StepOutcome, StepResult, StepRun,
+    MODEL_STEP, Measures, PreFilter, Step, StepDetails, StepFuture, StepOutcome, StepResult,
+    StepRun,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

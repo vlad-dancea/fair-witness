@@ -139,6 +139,13 @@ impl Tools {
         }
     }
 
+    /// What `read_file` gives the model for the changed file at `path`.
+    pub(super) fn read(&self, path: &Path) -> Result<String, String> {
+        // As the model writes it, since the walk reads a backslash as an escape.
+        let path = escape::path(path);
+        read_file(&path, self.find(&path)?.entry)
+    }
+
     /// What `path` leads to, if that is research data. Both the name, which the watcher and
     /// `list_dir` judge, and where a link in it leads must be.
     fn find(&self, path: &str) -> Result<Found, String> {
