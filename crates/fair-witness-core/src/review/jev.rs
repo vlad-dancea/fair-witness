@@ -39,7 +39,19 @@ pub struct Jev {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Question {
-    Noul { instructions: &'static str },
+    Noul {
+        instructions: &'static str,
+        criteria: Criteria,
+    },
+}
+
+/// When the answer to a yes or no question is yes, and when it is no.
+#[derive(Serialize)]
+struct Criteria {
+    #[serde(rename = "true")]
+    yes: &'static str,
+    #[serde(rename = "false")]
+    no: &'static str,
 }
 
 type Questions = BTreeMap<&'static str, Question>;
