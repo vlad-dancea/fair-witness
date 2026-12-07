@@ -75,8 +75,8 @@ enum Watching {
     #[allow(dead_code, reason = "held to keep the watches, read only by tests")]
     On(Debouncer<RecommendedWatcher, RecommendedCache>),
     /// The system stopped watching the project folder, but the debouncer still holds the events
-    /// from before. By `at`, two debounces after the error came, it has handed them on and the
-    /// doubts they raised are settled, and watching stops then for the reason given.
+    /// from before. It hands them on by `at`, two debounces after the error came. Watching stops
+    /// for the reason given once `at` has passed, the channel is empty and no doubt is pending.
     Stopping {
         #[allow(dead_code, reason = "held to hand on the events it holds")]
         debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
@@ -243,6 +243,8 @@ impl FolderWatcher {
             }
             if let Watching::Stopping { at, reason, .. } = &mut self.watching
                 && Instant::now() >= *at
+                && self.events.is_empty()
+                && self.known.next_doubt().is_none()
             {
                 self.watching = Watching::Stopped(mem::take(reason));
             }
@@ -276,7 +278,8 @@ impl FolderWatcher {
         };
         let until = self.known.next_doubt().map_or(until, |due| due.min(until));
         let until = match &self.watching {
-            Watching::Stopping { at, .. } => until.min(*at),
+            // Past `at`, only the channel and the doubts hold the stop back.
+            Watching::Stopping { at, .. } if *at > Instant::now() => until.min(*at),
             _ => until,
         };
         // `timeout_at` polls the channel first, so batches that waited there while the watcher
@@ -303,8 +306,9 @@ impl FolderWatcher {
             self.root.display()
         );
         // The debouncer hands an error on at its next tick, but an event only once it is a
-        // debounce old, and dropping the debouncer drops the events it holds. A second error
-        // keeps the first one's time.
+        // debounce old, and dropping the debouncer drops the events it holds. Watching stops
+        // later still if batches wait in the channel or a doubt they raised is pending. A second
+        // error keeps the first one's time.
         let placeholder = Watching::Stopped(String::new());
         self.watching = match mem::replace(&mut self.watching, placeholder) {
             Watching::On(debouncer) => Watching::Stopping {

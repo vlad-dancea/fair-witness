@@ -769,6 +769,86 @@ async fn hands_on_a_change_the_debouncer_holds_when_the_system_stops_watching() 
     assert!(matches!(next().await, Err(WatchError::Stopped(_))));
 }
 
+/// Gives back every change set up to the stop, and fails if watching does not stop.
+async fn until_stopped(watcher: &mut FolderWatcher) -> Vec<Change> {
+    let mut changes = Vec::new();
+    loop {
+        match tokio::time::timeout(FIRST_BATCH, watcher.next()).await {
+            Ok(Ok(batch)) => changes.extend(batch),
+            Ok(Err(WatchError::Stopped(_))) => return changes,
+            next => panic!("watching did not stop: {next:?}"),
+        }
+    }
+}
+
+/// A watcher on the Windows backend that has taken in an error saying the system stopped
+/// watching `root`, and the sender of the batches it reads.
+async fn stopping(root: &Path) -> (FolderWatcher, UnboundedSender<Delivery>) {
+    let mut watcher = watch(root);
+    watcher.backend = WatcherKind::ReadDirectoryChangesWatcher;
+    let (batches, events) = mpsc::unbounded_channel();
+    watcher.events = events;
+    let error = notify::Error::io(io::Error::from_raw_os_error(ERROR_NETNAME_DELETED))
+        .add_path(root.to_path_buf());
+    batches.send((Instant::now(), Err(vec![error]))).unwrap();
+    // Too short for the stop, which waits two debounces after the error.
+    let next = tokio::time::timeout(DEBOUNCE, watcher.next()).await;
+    assert!(next.is_err(), "{next:?}");
+    (watcher, batches)
+}
+
+#[tokio::test]
+async fn hands_on_a_batch_that_waited_in_the_channel_when_the_system_stops_watching() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (mut watcher, batches) = stopping(root).await;
+
+    // As when `run` was busy for longer than the stop waits, and the batch waited for it.
+    tokio::time::sleep(DEBOUNCE * 2).await;
+    write(root, "results.csv", "a");
+    let create = notify::Event::new(EventKind::Create(notify::event::CreateKind::File))
+        .add_path(root.join("results.csv"));
+    let batch = vec![DebouncedEvent::new(create, Instant::now())];
+    batches.send((Instant::now(), Ok(batch))).unwrap();
+
+    assert_eq!(
+        until_stopped(&mut watcher).await,
+        [Change::Created(PathBuf::from("results.csv"))]
+    );
+}
+
+#[tokio::test]
+async fn settles_a_rename_over_a_file_when_the_system_stops_watching() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    for name in ["draft.csv", "final.csv"] {
+        fs::write(root.join(name), name).unwrap();
+    }
+    let (mut watcher, batches) = stopping(root).await;
+
+    // Whether the rename replaced the file is settled only after the stop was first due.
+    fs::rename(root.join("draft.csv"), root.join("final.csv")).unwrap();
+    let rename = notify::Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+        .add_path(root.join("draft.csv"))
+        .add_path(root.join("final.csv"));
+    let batch = vec![DebouncedEvent::new(rename, Instant::now())];
+    batches.send((Instant::now(), Ok(batch))).unwrap();
+
+    let mut changes = until_stopped(&mut watcher).await;
+    changes.sort_by_key(|change| format!("{change:?}"));
+    let path = PathBuf::from;
+    assert_eq!(
+        changes,
+        [
+            Change::Changed(path("final.csv")),
+            Change::Renamed {
+                from: path("draft.csv"),
+                to: path("final.csv"),
+            },
+        ]
+    );
+}
+
 #[tokio::test]
 async fn names_a_folder_the_system_stops_watching_in_the_project_and_goes_on() {
     let root = tempfile::tempdir().unwrap();
