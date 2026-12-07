@@ -1,5 +1,6 @@
 //! `fair-witness record`, `record status` and `record stop` as a participant runs them.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -168,4 +169,69 @@ fn records_a_short_lived_file_and_an_ignored_path_on_every_system() {
     assert_eq!(lines[0]["record"], "start");
     assert_eq!(lines[0]["os"], std::env::consts::OS);
     assert_eq!(lines.last().unwrap()["reason"], "stopped");
+}
+
+/// How many files the burst writes, more than any system keeps events for at once.
+const BURST: usize = 5000;
+
+#[test]
+fn records_every_file_of_a_burst_or_a_gap() {
+    let root = tempfile::tempdir().unwrap();
+    let here = root.path().canonicalize().unwrap();
+    let events = here.join(".fair-witness/recording/events.jsonl");
+    let mut recorder = Run::record(&here);
+    recorder.stderr_until("Recording");
+    wait_for_path(&here, &events, "ready");
+
+    // Long names in one folder fill the buffer that Windows holds events in for a watch, 16 KB
+    // in notify 8, with about 50 of them.
+    let names: Vec<String> = (0..BURST)
+        .map(|i| format!("{i:05}-{}.csv", "x".repeat(150)))
+        .collect();
+    for name in &names {
+        fs::write(here.join(name), "1,2\n").unwrap();
+    }
+    fs::write(here.join("last"), "").unwrap();
+    // A watch that stopped never reports `last`, so the assertion below says what is missing.
+    let deadline = Instant::now() + PATIENCE;
+    while !fs::read_to_string(&events)
+        .unwrap()
+        .contains("\"path\":\"last\"")
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let (stop_code, _) = fair_witness(&here, &["record", "stop"]);
+
+    assert_eq!(stop_code, Some(0));
+    assert_eq!(recorder.exit_code(), Some(0));
+    let lines: Vec<Value> = fs::read_to_string(&events)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let recorded: HashSet<&str> = lines
+        .iter()
+        .filter_map(|line| line["path"].as_str())
+        .collect();
+    let missing: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !recorded.contains(name))
+        .collect();
+    let gaps: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["record"] == "gap")
+        .collect();
+    eprintln!(
+        "{} of {BURST} files missing, {} gaps: {gaps:?}",
+        missing.len(),
+        gaps.len()
+    );
+    assert!(
+        missing.is_empty() || !gaps.is_empty(),
+        "{} of {BURST} files are missing from the recording, which has no gap, such as {:?}",
+        missing.len(),
+        &missing[..missing.len().min(2)]
+    );
 }
