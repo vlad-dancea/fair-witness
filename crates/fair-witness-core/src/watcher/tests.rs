@@ -25,7 +25,9 @@ fn watch(root: &Path) -> FolderWatcher {
 fn running(watcher: &mut FolderWatcher) -> &mut Debouncer<RecommendedWatcher, RecommendedCache> {
     match &mut watcher.watching {
         Watching::On(debouncer) => debouncer,
-        Watching::Stopped(reason) => panic!("watching stopped: {reason}"),
+        Watching::Stopping { reason, .. } | Watching::Stopped(reason) => {
+            panic!("watching stopped: {reason}")
+        }
     }
 }
 
@@ -663,6 +665,139 @@ async fn names_a_folder_it_cannot_watch_again_after_dropped_events_and_goes_on()
             "could not watch {}, so changes in it go unseen: Permission denied (os error 13)",
             raw.display()
         )]
+    );
+    assert!(matches!(watcher.watching, Watching::On(_)));
+}
+
+const ERROR_NETNAME_DELETED: i32 = 64;
+
+fn with_results_csv_created_and_queued(root: &Path) -> (FolderWatcher, UnboundedSender<Delivery>) {
+    let mut watcher = watch(root);
+    let (batches, events) = mpsc::unbounded_channel();
+    watcher.events = events;
+    write(root, "results.csv", "a");
+    let create = notify::Event::new(EventKind::Create(notify::event::CreateKind::File))
+        .add_path(root.join("results.csv"));
+    let batch = vec![DebouncedEvent::new(create, Instant::now())];
+    batches.send((Instant::now(), Ok(batch))).unwrap();
+    (watcher, batches)
+}
+
+#[tokio::test]
+async fn says_why_it_stopped_when_the_project_folder_cannot_be_reached_any_more() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("share");
+    std::fs::create_dir(&root).unwrap();
+    let mut watcher = watch(&root);
+    watcher.backend = WatcherKind::ReadDirectoryChangesWatcher;
+    let (batches, events) = mpsc::unbounded_channel();
+    watcher.events = events;
+    write(&root, "results.csv", "a");
+
+    // The debouncer hands the error on first and the event it still holds after it.
+    let error = notify::Error::io(io::Error::from_raw_os_error(ERROR_NETNAME_DELETED))
+        .add_path(root.clone());
+    batches.send((Instant::now(), Err(vec![error]))).unwrap();
+    let create = notify::Event::new(EventKind::Create(notify::event::CreateKind::File))
+        .add_path(root.join("results.csv"));
+    let batch = vec![DebouncedEvent::new(create, Instant::now())];
+    batches.send((Instant::now(), Ok(batch))).unwrap();
+    // As a share that went away, the folder can no longer be found, and no event says so.
+    std::fs::remove_dir_all(&root).unwrap();
+
+    // The file can no longer be read either, so no set comes before the reason.
+    let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
+    assert!(matches!(next, Ok(Err(WatchError::Stopped(_)))), "{next:?}");
+}
+
+#[tokio::test]
+async fn stops_once_the_system_stops_watching_the_project_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (mut watcher, batches) = with_results_csv_created_and_queued(root);
+    watcher.backend = WatcherKind::ReadDirectoryChangesWatcher;
+
+    let failed = || io::Error::from_raw_os_error(ERROR_NETNAME_DELETED);
+    let error = notify::Error::io(failed()).add_path(root.to_path_buf());
+    batches.send((Instant::now(), Err(vec![error]))).unwrap();
+
+    let mut next = async || {
+        let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
+        next.expect("nothing in time")
+    };
+    assert_eq!(
+        next().await.unwrap(),
+        [Change::Created(PathBuf::from("results.csv"))]
+    );
+    let Err(WatchError::Stopped(reason)) = next().await else {
+        panic!("watching went on");
+    };
+    assert_eq!(
+        reason,
+        format!(
+            "the system stopped reporting file events in {}: {}; start `fair-witness run` again",
+            root.display(),
+            failed()
+        )
+    );
+}
+
+#[tokio::test]
+async fn hands_on_a_change_the_debouncer_holds_when_the_system_stops_watching() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let mut watcher = watch(root);
+    watcher.backend = WatcherKind::ReadDirectoryChangesWatcher;
+
+    // The debouncer holds the write's events for a debounce, and the error comes before then.
+    write(root, "results.csv", "a");
+    let failed = notify::Error::io(io::Error::from_raw_os_error(ERROR_NETNAME_DELETED))
+        .add_path(root.to_path_buf());
+    watcher
+        .sender
+        .send((Instant::now(), Err(vec![failed])))
+        .unwrap();
+
+    let mut next = async || {
+        let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
+        next.expect("nothing in time")
+    };
+    assert_eq!(
+        next().await.unwrap(),
+        [Change::Created(PathBuf::from("results.csv"))]
+    );
+    assert!(matches!(next().await, Err(WatchError::Stopped(_))));
+}
+
+#[tokio::test]
+async fn names_a_folder_the_system_stops_watching_in_the_project_and_goes_on() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let (mut watcher, batches) = with_results_csv_created_and_queued(root);
+
+    let raw = root.join("raw");
+    let failed = || io::Error::from_raw_os_error(ERROR_NETNAME_DELETED);
+    let error = notify::Error::io(failed()).add_path(raw.clone());
+    batches.send((Instant::now(), Err(vec![error]))).unwrap();
+
+    let mut next = async || {
+        let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
+        next.expect("nothing in time")
+    };
+    let Err(WatchError::Failed(errors)) = next().await else {
+        panic!("no error for the folder");
+    };
+    assert_eq!(
+        errors,
+        [format!(
+            "could not watch {}, so changes in it go unseen: {}",
+            raw.display(),
+            failed()
+        )]
+    );
+    assert_eq!(
+        next().await.unwrap(),
+        [Change::Created(PathBuf::from("results.csv"))]
     );
     assert!(matches!(watcher.watching, Watching::On(_)));
 }
