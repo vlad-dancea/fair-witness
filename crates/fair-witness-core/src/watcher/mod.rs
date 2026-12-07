@@ -28,7 +28,7 @@ use known::Known;
 pub use noise::NoiseRules;
 pub(crate) use noise::counts_as_marker;
 use os::{Delivery, RESTART, start, unwatched};
-pub(crate) use os::{explain, not_started};
+pub(crate) use os::{explain, not_started, stops_watching};
 use set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set};
 pub use summary::{Listed, summarize};
 
@@ -55,8 +55,7 @@ pub(crate) enum WatchError {
     Failed(Vec<String>),
     /// The project folder was moved or deleted, so nothing is watched any more.
     Gone,
-    /// The project folder could not be watched again after the system dropped events, for the
-    /// reason given, so nothing is watched any more. The changes found before come first.
+    /// Nothing is watched any more, for the reason given. The changes found before come first.
     Stopped(String),
 }
 
@@ -70,17 +69,30 @@ enum Wake {
     Due,
 }
 
-/// Whether the folder is watched. It stops for good when the watcher cannot be started again.
+/// Whether the folder is watched.
 enum Watching {
     /// Only tests read the debouncer, which is held so that dropping it stops the watches.
     #[allow(dead_code, reason = "held to keep the watches, read only by tests")]
     On(Debouncer<RecommendedWatcher, RecommendedCache>),
+    /// The system stopped watching the project folder, but the debouncer still holds the events
+    /// from before. It hands them on by `at`, two debounces after the error came, unless its
+    /// thread stalls. Watching stops for the reason given once `at` has passed, the channel is
+    /// empty and no doubt is pending. Files on a share that went away cannot be read, so their
+    /// changes may still go unseen.
+    Stopping {
+        #[allow(dead_code, reason = "held to hand on the events it holds")]
+        debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+        at: Instant,
+        reason: String,
+    },
     /// Why watching stopped, which `next` reports once it has handed on the set it holds.
     Stopped(String),
 }
 
 pub struct FolderWatcher {
     watching: Watching,
+    /// Which of notify's watchers watches the folder, which sets what an error means.
+    backend: WatcherKind,
     /// When `watching` had watched every folder.
     watched: Instant,
     last_handed_on: Instant,
@@ -114,6 +126,7 @@ impl FolderWatcher {
         let (known, first_look) = Known::scan(root, filter, debounce);
         Ok(Self {
             watching: Watching::On(debouncer),
+            backend: RecommendedWatcher::kind(),
             watched,
             last_handed_on: watched,
             events,
@@ -166,7 +179,7 @@ impl FolderWatcher {
         // which can overflow the queue by itself in a large project. Another watcher would do
         // the same, also while a file that is still written makes every walk find a change.
         let own = noticed <= self.watched + self.debounce;
-        if own || RecommendedWatcher::kind() != WatcherKind::Inotify {
+        if own || self.backend != WatcherKind::Inotify {
             return changes;
         }
         // inotify watches a folder only once its create comes, so a folder made while events
@@ -211,8 +224,12 @@ impl FolderWatcher {
     /// Whether the project folder was moved or deleted without an event saying so, as when a
     /// folder above it moved. It is no longer where the later events name it, or another one is.
     /// A folder that cannot be looked at, as when a folder above it is closed to the user for a
-    /// while, is still there.
+    /// while, is still there. Once the system stopped watching it, the reason is known, and a
+    /// share that went away is not taken for a deleted folder.
     fn root_replaced(&self) -> bool {
+        if matches!(self.watching, Watching::Stopping { .. }) {
+            return false;
+        }
         match file_id::get_file_id(&self.root) {
             Ok(id) => id != self.root_id,
             Err(e) => missing(&e),
@@ -226,6 +243,13 @@ impl FolderWatcher {
             if mem::take(&mut self.missed) {
                 return Err(WatchError::Failed(vec![MISSED.to_string()]));
             }
+            if let Watching::Stopping { at, reason, .. } = &mut self.watching
+                && Instant::now() >= *at
+                && self.events.is_empty()
+                && self.known.next_doubt().is_none()
+            {
+                self.watching = Watching::Stopped(mem::take(reason));
+            }
             if let Watching::Stopped(reason) = &self.watching {
                 return match self.held.take() {
                     Some(held) => Ok(held.changes),
@@ -237,10 +261,7 @@ impl FolderWatcher {
             // Each handler gives back what to report, or none to go on waiting.
             let report = match self.wake().await {
                 Wake::Delivery(sent, events) => self.on_delivery(sent, events),
-                Wake::Failed(errors) => {
-                    let errors = errors.into_iter().map(unwatched).collect();
-                    Some(Err(WatchError::Failed(errors)))
-                }
+                Wake::Failed(errors) => self.on_failed(errors),
                 Wake::Due => self.on_due(),
             };
             if let Some(report) = report {
@@ -258,6 +279,11 @@ impl FolderWatcher {
             None => Instant::now() + self.debounce,
         };
         let until = self.known.next_doubt().map_or(until, |due| due.min(until));
+        let until = match &self.watching {
+            // Past `at`, only the channel and the doubts hold the stop back.
+            Watching::Stopping { at, .. } if *at > Instant::now() => until.min(*at),
+            _ => until,
+        };
         // `timeout_at` polls the channel first, so batches that waited there while the watcher
         // handled others still go into sets by when their events happened.
         match tokio::time::timeout_at(until.into(), self.events.recv()).await {
@@ -266,6 +292,35 @@ impl FolderWatcher {
             Ok(None) => unreachable!("the watcher keeps a sender of its own"),
             Err(_) => Wake::Due,
         }
+    }
+
+    fn on_failed(&mut self, mut errors: Vec<notify::Error>) -> Option<Report> {
+        let Some(at) = errors
+            .iter()
+            .position(|error| stops_watching(self.backend, &self.root, error))
+        else {
+            let errors = errors.into_iter().map(unwatched).collect();
+            return Some(Err(WatchError::Failed(errors)));
+        };
+        let (_, cause) = explain(errors.swap_remove(at), RESTART);
+        let reason = format!(
+            "the system stopped reporting file events in {}: {cause}; start `{RESTART}` again",
+            self.root.display()
+        );
+        // The debouncer hands an error on at its next tick, but an event only once it is a
+        // debounce old, and dropping the debouncer drops the events it holds. Watching stops
+        // later still if batches wait in the channel or a doubt they raised is pending. A second
+        // error keeps the first one's time.
+        let placeholder = Watching::Stopped(String::new());
+        self.watching = match mem::replace(&mut self.watching, placeholder) {
+            Watching::On(debouncer) => Watching::Stopping {
+                debouncer,
+                at: Instant::now() + self.debounce * 2,
+                reason,
+            },
+            watching => watching,
+        };
+        None
     }
 
     fn on_due(&mut self) -> Option<Report> {

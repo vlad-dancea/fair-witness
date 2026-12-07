@@ -580,7 +580,8 @@ fn stops_with_an_error_once_the_system_stops_watching_the_project_folder() {
     let root = tempfile::tempdir().unwrap();
     let root = crate::canonicalize(root.path()).unwrap();
     let alive_every = Duration::from_millis(50);
-    let (session, stopper) = recorder(&root).alive_every(alive_every).open().unwrap();
+    let (mut session, stopper) = recorder(&root).alive_every(alive_every).open().unwrap();
+    session.backend = WatcherKind::ReadDirectoryChangesWatcher;
     let before = lines(&root).len();
     // As notify on Windows reports a failed read of its one watch, which it then drops.
     let failed = notify::Error::io(io::Error::from_raw_os_error(5)).add_path(root.clone());
