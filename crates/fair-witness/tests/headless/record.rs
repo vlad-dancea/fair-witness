@@ -251,4 +251,14 @@ fn records_every_file_of_a_burst_or_a_gap() {
         missing.len(),
         &missing[..missing.len().min(2)]
     );
+    // Windows holds the events in a buffer that `record` empties faster than this burst fills
+    // it. inotify and FSEvents can still drop events of a burst this fast.
+    if cfg!(windows) {
+        assert!(
+            missing.is_empty(),
+            "{} of {BURST} files are missing from the recording on Windows, with {} gaps",
+            missing.len(),
+            gaps.len()
+        );
+    }
 }
