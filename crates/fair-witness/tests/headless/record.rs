@@ -171,8 +171,10 @@ fn records_a_short_lived_file_and_an_ignored_path_on_every_system() {
     assert_eq!(lines.last().unwrap()["reason"], "stopped");
 }
 
-/// How many files the burst writes, more than any system keeps events for at once.
+/// How many files the burst writes and renames, more than any system keeps events for at once.
 const BURST: usize = 5000;
+/// Threads that write at once, so that events come faster than `record` takes them.
+const WRITERS: usize = 8;
 
 #[test]
 fn records_every_file_of_a_burst_or_a_gap() {
@@ -184,13 +186,25 @@ fn records_every_file_of_a_burst_or_a_gap() {
     wait_for_path(&here, &events, "ready");
 
     // Long names in one folder fill the buffer that Windows holds events in for a watch, 16 KB
-    // in notify 8, with about 50 of them.
+    // in notify 8, with about 40 of them. A rename is quick and makes two events.
     let names: Vec<String> = (0..BURST)
-        .map(|i| format!("{i:05}-{}.csv", "x".repeat(150)))
+        .map(|i| format!("{i:05}-{}", "x".repeat(200)))
         .collect();
-    for name in &names {
-        fs::write(here.join(name), "1,2\n").unwrap();
-    }
+    let started = Instant::now();
+    thread::scope(|scope| {
+        for share in names.chunks(BURST.div_ceil(WRITERS)) {
+            let here = &here;
+            scope.spawn(move || {
+                for name in share {
+                    fs::write(here.join(name), "1,2\n").unwrap();
+                }
+                for name in share {
+                    fs::rename(here.join(name), here.join(format!("{name}.csv"))).unwrap();
+                }
+            });
+        }
+    });
+    let took = started.elapsed();
     fs::write(here.join("last"), "").unwrap();
     // A watch that stopped never reports `last`, so the assertion below says what is missing.
     let deadline = Instant::now() + PATIENCE;
@@ -214,19 +228,22 @@ fn records_every_file_of_a_burst_or_a_gap() {
         .iter()
         .filter_map(|line| line["path"].as_str())
         .collect();
-    let missing: Vec<&str> = names
+    let missing: Vec<String> = names
         .iter()
-        .map(String::as_str)
-        .filter(|name| !recorded.contains(name))
+        .map(|name| format!("{name}.csv"))
+        .filter(|name| !recorded.contains(name.as_str()))
         .collect();
     let gaps: Vec<&Value> = lines
         .iter()
         .filter(|line| line["record"] == "gap")
         .collect();
     eprintln!(
-        "{} of {BURST} files missing, {} gaps: {gaps:?}",
+        "{BURST} files written and renamed in {took:?}, {} lines, {} files missing, {} gaps, the \
+         first {:?}",
+        lines.len(),
         missing.len(),
-        gaps.len()
+        gaps.len(),
+        gaps.first()
     );
     assert!(
         missing.is_empty() || !gaps.is_empty(),
