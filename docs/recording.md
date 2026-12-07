@@ -39,7 +39,7 @@ While `record` runs, the last line is at most a minute old, since `record` write
 
 Press `Ctrl+C` in the terminal that runs `record`. From any other terminal, run `fair-witness record stop` in the folder. `record stop` waits until the recorder has written its last line and exited, and then prints `Stopped the recording of <folder>.` A stop during a large burst first records the events that came before it. When that takes more than 30 seconds, `record stop` says that the recording still runs, and the recorder exits once it has caught up.
 
-If you started `record` at login, also remove the entry that starts it, or it starts again at the next login.
+If you started `record` at login, first turn off the entry that starts it, as [Start recording at login](#start-recording-at-login) shows for each system. Otherwise it starts again at the next login, and on Windows within a minute.
 
 ### Hand over the recording
 
@@ -97,20 +97,44 @@ On macOS, save this as `~/Library/LaunchAgents/org.fair-witness.record.plist`, w
 
 Then run `launchctl load ~/Library/LaunchAgents/org.fair-witness.record.plist`. To stop it for good, run `launchctl unload` with the same path and delete the file.
 
-On Windows, create a task that starts at logon in PowerShell:
+On Windows, create a task in PowerShell that starts `record` at logon without a window:
 
 ```powershell
-$action = New-ScheduledTaskAction -Execute "$env:USERPROFILE\.local\bin\fair-witness.exe" -Argument 'record --project C:\Users\ada\phd'
+$action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$env:USERPROFILE\.local\bin\fair-witness.exe`" record --project `"C:\Users\ada\phd`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)).Repetition
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'fair-witness record' -Action $action -Trigger $trigger -Settings $settings
 ```
 
-The task starts at your next logon. To start it now, run `Start-ScheduledTask -TaskName 'fair-witness record'`.
+The task starts `record` at your next logon. From then on, Windows starts the task every minute, and `-MultipleInstances IgnoreNew` skips the start while `record` still runs. So when `record` ends for any reason, it starts again within a minute. `Start-ScheduledTask -TaskName 'fair-witness record'` starts `record` now, but the starts every minute begin only at the next logon.
 
-By default, Windows does not start a task on battery power, stops it when the computer switches to battery and stops it after 72 hours. The settings turn these limits off and tell Windows to start the task again a minute after it fails.
+`conhost.exe --headless` runs `record` without a console window, so no window can be closed by mistake. Microsoft does not document `--headless`. It was tested on Windows 11 25H2. Without a window, `record` shows no messages, so check it with `fair-witness record status` in the folder. The quotes around the two paths keep a path with spaces, such as `OneDrive - TU Wien`, in one piece.
 
-To stop it for good, run `Unregister-ScheduledTask -TaskName 'fair-witness record'`.
+By default, Windows does not start a task on battery power, stops it when the computer switches to battery and stops it after 72 hours. The settings turn these limits off.
+
+To pause recording, disable the task first, or it starts `record` again within a minute. Then stop `record`:
+
+```powershell
+Disable-ScheduledTask -TaskName 'fair-witness record'
+fair-witness record stop --project "C:\Users\ada\phd"
+```
+
+To go on recording, turn the task back on and start it:
+
+```powershell
+Enable-ScheduledTask -TaskName 'fair-witness record'
+Start-ScheduledTask -TaskName 'fair-witness record'
+```
+
+As after the first `Start-ScheduledTask`, the starts every minute begin again only at the next logon.
+
+To stop recording for good, remove the task and then stop `record`, since removing the task does not stop a `record` that runs:
+
+```powershell
+Unregister-ScheduledTask -TaskName 'fair-witness record' -Confirm:$false
+fair-witness record stop --project "C:\Users\ada\phd"
+```
 
 ## Paths and privacy
 
@@ -268,7 +292,7 @@ macOS reports events through FSEvents, one stream for the whole folder.
 
 Windows reports events through `ReadDirectoryChangesW`, one watch for the whole folder.
 
-- A created or removed entry comes as `create` or `remove`, without saying whether it was a file or a folder. Use `entry` to tell, while the path still exists.
+- A created entry comes as `create_file` or `create_folder` when the path still exists as `record` receives the event, and as `create` when it is already gone. A removed entry comes as `remove`, without saying whether it was a file or a folder.
 - A change to the contents, the size, the times or the attributes comes as `modify`.
 - A rename comes as `rename_from` and then `rename_to`, without a `tracker`.
 - There is no `close_write` and no `found`.
