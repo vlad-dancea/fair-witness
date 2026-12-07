@@ -73,8 +73,8 @@ impl Held {
     /// the file open writes them, so a copy that is still running sends no events and would
     /// otherwise seem quiet. The watcher polls only every `POLLS_PER_DEBOUNCE`th of a debounce, and
     /// a write that bridged the pause can be hidden behind a later one by then, so that much later
-    /// still counts. Only files the watcher still knows count, so not those in a folder tagged as a
-    /// cache since, and only when `Seen::written_since` says they were written.
+    /// still counts. Only files the watcher still knows count, so not those in a folder marked as
+    /// noise since, and only when `Seen::written_since` says they were written.
     pub(super) fn note_writes(
         &mut self,
         root: &Path,

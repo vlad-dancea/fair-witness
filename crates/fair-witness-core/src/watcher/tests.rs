@@ -159,6 +159,34 @@ async fn stops_reporting_a_folder_once_it_is_tagged_as_a_cache() {
 }
 
 #[tokio::test]
+async fn stops_reporting_a_folder_once_it_holds_a_python_venv_config() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let mut watcher = watch(root);
+
+    write(root, "envs/analysis/bin/python", "x");
+    assert_eq!(
+        created(&drain(&mut watcher).await),
+        [
+            "envs",
+            "envs/analysis",
+            "envs/analysis/bin",
+            "envs/analysis/bin/python"
+        ]
+        .map(PathBuf::from),
+    );
+    write(root, "envs/analysis/pyvenv.cfg", "home = /usr/bin\n");
+    write(root, "envs/analysis/bin/python", "y");
+    write(root, "envs/analysis/lib/site.py", "y");
+    write(root, "results.csv", "x");
+
+    assert_eq!(
+        drain(&mut watcher).await,
+        [Change::Created(PathBuf::from("results.csv"))]
+    );
+}
+
+#[tokio::test]
 async fn reports_a_folder_whose_tag_is_removed_as_created() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();

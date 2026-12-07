@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use notify_debouncer_full::DebouncedEvent;
 use notify_debouncer_full::notify::event::RenameMode;
 
 use super::effect::{Effect, arrived_at};
-use super::noise::CACHE_TAG;
+use super::noise::is_marker;
 use super::set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set, take_under, written_at};
 use super::{Change, Filter, missing, walk};
 use crate::state::FolderState;
@@ -125,7 +125,7 @@ impl Known {
                     if !self.paths.contains(path) {
                         self.discover(path, changes);
                     } else if self.filter.skips(path, false) {
-                        // Its folder was tagged as a cache since, as in
+                        // Its folder was marked as noise since, as in
                         // `forget`.
                         self.paths.remove(path);
                     } else if path.is_file() {
@@ -158,8 +158,8 @@ impl Known {
     }
 
     fn forget(&mut self, path: &Path, changes: &mut Vec<Change>) {
-        // A folder can be tagged as a cache after the event, too late for the
-        // tag's own event to be in this batch.
+        // A folder can be marked as noise after the event, too late for the
+        // marker's own event to be in this batch.
         if !self.take_subtree(path).is_empty() && !self.filter.skips(path, false) {
             changes.push(Change::Deleted(path.to_path_buf()));
         }
@@ -274,7 +274,7 @@ impl Known {
             if !self.paths.contains(&path) {
                 continue;
             }
-            // Nothing is reported for a path in a folder tagged as a cache since, as in `forget`.
+            // Nothing is reported for a path in a folder marked as noise since, as in `forget`.
             let before = changes.len();
             if fs::symlink_metadata(&path).is_err_and(|e| missing(&e)) {
                 self.forget(&path, &mut changes);
@@ -298,20 +298,21 @@ impl Known {
     }
 
     pub(super) fn handle(&mut self, events: Vec<DebouncedEvent>) -> Vec<Change> {
-        // Opening a tag to read it is an event too, so only writes count, or
+        // Opening a marker to read it is an event too, so only writes count, or
         // every read would cause another.
-        let tagged: Vec<&Path> = events
+        let marked: Vec<&Path> = events
             .iter()
-            .filter(|event| Effect::of(&event.kind).writes_tag())
+            .filter(|event| Effect::of(&event.kind).writes_marker())
             .flat_map(|event| &event.paths)
-            .filter(|path| path.file_name() == Some(OsStr::new(CACHE_TAG)))
+            .filter(|path| path.file_name().is_some_and(is_marker))
             .filter_map(|path| path.parent())
             .collect();
-        // A tool can tag a folder after it wrote files there, so files in a folder
-        // can be known before the folder counts as a cache. Forgetting them before
+        // A tool can mark a folder after it wrote files there, as `python -m venv` makes
+        // `bin/` and `lib/` before `pyvenv.cfg`, so files in a folder can be known before
+        // the folder counts as noise. Forgetting them before
         // the events are applied sends every later event there through the
         // filter. Nothing is reported, because nothing was deleted.
-        for folder in &tagged {
+        for folder in &marked {
             if self.filter.skips(folder, true) {
                 self.take_subtree(folder);
             }
@@ -339,10 +340,10 @@ impl Known {
             }
             self.apply(event, &mut changes);
         }
-        // A folder whose tag is gone or lost its signature holds files that
+        // A folder whose marker is gone or no longer counts holds files that
         // were never reported, so they count as created, like the files of a
         // folder that appears.
-        for folder in &tagged {
+        for folder in &marked {
             if !self.filter.skips(folder, true) {
                 self.discover(folder, &mut changes);
             }
@@ -431,7 +432,7 @@ impl Known {
                     }
                     deleted = Some(path);
                 }
-                // In a folder tagged as a cache since, which `handle` forgets without a word.
+                // In a folder marked as noise since, which `handle` forgets without a word.
                 Ok(metadata) if self.filter.skips(path, metadata.is_dir()) => {}
                 // The walk could not look into a folder above it, which does not make it gone.
                 _ => kept.push(path.clone()),

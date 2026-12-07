@@ -31,7 +31,7 @@ pub(super) fn walk(root: &Path, project: &Folder, path: &str) -> Result<Found, S
         .into_iter()
         .map(|hop| (hop, true))
         .collect();
-    // The filter looks for cache tags by path, so it judges what the walk opens only while
+    // The filter looks for noise markers by path, so it judges what the walk opens only while
     // the project folder is still at its path.
     if !project.is_at(root) {
         return Err(format!(

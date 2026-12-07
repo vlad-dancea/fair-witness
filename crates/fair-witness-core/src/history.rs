@@ -168,8 +168,9 @@ impl History {
         }
         let changes = self.changes(commit)?;
         // What a commit deletes or moves away is judged while the folder still holds it. The
-        // filter reads a folder's `CACHEDIR.TAG` from the disk, and the checkout takes it away
-        // with the folder, which would make the files of a deleted cache look like research data.
+        // filter reads a folder's markers, such as `CACHEDIR.TAG` and `pyvenv.cfg`, from the disk,
+        // and the checkout takes them away with the folder, which would make the files of a
+        // deleted cache or venv look like research data.
         let leaves_skipped: Vec<bool> = changes
             .iter()
             .map(|change| match change {
