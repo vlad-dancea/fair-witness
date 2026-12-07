@@ -392,4 +392,21 @@ mod tests {
             ]
         );
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn records_paths_at_the_root_of_a_windows_share_without_a_separator_in_front() {
+        // What `canonicalize` gives for the share root `\\host.lan\Proj206`.
+        let root = crate::with_root_dir(PathBuf::from(r"\\?\UNC\host.lan\Proj206"));
+        let recorded = |path: &str| relative(&root, Path::new(path));
+        assert_eq!(
+            recorded(r"\\?\UNC\host.lan\Proj206\rec.txt").as_deref(),
+            Some("rec.txt")
+        );
+        assert_eq!(
+            recorded(r"\\?\UNC\host.lan\Proj206\data\rec.txt").as_deref(),
+            Some("data/rec.txt")
+        );
+        assert_eq!(relative(&root, &root).as_deref(), Some("."));
+    }
 }

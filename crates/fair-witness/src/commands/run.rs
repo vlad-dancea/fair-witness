@@ -7,6 +7,7 @@ use fair_witness_core::damap::Login;
 use fair_witness_core::dmp::{DamapDmp, Dmp, DmpSource, FileDmp};
 use fair_witness_core::project::{Config, NOT_SET_UP, Project};
 use fair_witness_core::session::{Record, Session};
+use fair_witness_core::shown;
 use fair_witness_core::state::StateKeeper;
 use fair_witness_core::watcher::DEBOUNCE;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -110,7 +111,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         ..
     } = start;
     let printed = headless::print(
-        &format!("Watching {}", project.root().display()),
+        &format!("Watching {}", shown(project.root()).display()),
         reviewing.as_ref().map(|reviewing| &reviewing.dmp),
         &status,
         records,
@@ -135,7 +136,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     // A folder that never ran `setup` gets neither a log nor a saved state, since `run` writes
     // nothing into it.
     let kept = config.is_some().then(|| keep(&project)).transpose()?;
-    tracing::info!("watching {}", project.root().display());
+    tracing::info!("watching {}", shown(project.root()).display());
 
     let dmp_given = args.dmp_file.is_some() || args.dmp.is_some();
     let checking = match (dmp_source(&args, config.as_ref()), &ai) {
@@ -179,14 +180,12 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
 pub(super) fn find_project(here: &Path, dir: Option<&Path>) -> Result<Project> {
     let dir = match dir {
         // Resolved, so that `..` leads where the shell would and not to the current project.
-        Some(dir) => here
-            .join(dir)
-            .canonicalize()
-            .with_context(|| format!("could not find {}", dir.display()))?,
+        Some(dir) => fair_witness_core::canonicalize(here.join(dir))
+            .with_context(|| format!("could not find {}", shown(dir).display()))?,
         None => here.to_path_buf(),
     };
     if !dir.is_dir() {
-        bail!("{} is not a folder", dir.display());
+        bail!("{} is not a folder", shown(&dir).display());
     }
     Ok(Project::find(&dir).unwrap_or_else(|| Project::new(dir)))
 }

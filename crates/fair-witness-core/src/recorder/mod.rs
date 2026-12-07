@@ -250,9 +250,8 @@ impl Recorder {
         // A request that came after the last recorder stopped is not for this one.
         remove_if_there(&stop_file)?;
         let root = &self.recording.root;
-        let root = root
-            .canonicalize()
-            .with_context(|| format!("could not find {}", root.display()))?;
+        let root = crate::canonicalize(root)
+            .with_context(|| format!("could not find {}", crate::shown(root).display()))?;
         let time = now();
         let writer = Writer::open(self.recording.events(), self.max_size, time)?;
 
@@ -314,7 +313,7 @@ impl Recorder {
             if Instant::now() >= deadline {
                 bail!(
                     "a recording of {} is already running; stop it with `fair-witness record stop`",
-                    self.recording.root.display()
+                    crate::shown(&self.recording.root).display()
                 );
             }
             thread::sleep(Duration::from_millis(10));
@@ -539,7 +538,7 @@ impl Session {
                 bail!(
                     "the system stopped reporting file events in {}: {cause}; start the \
                      recording again with `fair-witness record`",
-                    self.root.display()
+                    crate::shown(&self.root).display()
                 );
             }
             result => Arrival { result, ..arrival },

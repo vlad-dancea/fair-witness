@@ -6,6 +6,7 @@ use crossterm::event::{self as terminal, EventStream, KeyCode, KeyEvent, KeyModi
 use fair_witness_core::model::ModelChoice;
 use fair_witness_core::review::spoken;
 use fair_witness_core::session::{Event, Record};
+use fair_witness_core::shown;
 use futures::StreamExt;
 use jiff::tz::TimeZone;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -288,7 +289,7 @@ impl Screen {
         };
         let mut header_lines = vec![Line::from(vec![
             watching,
-            self.root.display().to_string().bold(),
+            shown(&self.root).display().to_string().bold(),
         ])];
         if let Some(dmp) = &self.dmp {
             header_lines.push(Line::from(dmp.status.clone()));

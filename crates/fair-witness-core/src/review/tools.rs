@@ -50,8 +50,7 @@ impl Tools {
     /// Tools that read only inside `root` and only what `filter` keeps, about the change set
     /// that `changes` lists.
     pub(super) fn new(root: &Path, filter: Filter, changes: Vec<String>) -> Result<Self> {
-        let root = root
-            .canonicalize()
+        let root = crate::canonicalize(root)
             .with_context(|| format!("could not resolve {}", root.display()))?;
         let folder =
             Folder::open(&root).with_context(|| format!("could not open {}", root.display()))?;
@@ -550,7 +549,7 @@ mod tests {
             read,
             Err("data/stream is not a regular file, such as a pipe or a device".to_string())
         );
-        let canonical = stream.canonicalize().unwrap();
+        let canonical = crate::canonicalize(&stream).unwrap();
         assert_eq!(made, Err(format!("could not open {}", canonical.display())));
     }
 
