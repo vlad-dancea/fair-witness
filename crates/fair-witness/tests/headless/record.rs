@@ -205,6 +205,7 @@ fn records_every_file_of_a_burst_or_a_gap() {
         }
     });
     let took = started.elapsed();
+    let written = Instant::now();
     fs::write(here.join("last"), "").unwrap();
     // A watch that stopped never reports `last`, so the assertion below says what is missing.
     let deadline = Instant::now() + PATIENCE;
@@ -215,6 +216,7 @@ fn records_every_file_of_a_burst_or_a_gap() {
     {
         thread::sleep(Duration::from_millis(50));
     }
+    let caught_up = written.elapsed();
     let (stop_code, _) = fair_witness(&here, &["record", "stop"]);
 
     assert_eq!(stop_code, Some(0));
@@ -238,8 +240,8 @@ fn records_every_file_of_a_burst_or_a_gap() {
         .filter(|line| line["record"] == "gap")
         .collect();
     eprintln!(
-        "{BURST} files written and renamed in {took:?}, {} lines, {} files missing, {} gaps, the \
-         first {:?}",
+        "{BURST} files written and renamed in {took:?}, recorded up to the last one \
+         {caught_up:?} later, {} lines, {} files missing, {} gaps, the first {:?}",
         lines.len(),
         missing.len(),
         gaps.len(),
