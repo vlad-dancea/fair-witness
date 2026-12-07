@@ -31,3 +31,6 @@ unicode-width = "0.2.2"
 fair-witness-core = { path = "../fair-witness-core", features = ["testing"] }
 insta = { version = "1.49.0", features = ["filters"] }
 tempfile = "3.27.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }

@@ -126,7 +126,8 @@ pub enum GapReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
-    /// Ctrl+C, SIGTERM or `fair-witness record stop`.
+    /// Ctrl+C, SIGTERM, `fair-witness record stop`, or on Windows a closed console window, a
+    /// sign-out or a shutdown.
     Stopped,
     /// The recording reached its size limit.
     SizeLimit,

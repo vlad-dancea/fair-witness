@@ -163,7 +163,7 @@ The other fields depend on `record`. Fields without a value are left out.
 | `event` | `event`, `path`, `entry`, `size`, `storage`, `tracker` | The system reported a file event, or `record` found a file in a new folder. [Events](#events) lists the fields |
 | `gap` | `reason`, `path`, `message` | Events may be missing. [Gaps](#gaps) lists the reasons |
 | `alive` | | `record` was running. It comes every minute |
-| `stop` | `reason` | `record` stopped: `stopped` after `Ctrl+C`, a termination signal or `record stop`, `size_limit` at the [size limit](#disk-use), `folder_gone` when the project folder was moved or deleted, or `failed` when the system stopped reporting events or `record` failed with an error, such as a full disk. After an error, `record` tries to write the `stop` line and then prints the error |
+| `stop` | `reason` | `record` stopped: `stopped` after `Ctrl+C`, a termination signal or `record stop`, and on Windows also when its console window closes, the user signs out or Windows shuts down or restarts, `size_limit` at the [size limit](#disk-use), `folder_gone` when the project folder was moved or deleted, or `failed` when the system stopped reporting events or `record` failed with an error, such as a full disk. After an error, `record` tries to write the `stop` line and then prints the error |
 
 A session without a `stop` line ended without warning, such as in a crash or a power cut. The last line of the session says when the recorder was last alive. A gap of more than a minute between two lines of one session means the computer was asleep, or the recorder was stopped by the system.
 
@@ -297,5 +297,6 @@ Windows reports events through `ReadDirectoryChangesW`, one watch for the whole 
 - A rename comes as `rename_from` and then `rename_to`, without a `tracker`.
 - There is no `close_write` and no `found`.
 - Windows holds the events of the folder in a buffer of 64 KB until `record` takes them. `record` takes them on a thread that does nothing else. On a GitHub Actions Windows runner, it recorded every one of 5000 files that eight threads wrote and renamed in about 5 seconds, some 20,000 events. A faster burst can still fill the buffer. Windows then drops every event in it, and `record` writes an `overflow` gap without a `path`.
+- When the console window of `record` closes, the user signs out or Windows shuts down or restarts, `record` writes a `stop` line with the reason `stopped`, as Linux and macOS do on the termination signal they send. Windows waits only a few seconds for it.
 - When Windows reports an error for the folder, it stops watching it. `record` then writes a `stop` line with the reason `failed`, prints the error and exits with code 1.
 - On an SMB share, Windows reports the changes made by every computer that uses the share.
