@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt};
+use notify_debouncer_full::{
+    Config, DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt,
+};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// The command that starts the live watcher again.
@@ -20,15 +22,15 @@ pub(super) fn start(
 ) -> notify::Result<Debouncer<RecommendedWatcher, RecommendedCache>> {
     // A link can lead to a share with more folders than the system lets a user watch, and what
     // changes there is not the project's, which `walk` and the model's tools also stay out of.
-    let config = notify::Config::default().with_follow_symlinks(false);
+    let config = Config::default()
+        .with_timeout(debounce)
+        .with_notify_config(notify::Config::default().with_follow_symlinks(false));
     let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, _>(
-        debounce,
-        None,
+        config,
         move |result| {
             let _ = sender.send((Instant::now(), result));
         },
         RecommendedCache::new(),
-        config,
     )?;
     debouncer.watch(root, RecursiveMode::Recursive)?;
     Ok(debouncer)

@@ -185,8 +185,8 @@ fn records_every_file_of_a_burst_or_a_gap() {
     recorder.stderr_until("Recording");
     wait_for_path(&here, &events, "ready");
 
-    // Long names in one folder fill the buffer that Windows holds events in for a watch, 16 KB
-    // in notify 8, with about 40 of them. A rename is quick and makes two events.
+    // Long names in one folder fill the buffer that Windows holds a watch's events in, 64 KB in
+    // notify 9, with about 150 of them. A rename is quick and makes two events.
     let names: Vec<String> = (0..BURST)
         .map(|i| format!("{i:05}-{}", "x".repeat(200)))
         .collect();

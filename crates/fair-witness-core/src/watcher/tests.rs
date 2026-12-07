@@ -596,43 +596,72 @@ async fn stops_once_it_cannot_watch_the_folder_again_after_dropped_events() {
     let mut watcher = watch(root);
     let (batches, events) = mpsc::unbounded_channel();
     watcher.events = events;
-    let raw = root.join("raw");
 
     // inotify cannot watch a folder the user cannot read.
-    fs::set_permissions(&raw, fs::Permissions::from_mode(0o000)).unwrap();
-    write(root, "notes.md", "a");
+    fs::set_permissions(root, fs::Permissions::from_mode(0o000)).unwrap();
     let dropped = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
     let later = watcher.watched + DEBOUNCE * 2;
     tokio::time::sleep_until(later.into()).await;
     let batch = vec![DebouncedEvent::new(dropped, later)];
     batches.send((Instant::now(), Ok(batch))).unwrap();
-    let mut reported = Vec::new();
-    for _ in 0..3 {
-        let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
-        reported.push(next.expect("nothing in time"));
-    }
-    fs::set_permissions(&raw, fs::Permissions::from_mode(0o755)).unwrap();
+    let next = tokio::time::timeout(FIRST_BATCH, watcher.next()).await;
+    fs::set_permissions(root, fs::Permissions::from_mode(0o755)).unwrap();
 
-    // What the look found still comes, with the warning before it.
-    let [
-        Err(WatchError::Failed(warning)),
-        Ok(set),
-        Err(WatchError::Stopped(error)),
-    ] = &reported[..]
-    else {
-        panic!("{reported:?}");
+    let Ok(Err(WatchError::Stopped(error))) = next else {
+        panic!("{next:?}");
     };
-    assert_eq!(warning, &[MISSED]);
-    assert_eq!(set, &[Change::Created(PathBuf::from("notes.md"))]);
     assert_eq!(
-        *error,
+        error,
         format!(
             "could not watch {} again after the system dropped events, so the project folder \
              is no longer watched: Permission denied (os error 13)",
-            raw.display()
+            root.display()
         )
     );
     assert!(matches!(watcher.watching, Watching::Stopped(_)));
+}
+
+// Only on inotify does the watcher start anew.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn names_a_folder_it_cannot_watch_again_after_dropped_events_and_goes_on() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    write(root, "raw/a.csv", "a");
+    let mut watcher = watch(root);
+    let raw = root.join("raw");
+
+    // inotify cannot watch a folder the user cannot read.
+    fs::set_permissions(&raw, fs::Permissions::from_mode(0o000)).unwrap();
+    write(root, "notes.md", "a");
+    let later = watcher.watched + DEBOUNCE * 2;
+    assert_eq!(
+        watcher.rescan(Instant::now(), later),
+        [Change::Created(PathBuf::from("notes.md"))]
+    );
+    let failed = tokio::time::timeout(FIRST_BATCH, async {
+        loop {
+            if let Err(error) = watcher.next().await {
+                return error;
+            }
+        }
+    })
+    .await;
+    fs::set_permissions(&raw, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let Ok(WatchError::Failed(errors)) = failed else {
+        panic!("{failed:?}");
+    };
+    assert_eq!(
+        errors,
+        [format!(
+            "could not watch {}, so changes in it go unseen: Permission denied (os error 13)",
+            raw.display()
+        )]
+    );
+    assert!(matches!(watcher.watching, Watching::On(_)));
 }
 
 #[tokio::test]
