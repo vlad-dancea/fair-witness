@@ -457,7 +457,7 @@ fn records_what_is_queued_before_it_stops() {
     use notify::event::{CreateKind, Event, EventKind};
 
     let parent = tempfile::tempdir().unwrap();
-    let root = parent.path().canonicalize().unwrap().join("project");
+    let root = crate::canonicalize(parent.path()).unwrap().join("project");
     fs::create_dir(&root).unwrap();
     let files: Vec<_> = (0..5).map(|n| format!("{n}.csv")).collect();
     for file in &files {
@@ -578,7 +578,7 @@ fn writes_a_failed_stop_line_when_recording_fails() {
 #[test]
 fn stops_with_an_error_once_the_system_stops_watching_the_project_folder() {
     let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
+    let root = crate::canonicalize(root.path()).unwrap();
     let alive_every = Duration::from_millis(50);
     let (mut session, stopper) = recorder(&root).alive_every(alive_every).open().unwrap();
     session.backend = WatcherKind::ReadDirectoryChangesWatcher;

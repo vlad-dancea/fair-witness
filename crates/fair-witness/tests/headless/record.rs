@@ -27,7 +27,7 @@ fn fair_witness(here: &Path, arguments: &[&str]) -> (Option<i32>, String) {
 #[cfg(target_os = "linux")] // The events of one write differ on each system.
 fn records_a_folder_that_was_never_set_up_until_record_stop() {
     let root = tempfile::tempdir().unwrap();
-    let here = root.path().canonicalize().unwrap();
+    let here = fair_witness_core::canonicalize(root.path()).unwrap();
     let events = here.join(".fair-witness/recording/events.jsonl");
     let mut recorder = Run::record(&here);
     let started = recorder.stderr_until("Recording");
@@ -115,7 +115,7 @@ fn wait_for_path(here: &Path, events: &Path, path: &str) {
 #[test]
 fn records_a_short_lived_file_and_an_ignored_path_on_every_system() {
     let root = tempfile::tempdir().unwrap();
-    let here = root.path().canonicalize().unwrap();
+    let here = fair_witness_core::canonicalize(root.path()).unwrap();
     fs::create_dir(here.join("node_modules")).unwrap();
     let events = here.join(".fair-witness/recording/events.jsonl");
     let mut recorder = Run::record(&here);
@@ -174,7 +174,7 @@ fn records_a_short_lived_file_and_an_ignored_path_on_every_system() {
 #[test]
 fn names_a_marker_made_before_it_starts_on_every_system() {
     let root = tempfile::tempdir().unwrap();
-    let here = root.path().canonicalize().unwrap();
+    let here = fair_witness_core::canonicalize(root.path()).unwrap();
     fs::create_dir_all(here.join("env/lib")).unwrap();
     fs::write(here.join("env/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
     let events = here.join(".fair-witness/recording/events.jsonl");
@@ -210,7 +210,7 @@ const WRITERS: usize = 8;
 #[test]
 fn records_every_file_of_a_burst_or_a_gap() {
     let root = tempfile::tempdir().unwrap();
-    let here = root.path().canonicalize().unwrap();
+    let here = fair_witness_core::canonicalize(root.path()).unwrap();
     let events = here.join(".fair-witness/recording/events.jsonl");
     let mut recorder = Run::record(&here);
     recorder.stderr_until("Recording");
@@ -313,7 +313,7 @@ mod windows {
     #[test]
     fn writes_its_stop_line_when_the_user_signs_out() {
         let root = tempfile::tempdir().unwrap();
-        let here = root.path().canonicalize().unwrap();
+        let here = fair_witness_core::canonicalize(root.path()).unwrap();
         let mut recorder = Run::record(&here);
         recorder.stderr_until("Recording");
 

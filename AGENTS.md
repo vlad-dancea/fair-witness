@@ -84,6 +84,7 @@ The rules below need judgment. The table at the end lists the rules that a check
 | An item is `pub` only when code outside its crate can reach it | `unreachable_pub` in `Cargo.toml` |
 | `fair-witness-core` calls no print macro | `print_stdout` and `print_stderr` denied in its `lib.rs` |
 | Only `commands/mod.rs` calls `std::env::current_dir` | `disallowed-methods` in `clippy.toml` |
+| Every canonical path comes from `fair_witness_core::canonicalize`, which gives a Windows share root a root directory | `disallowed-methods` in `clippy.toml` |
 | No code sends a token with `bearer_auth`, a form with `RequestBuilder::form` or a key with `AuthData::from_single`. `SecretUrl` and `Api` do it instead | `disallowed-methods` in `clippy.toml` |
 | `fair-witness-core` depends on no terminal crate | `mise run check:layers` |
 | The tests pass, and the snapshots match the screen | `mise run test`. insta never writes snapshots in CI |

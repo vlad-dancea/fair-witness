@@ -119,7 +119,7 @@ impl FolderWatcher {
         let (sender, events) = mpsc::unbounded_channel();
         let debounce = debounce.max(SHORTEST_DEBOUNCE);
         let root_id = file_id::get_file_id(root)
-            .with_context(|| format!("could not read {}", root.display()))?;
+            .with_context(|| format!("could not read {}", crate::shown(root).display()))?;
         let debouncer =
             start(root, debounce, sender.clone()).map_err(|e| not_started(e, root, RESTART))?;
         let watched = Instant::now();
@@ -305,7 +305,7 @@ impl FolderWatcher {
         let (_, cause) = explain(errors.swap_remove(at), RESTART);
         let reason = format!(
             "the system stopped reporting file events in {}: {cause}; start `{RESTART}` again",
-            self.root.display()
+            crate::shown(&self.root).display()
         );
         // The debouncer hands an error on at its next tick, but an event only once it is a
         // debounce old, and dropping the debouncer drops the events it holds. Watching stops

@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 anyhow = "1.0.104"
+# Shows a Windows path on a drive without `\\?\` where that names the same file.
+dunce = "1.0.5"
 genai = "0.7.0"
 ignore = "0.4.33"
 jiff = { version = "0.2.37", features = ["serde"] }

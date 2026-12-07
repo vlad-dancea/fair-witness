@@ -6,6 +6,7 @@ use fair_witness_core::project::Project;
 use fair_witness_core::recorder::{
     DEFAULT_MAX_SIZE_MB, Recorder, Recording, Running, Status, StopReason,
 };
+use fair_witness_core::shown;
 
 use super::Failure;
 use super::run::find_project;
@@ -55,7 +56,10 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         }
         Some(Action::Stop) => {
             if !recording.request_stop()? {
-                println!("No recording of {} is running.", project.root().display());
+                println!(
+                    "No recording of {} is running.",
+                    shown(project.root()).display()
+                );
                 return Ok(());
             }
             // The recorder looks for the request once a second and then writes its last line.
@@ -64,14 +68,17 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
                 if Instant::now() >= deadline {
                     return Err(anyhow!(
                         "the recording of {} was asked to stop but still runs after {} seconds",
-                        project.root().display(),
+                        shown(project.root()).display(),
                         STOP_PATIENCE.as_secs()
                     )
                     .into());
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            println!("Stopped the recording of {}.", project.root().display());
+            println!(
+                "Stopped the recording of {}.",
+                shown(project.root()).display()
+            );
             Ok(())
         }
         None => record(&project, recording, args.max_size).await,
@@ -88,8 +95,8 @@ async fn record(project: &Project, recording: Recording, max_size: u64) -> Resul
         .map_err(Failure::NotStarted)?;
     eprintln!(
         "Recording every file event in {} to {}. Stop with Ctrl+C or `fair-witness record stop`.",
-        project.root().display(),
-        events.display()
+        shown(project.root()).display(),
+        shown(&events).display()
     );
     let mut ended = tokio::task::spawn_blocking(move || ended.join());
     let joined = tokio::select! {
@@ -107,7 +114,7 @@ async fn record(project: &Project, recording: Recording, max_size: u64) -> Resul
         StopReason::SizeLimit => Err(recording.size_limit(max_size).into()),
         StopReason::FolderGone => Err(anyhow!(
             "{} was moved or deleted, so the recording stopped",
-            project.root().display()
+            shown(project.root()).display()
         )
         .into()),
         StopReason::Failed => Err(anyhow!(
@@ -119,7 +126,8 @@ async fn record(project: &Project, recording: Recording, max_size: u64) -> Resul
 }
 
 fn print_status(project: &Project, recording: &Recording, status: &Status) {
-    let root = project.root().display();
+    let root = shown(project.root());
+    let root = root.display();
     if status.running {
         println!("A recording of {root} is running.");
     } else {
@@ -127,13 +135,13 @@ fn print_status(project: &Project, recording: &Recording, status: &Status) {
     }
     let events = recording.events();
     let Some(size) = status.size else {
-        println!("Nothing is recorded in {} yet.", events.display());
+        println!("Nothing is recorded in {} yet.", shown(&events).display());
         return;
     };
     let megabytes = size as f64 / MB as f64;
     println!(
         "{} holds {size} bytes, {megabytes:.1} MB.",
-        events.display()
+        shown(&events).display()
     );
     if let Some(last) = &status.last {
         println!(

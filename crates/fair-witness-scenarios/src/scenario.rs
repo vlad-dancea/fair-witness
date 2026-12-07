@@ -164,8 +164,7 @@ fn path_continues(mut rest: &str) -> bool {
 /// The folders in each kind's folder of `root` that hold a scenario, edge cases first and then
 /// by name, as absolute paths, since the script runs in another folder.
 pub(crate) fn find(root: &Path) -> Result<Vec<(Kind, PathBuf)>> {
-    let root = root
-        .canonicalize()
+    let root = fair_witness_core::canonicalize(root)
         .with_context(|| format!("could not find {}", root.display()))?;
     let mut found = Vec::new();
     for kind in Kind::ALL {
