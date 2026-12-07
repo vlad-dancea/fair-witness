@@ -163,7 +163,7 @@ A session without a `stop` line ended without warning, such as in a crash or a p
 | `storage` | The kind of storage that holds the path, as [Storage](#storage) lists |
 | `tracker` | A number that the two sides of one rename share, on Linux only |
 
-`record` reads `entry` and `size` when it records the event, which is at once while the folder is quiet. During a burst, such as a large install, events wait in memory for their turn, so `record` can read `entry` and `size` well after `time`. In a test on a GitHub Actions Windows runner, `record` caught up less than half a second after a burst of 20,000 events in 3.6 seconds. A short-lived file can be gone by then, so a `create_file` with `entry` `gone` is normal.
+`record` reads `entry` and `size` when it records the event, which is at once while the folder is quiet. During a burst, such as a large install, events wait in memory for their turn, so `record` can read `entry` and `size` well after `time`. In a test on a GitHub Actions Windows runner, `record` caught up within a second after bursts of 20,000 events in 3.6 to 5.5 seconds. A short-lived file can be gone by then, so a `create_file` with `entry` `gone` is normal.
 
 | `event` | Meaning |
 |---|---|
