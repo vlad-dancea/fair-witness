@@ -13,7 +13,7 @@
    Recording every file event in /home/ada/phd to /home/ada/phd/.fair-witness/recording/events.jsonl. Stop with Ctrl+C or `fair-witness record stop`.
    ```
 
-   `record` prints this line once it watches every folder, which can take a few seconds in a folder with many subfolders.
+   `record` prints this line once it watches and has listed every folder, which can take a few seconds in a folder with many subfolders.
 
 3. Leave it running while you work.
 
@@ -126,7 +126,7 @@ Every line has these fields:
 
 | Field | Value |
 |---|---|
-| `record` | What the line is: `start`, `event`, `gap`, `alive` or `stop` |
+| `record` | What the line is: `start`, `marker`, `event`, `gap`, `alive` or `stop` |
 | `time` | When it happened, in UTC, as RFC 3339 with up to nine digits after the second, such as `2026-12-03T14:02:11.204518391Z`. Trailing zeros are left out |
 | `session` | The `time` of the session's `start` line, to the millisecond |
 
@@ -134,7 +134,8 @@ The other fields depend on `record`. Fields without a value are left out.
 
 | `record` | Fields | When it comes |
 |---|---|---|
-| `start` | `format`, `version`, `os`, `backend`, `storage` | `record` started. `format` is the version of this format, now `1`. `version` is the version of fair-witness. `os` is `linux`, `macos` or `windows`. `backend` is the system's file event interface: `inotify` on Linux, `fsevents` on macOS and `read_directory_changes` on Windows. `storage` describes the project folder's storage, as [Storage](#storage) lists |
+| `start` | `format`, `version`, `os`, `backend`, `storage` | `record` started. `format` is the version of this format, now `2`. `version` is the version of fair-witness. `os` is `linux`, `macos` or `windows`. `backend` is the system's file event interface: `inotify` on Linux, `fsevents` on macOS and `read_directory_changes` on Windows. `storage` describes the project folder's storage, as [Storage](#storage) lists |
+| `marker` | `path` | The file in `path` makes `run` skip its folder, and it was there when the session started. [Markers](#markers) explains |
 | `event` | `event`, `path`, `entry`, `size`, `storage`, `tracker` | The system reported a file event, or `record` found a file in a new folder. [Events](#events) lists the fields |
 | `gap` | `reason`, `path`, `message` | Events may be missing. [Gaps](#gaps) lists the reasons |
 | `alive` | | `record` was running. It comes every minute |
@@ -143,7 +144,8 @@ The other fields depend on `record`. Fields without a value are left out.
 A session without a `stop` line ended without warning, such as in a crash or a power cut. The last line of the session says when the recorder was last alive. A gap of more than a minute between two lines of one session means the computer was asleep, or the recorder was stopped by the system.
 
 ```
-{"time":"2026-12-03T09:00:00.120Z","session":"2026-12-03T09:00:00.120Z","record":"start","format":1,"version":"1.1.0","os":"linux","backend":"inotify","storage":{"kind":"local","filesystem":"ext4"}}
+{"time":"2026-12-03T09:00:00.120Z","session":"2026-12-03T09:00:00.120Z","record":"start","format":2,"version":"1.1.0","os":"linux","backend":"inotify","storage":{"kind":"local","filesystem":"ext4"}}
+{"time":"2026-12-03T09:00:00.164Z","session":"2026-12-03T09:00:00.120Z","record":"marker","path":"env/pyvenv.cfg"}
 {"time":"2026-12-03T09:00:04.318Z","session":"2026-12-03T09:00:00.120Z","record":"event","event":"create_file","path":"data/run-3.csv","entry":"file","size":0,"storage":"local"}
 {"time":"2026-12-03T09:00:04.319Z","session":"2026-12-03T09:00:00.120Z","record":"event","event":"write","path":"data/run-3.csv","entry":"file","size":4096,"storage":"local"}
 {"time":"2026-12-03T09:00:04.321Z","session":"2026-12-03T09:00:00.120Z","record":"event","event":"close_write","path":"data/run-3.csv","entry":"file","size":18211,"storage":"local"}
@@ -151,6 +153,17 @@ A session without a `stop` line ended without warning, such as in a crash or a p
 {"time":"2026-12-03T09:01:00.121Z","session":"2026-12-03T09:00:00.120Z","record":"alive"}
 {"time":"2026-12-03T09:01:12.540Z","session":"2026-12-03T09:00:00.120Z","record":"stop","reason":"stopped"}
 ```
+
+### Markers
+
+`run` skips every folder that holds a cache tag or a Python virtual environment's `pyvenv.cfg`, as [What is ignored](configuration.md#what-is-ignored) lists. A `marker` line names such a file that was there when the session started, so that an analysis of the recording can skip the same folders as `run`.
+
+- A file counts as it does for `run`. It is a regular file named `pyvenv.cfg`, or a regular file named `CACHEDIR.TAG` that starts with `Signature: 8a477f597d28d172789f06886806bc55`. A link or a folder with either name does not count.
+- As each session starts, `record` lists every folder in the project folder, without following links and without the `.fair-witness/` folders. It writes a `marker` line for each file that counts. The lines come after the `start` line and before the first `event` line of the session, on every system.
+- `path` is the file's path relative to the project folder, written as [Paths](scripting.md#paths) describes. The line names no other file in the folder.
+- A marker made during the session comes as `event` lines, like any other file. A marker removed during the session gets its `event` lines and no `marker` line.
+- `record` writes the lines whatever `.fair-witness/ignore` says. A `!` rule there can make `run` keep a folder with a marker, so judge the recording with the project's rules.
+- A folder that `record` cannot list gets an `unwatched` gap on every system, as [Gaps](#gaps) describes. Its markers and its events may be missing.
 
 ### Events
 
@@ -185,7 +198,7 @@ A session without a `stop` line ended without warning, such as in a crash or a p
 | `reason` | Meaning |
 |---|---|
 | `overflow` | The system dropped events because they came faster than `record` read them. Any change around `time` may be missing. On macOS, `path` names the folder whose events are missing |
-| `unwatched` | `record` could not watch the folder in `path`, so its events are missing from `time` on. `message` says why, such as the system's limit on watched folders. On Linux, `record` tries again for every folder created later. A folder that was removed before `record` could watch it gets no gap. Its `create_folder` and `remove_folder` lines show that it was there |
+| `unwatched` | `record` could not watch or list the folder in `path`, so its events may be missing from `time` on. `message` says why, such as the system's limit on watched folders. On Linux, `record` tries again for every folder created later. A folder that was removed before `record` could watch it gets no gap. Its `create_folder` and `remove_folder` lines show that it was there |
 | `error` | The system reported an error that names no folder. `message` says what it was |
 
 ### Storage

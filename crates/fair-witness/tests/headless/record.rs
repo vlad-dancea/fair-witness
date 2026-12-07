@@ -171,6 +171,37 @@ fn records_a_short_lived_file_and_an_ignored_path_on_every_system() {
     assert_eq!(lines.last().unwrap()["reason"], "stopped");
 }
 
+#[test]
+fn names_a_marker_made_before_it_starts_on_every_system() {
+    let root = tempfile::tempdir().unwrap();
+    let here = root.path().canonicalize().unwrap();
+    fs::create_dir_all(here.join("env/lib")).unwrap();
+    fs::write(here.join("env/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+    let events = here.join(".fair-witness/recording/events.jsonl");
+    let mut recorder = Run::record(&here);
+    recorder.stderr_until("Recording");
+    wait_for_path(&here, &events, "ready");
+    let (stop_code, _) = fair_witness(&here, &["record", "stop"]);
+
+    assert_eq!(stop_code, Some(0));
+    assert_eq!(recorder.exit_code(), Some(0));
+    let lines: Vec<Value> = fs::read_to_string(&events)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let before_events: Vec<String> = lines
+        .iter()
+        .take_while(|line| line["record"] != "event")
+        .map(|line| match line["path"].as_str() {
+            Some(path) => format!("{} {path}", line["record"].as_str().unwrap()),
+            None => line["record"].as_str().unwrap().to_string(),
+        })
+        .collect();
+    assert_eq!(before_events, ["start", "marker env/pyvenv.cfg"]);
+    assert_eq!(lines[0]["format"], 2);
+}
+
 /// How many files the burst writes and renames, more than any system keeps events for at once.
 const BURST: usize = 5000;
 /// Threads that write at once, so that events come faster than `record` takes them.

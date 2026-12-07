@@ -26,6 +26,7 @@ use effect::{Effect, arrived_at};
 pub(crate) use filter::Filter;
 use known::Known;
 pub use noise::NoiseRules;
+pub(crate) use noise::counts_as_marker;
 use os::{Delivery, RESTART, start, unwatched};
 pub(crate) use os::{explain, not_started};
 use set::{Batch, Held, POLLS_PER_DEBOUNCE, extend_set};

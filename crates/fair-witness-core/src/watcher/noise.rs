@@ -261,6 +261,12 @@ pub(super) fn is_marked(folder: &Path) -> bool {
         .any(|marker| (marker.counts)(&folder.join(marker.name)))
 }
 
+pub(crate) fn counts_as_marker(path: &Path) -> bool {
+    MARKERS
+        .iter()
+        .any(|marker| path.file_name() == Some(OsStr::new(marker.name)) && (marker.counts)(path))
+}
+
 /// Whether a file of this name can mark its folder.
 pub(super) fn is_marker(name: &OsStr) -> bool {
     MARKERS.iter().any(|marker| name == marker.name)
