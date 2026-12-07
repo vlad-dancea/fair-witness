@@ -21,10 +21,11 @@ The runner prints which scenarios passed and failed, with what went wrong. It ex
 
 The runner writes the events and results of every run to a new folder in `target/scenarios/`. See [Results](#results).
 
-Two options change how the scenarios run:
+Three options change how the scenarios run:
 
 - `--repeats <N>` runs each scenario N times, such as to catch a change set that splits only sometimes.
 - `--jobs <N>` sets how many scenarios run at once. The default is the number of CPUs, at most 8. Each scenario holds an inotify instance, and Linux allows a user 128 by default.
+- `--jev-url <URL>` also asks Jev in shadow mode whether each set contradicts the DMP, at OpenRouter's System One API or a proxy in front of it. Each request costs money, so the maintainer decides when a run asks Jev. The table of [pre-filters in shadow mode](#pre-filters-in-shadow-mode) counts the sets Jev would clear.
 
 ## Add a scenario
 
@@ -252,7 +253,7 @@ A set's last outcome is what counts, so a set that failed and then got a verdict
 
 ### Pre-filters in shadow mode
 
-Every run gets the hidden `--shadow=file-types` option of `fair-witness run`. So fair-witness also runs the pre-filter by file type on each set, and logs what it would decide without changing the review. After the other tables, with the fake model and with real ones, the runner prints a table with one row for each model, effort and pre-filter:
+Every run gets the hidden `--shadow=file-types` option of `fair-witness run`. So fair-witness also runs the pre-filter by file type on each set, and logs what it would decide without changing the review. With `--jev-url`, every run also gets `--shadow=jev-set`, which asks Jev about each set. After the other tables, with the fake model and with real ones, the runner prints a table with one row for each model, effort and pre-filter:
 
 | Column | Meaning |
 |---|---|
