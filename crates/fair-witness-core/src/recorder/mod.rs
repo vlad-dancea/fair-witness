@@ -19,14 +19,14 @@ use anyhow::{Context, Result, anyhow, bail};
 use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _, WatcherKind};
 
-use arrival::{Arrival, Writes, event_record, map, relative, stops_watching};
+use arrival::{Arrival, Writes, event_record, map, relative};
 pub use line::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
 use storage::Volumes;
 pub use storage::{Storage, StorageKind};
 
 use crate::now;
 use crate::project::{DIR_NAME, Project, RECORDING_DIR, append_private, write_gitignore};
-use crate::watcher::{counts_as_marker, explain, not_started};
+use crate::watcher::{counts_as_marker, explain, not_started, stops_watching};
 
 /// The command that starts the recorder again.
 const RESTART: &str = "fair-witness record";
@@ -285,6 +285,7 @@ impl Recorder {
         };
         let mut session = Session {
             root,
+            backend: kind,
             coverage,
             watcher,
             writer,
@@ -426,6 +427,8 @@ impl Writer {
 /// What one session of recording owns, on the recorder's thread.
 struct Session {
     root: PathBuf,
+    /// Which of notify's watchers `watcher` is, which sets what an error means.
+    backend: WatcherKind,
     coverage: Coverage,
     watcher: RecommendedWatcher,
     writer: Writer,
@@ -534,7 +537,7 @@ impl Session {
 
     fn record(&mut self, arrival: Arrival) -> Result<()> {
         let arrival = match arrival.result {
-            Err(error) if stops_watching(&self.root, &error) => {
+            Err(error) if stops_watching(self.backend, &self.root, &error) => {
                 let (_, cause) = explain(error, RESTART);
                 bail!(
                     "the system stopped reporting file events in {}: {cause}; start the \

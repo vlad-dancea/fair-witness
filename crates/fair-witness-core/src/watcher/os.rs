@@ -1,9 +1,10 @@
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
-use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::notify::{self, RecommendedWatcher, RecursiveMode, WatcherKind};
 use notify_debouncer_full::{
     Config, DebounceEventResult, Debouncer, RecommendedCache, new_debouncer_opt,
 };
@@ -92,5 +93,48 @@ pub(super) fn unwatched(error: notify::Error) -> String {
             folder.display()
         ),
         (None, cause) => cause,
+    }
+}
+
+/// Whether `error`, from a watcher of the `backend` kind, means that notify stopped watching the
+/// project folder at `root`, so that no event comes any more. notify on Windows names the folder
+/// of its one watch in each error from reading it and then drops the watch, except after a
+/// notification it could not read, which it follows with a rescan. The other backends go on
+/// watching after an error that names the project folder, such as inotify's when it cannot list
+/// the folder to watch the folders in it.
+pub(crate) fn stops_watching(backend: WatcherKind, root: &Path, error: &notify::Error) -> bool {
+    let unreadable = matches!(
+        &error.kind,
+        notify::ErrorKind::Io(e) if e.kind() == io::ErrorKind::InvalidData
+    );
+    backend == WatcherKind::ReadDirectoryChangesWatcher
+        && !unreadable
+        && error.paths.first().is_some_and(|folder| folder == root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stops_only_on_windows_for_an_error_that_names_the_project_folder() {
+        let windows = WatcherKind::ReadDirectoryChangesWatcher;
+        let root = Path::new("/project");
+        let failed = |kind| notify::Error::io(io::Error::from(kind));
+        let denied = || failed(io::ErrorKind::PermissionDenied).add_path(root.to_path_buf());
+
+        assert!(stops_watching(windows, root, &denied()));
+        let in_folder = failed(io::ErrorKind::PermissionDenied).add_path(root.join("private"));
+        assert!(!stops_watching(windows, root, &in_folder));
+        assert!(!stops_watching(
+            windows,
+            root,
+            &notify::Error::generic("the event queue broke")
+        ));
+        let unreadable = failed(io::ErrorKind::InvalidData).add_path(root.to_path_buf());
+        assert!(!stops_watching(windows, root, &unreadable));
+        // inotify keeps the watch on the project folder when it cannot list the folders in it.
+        assert!(!stops_watching(WatcherKind::Inotify, root, &denied()));
+        assert!(!stops_watching(WatcherKind::Fsevent, root, &denied()));
     }
 }
