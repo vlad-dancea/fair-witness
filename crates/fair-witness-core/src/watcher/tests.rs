@@ -2,8 +2,10 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use std::time::SystemTime;
 
+use notify_debouncer_full::notify::EventKind;
+#[cfg(target_os = "linux")]
+use notify_debouncer_full::notify::RecursiveMode;
 use notify_debouncer_full::notify::event::{ModifyKind, RenameMode};
-use notify_debouncer_full::notify::{EventKind, RecursiveMode};
 
 use super::fixtures::{CARGO_TAG, DEBOUNCE, write};
 use super::set::LONGEST_SET;
@@ -19,6 +21,7 @@ fn watch(root: &Path) -> FolderWatcher {
     FolderWatcher::new(root, DEBOUNCE).unwrap()
 }
 
+#[cfg(target_os = "linux")]
 fn running(watcher: &mut FolderWatcher) -> &mut Debouncer<RecommendedWatcher, RecommendedCache> {
     match &mut watcher.watching {
         Watching::On(debouncer) => debouncer,

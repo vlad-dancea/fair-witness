@@ -96,6 +96,7 @@ fn studied() -> Studied {
     let repo = &studied.repo;
     repo.write("blob.bin", [0, 159, 146, 150]);
     // Git lists a path by the bytes of its name, so `blob.bin` comes before `link`.
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix adds the link"))]
     let mut changes = vec![created("blob.bin")];
     #[cfg(unix)]
     {
