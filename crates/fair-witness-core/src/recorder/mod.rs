@@ -19,7 +19,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _, WatcherKind};
 
-use arrival::{Arrival, event_record, map, relative, stat};
+use arrival::{Arrival, event_record, map, relative, stat, stops_watching};
 pub use line::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
 use storage::Volumes;
 pub use storage::{Storage, StorageKind};
@@ -533,6 +533,17 @@ impl Session {
     }
 
     fn record(&mut self, arrival: Arrival) -> Result<()> {
+        let arrival = match arrival.result {
+            Err(error) if stops_watching(&self.root, &error) => {
+                let (_, cause) = explain(error, RESTART);
+                bail!(
+                    "the system stopped reporting file events in {}: {cause}; start the \
+                     recording again with `fair-witness record`",
+                    self.root.display()
+                );
+            }
+            result => Arrival { result, ..arrival },
+        };
         let time = arrival.time;
         for (record, walk) in map(&self.root, arrival, &mut self.volumes) {
             self.writer.write(time, record)?;

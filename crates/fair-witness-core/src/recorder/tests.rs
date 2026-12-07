@@ -505,6 +505,49 @@ fn writes_a_failed_stop_line_when_recording_fails() {
 }
 
 #[test]
+fn stops_with_an_error_once_the_system_stops_watching_the_project_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let alive_every = Duration::from_millis(50);
+    let (session, stopper) = recorder(&root).alive_every(alive_every).open().unwrap();
+    let before = lines(&root).len();
+    // As notify on Windows reports a failed read of its one watch, which it then drops.
+    let failed = notify::Error::io(io::Error::from_raw_os_error(5)).add_path(root.clone());
+    stopper
+        .0
+        .send(Message::Arrival(Arrival::now(Err(failed))))
+        .unwrap();
+    // A recorder that went on after the error would write `alive` lines until this stop.
+    let later = thread::spawn(move || {
+        thread::sleep(alive_every * 4);
+        stopper.stop();
+    });
+
+    let ended = session.run();
+    later.join().unwrap();
+
+    let after: Vec<Record> = lines(&root)
+        .split_off(before)
+        .into_iter()
+        .map(|line| line.record)
+        .collect();
+    assert_eq!(
+        after,
+        [Record::Stop {
+            reason: StopReason::Failed
+        }]
+    );
+    assert_eq!(
+        ended.unwrap_err().to_string(),
+        format!(
+            "the system stopped reporting file events in {}: Input/output error (os error 5); \
+             start the recording again with `fair-witness record`",
+            root.display()
+        )
+    );
+}
+
+#[test]
 fn starts_while_a_status_check_holds_the_lock_for_a_moment() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join(".fair-witness/recording");
