@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
@@ -144,9 +145,29 @@ const BUILT_IN: &[&str] = &[
     "core-dumps/",
 ];
 
-/// The file that marks a folder as a cache, as the Cache Directory Tagging
-/// Specification (https://bford.info/cachedir/) describes.
-pub(super) const CACHE_TAG: &str = "CACHEDIR.TAG";
+/// A file that makes the folder holding it noise, whatever the folder is called, unless a rule
+/// matches the folder.
+struct Marker {
+    name: &'static str,
+    /// Whether the file at this path counts. It must not block, so it opens only a regular file.
+    counts: fn(&Path) -> bool,
+}
+
+const MARKERS: &[Marker] = &[
+    // A cache, as the Cache Directory Tagging Specification
+    // (https://bford.info/cachedir/) describes.
+    Marker {
+        name: "CACHEDIR.TAG",
+        counts: is_cache_tag,
+    },
+    // A Python virtual environment, as PEP 405 describes. `python -m venv`, virtualenv and uv
+    // write it, and only a regular file counts, as for a cache tag.
+    Marker {
+        name: "pyvenv.cfg",
+        counts: is_regular_file,
+    },
+];
+
 /// A tag only counts when it starts with this, so that a file that happens to
 /// have the name does not hide a folder.
 const CACHE_TAG_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
@@ -174,7 +195,7 @@ impl NoiseRules {
     }
 
     /// The built-in rules, then the project's `.fair-witness/ignore`, which can add rules or
-    /// undo built-in ones with `!`, including the one for folders tagged as caches.
+    /// undo built-in ones with `!`, including the `MARKERS`.
     pub(crate) fn of_project(root: &Path) -> Result<Self> {
         let mut builder = GitignoreBuilder::new("");
         for rule in BUILT_IN {
@@ -198,18 +219,18 @@ impl NoiseRules {
     }
 
     /// Whether `relative`, a path relative to the project folder, is noise by its name.
-    /// Unlike the watcher, it does not look for cache tags, which are on the disk.
+    /// Unlike the watcher, it does not look for `MARKERS`, which are on the disk.
     pub fn is_noise(&self, relative: &Path, is_dir: bool) -> bool {
         self.is_noise_where(relative, is_dir, |_| false)
     }
 
-    /// Like `is_noise`, where a folder that no rule matches is also noise when `is_cache`
-    /// says it is one.
+    /// Like `is_noise`, where a folder that no rule matches is also noise when `is_marked`
+    /// says it is.
     pub(super) fn is_noise_where(
         &self,
         relative: &Path,
         is_dir: bool,
-        is_cache: impl Fn(&Path) -> bool,
+        is_marked: impl Fn(&Path) -> bool,
     ) -> bool {
         if relative.as_os_str().is_empty() {
             return false;
@@ -217,7 +238,7 @@ impl NoiseRules {
         let skips_folder = |folder: &Path| match self.rules.matched(folder, true) {
             Match::Ignore(_) => true,
             Match::Whitelist(_) => false,
-            Match::None => is_cache(folder),
+            Match::None => is_marked(folder),
         };
         // As in git, a file in an ignored folder stays ignored even if a rule
         // re-includes the file, which `matched_path_or_any_parents` allows.
@@ -232,13 +253,26 @@ impl NoiseRules {
     }
 }
 
-/// Whether `folder` holds a valid cache tag. It reads the disk on every call, because a tool
-/// can tag a folder after creating it.
-pub(super) fn is_cache(folder: &Path) -> bool {
-    let path = folder.join(CACHE_TAG);
-    // The specification allows only a regular file, not a link. Opening a
-    // named pipe would also wait for a writer and stop the watcher.
-    if !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+/// Whether `folder` holds one of the `MARKERS`. It reads the disk on every call, because a tool
+/// can mark a folder after creating it.
+pub(super) fn is_marked(folder: &Path) -> bool {
+    MARKERS
+        .iter()
+        .any(|marker| (marker.counts)(&folder.join(marker.name)))
+}
+
+/// Whether a file of this name can mark its folder.
+pub(super) fn is_marker(name: &OsStr) -> bool {
+    MARKERS.iter().any(|marker| name == marker.name)
+}
+
+/// A link does not count, and opening a named pipe would wait for a writer and stop the watcher.
+fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+}
+
+fn is_cache_tag(path: &Path) -> bool {
+    if !is_regular_file(path) {
         return false;
     }
     // In case a link or a pipe took its place since.
@@ -246,10 +280,10 @@ pub(super) fn is_cache(folder: &Path) -> bool {
     let tag = {
         use rustix::fs::{Mode, OFlags};
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        rustix::fs::open(&path, flags, Mode::empty()).map(File::from)
+        rustix::fs::open(path, flags, Mode::empty()).map(File::from)
     };
     #[cfg(not(unix))]
-    let tag = File::open(&path);
+    let tag = File::open(path);
     let Ok(tag) = tag else {
         return false;
     };
