@@ -21,6 +21,18 @@ run = "cargo clippy --all-targets --locked -- -D warnings"
 description = "Run the tests"
 run = "cargo test --locked"
 
+[tasks."test:record"]
+description = "Run the tests of `fair-witness record`, which CI also runs on macOS and Windows, and show what they print"
+run = [
+  "cargo test --locked -p fair-witness-core recorder::",
+  "cargo test --locked -p fair-witness --test headless record:: -- --show-output",
+]
+
+[tasks."check:autostart"]
+description = "In CI only: start `record` at login as docs/recording.md says, check that it records, then stop it and remove the entry"
+run = "scripts/check-autostart.sh"
+run_windows = "pwsh -NoProfile -File scripts/check-autostart.ps1"
+
 [tasks."check:docs"]
 description = "Check that the links and anchors in the documentation resolve and that docs/scripting.md names every event"
 run = "cargo test --locked -p fair-witness --test docs"

@@ -38,6 +38,10 @@ pub(crate) struct Results {
 pub(crate) enum Status {
     Running,
     /// A signal stopped the runner, so the runs that had not ended are missing.
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "only a signal on Unix stops the runner")
+    )]
     Interrupted,
     Finished,
 }

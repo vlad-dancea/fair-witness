@@ -106,6 +106,8 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName 'fair-witness record' -Action $action -Trigger $trigger -Settings $settings
 ```
 
+The task starts at your next logon. To start it now, run `Start-ScheduledTask -TaskName 'fair-witness record'`.
+
 By default, Windows does not start a task on battery power, stops it when the computer switches to battery and stops it after 72 hours. The settings turn these limits off and tell Windows to start the task again a minute after it fails.
 
 To stop it for good, run `Unregister-ScheduledTask -TaskName 'fair-witness record'`.
@@ -257,6 +259,6 @@ Windows reports events through `ReadDirectoryChangesW`, one watch for the whole 
 - A change to the contents, the size, the times or the attributes comes as `modify`.
 - A rename comes as `rename_from` and then `rename_to`, without a `tracker`.
 - There is no `close_write` and no `found`.
-- When too many events come at once, Windows drops them all and notify does not report it. **`record` cannot write a gap for these on Windows**, so a recording from Windows can miss events without a trace, most likely during large installs or copies.
-- When Windows reports an error for the folder, notify stops watching it without telling `record`, which then goes on writing `alive` lines.
+- Windows holds the events of the folder in a buffer of 64 KB until `record` takes them. When more come at once, such as during a large install or copy, Windows drops them all and `record` writes an `overflow` gap without a `path`.
+- When Windows reports an error for the folder, it stops watching it. `record` then writes a `stop` line with the reason `failed`, prints the error and exits with code 1.
 - On an SMB share, Windows reports the changes made by every computer that uses the share.

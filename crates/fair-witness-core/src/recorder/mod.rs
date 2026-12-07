@@ -19,7 +19,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _, WatcherKind};
 
-use arrival::{Arrival, event_record, map, relative, stat};
+use arrival::{Arrival, event_record, map, relative, stat, stops_watching};
 pub use line::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
 use storage::Volumes;
 pub use storage::{Storage, StorageKind};
@@ -196,8 +196,8 @@ enum Message {
 /// How the recorder watches every folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Coverage {
-    /// inotify watches one folder at a time, and a folder that cannot be watched would stop
-    /// notify's recursive walk, so the recorder walks the folders itself.
+    /// inotify watches one folder at a time, so the recorder walks the folders itself. It lists a
+    /// new folder once its watch is in place, and gives a folder it cannot watch a gap.
     PerFolder,
     /// One watch covers the whole tree.
     Recursive,
@@ -533,6 +533,17 @@ impl Session {
     }
 
     fn record(&mut self, arrival: Arrival) -> Result<()> {
+        let arrival = match arrival.result {
+            Err(error) if stops_watching(&self.root, &error) => {
+                let (_, cause) = explain(error, RESTART);
+                bail!(
+                    "the system stopped reporting file events in {}: {cause}; start the \
+                     recording again with `fair-witness record`",
+                    self.root.display()
+                );
+            }
+            result => Arrival { result, ..arrival },
+        };
         let time = arrival.time;
         for (record, walk) in map(&self.root, arrival, &mut self.volumes) {
             self.writer.write(time, record)?;

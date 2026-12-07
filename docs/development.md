@@ -7,6 +7,7 @@ mise install            # the pinned Rust toolchain, with clippy and rustfmt
 mise run dev -- setup   # run fair-witness from source
 mise run format         # format the sources
 mise run test           # run the tests
+mise run test:record    # run the tests of `record`, which CI also runs on macOS and Windows
 mise run scenarios      # run the scripted researcher sessions in scenarios/edge-cases/ and scenarios/realistic/
 mise run check          # everything CI checks: formatting, clippy, the core's dependencies, tests, documentation links, scenarios, release.yml matches dist
 ```

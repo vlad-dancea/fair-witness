@@ -101,11 +101,10 @@ impl Change {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn serializes_a_path_that_is_not_utf8_and_reads_it_back() {
         use std::ffi::OsStr;

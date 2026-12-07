@@ -96,6 +96,10 @@ fn reports_what_changed_while_it_was_stopped_once_and_tells_the_model() {
 
     // The first run has nothing to compare with, and reports nothing.
     let run = Run::start(root, &arguments);
+    #[cfg_attr(
+        not(unix),
+        expect(unused_variables, reason = "only Unix checks the file's mode")
+    )]
     let state = until_state_is_saved(root);
     assert_eq!(run.stop(), Some(0));
     #[cfg(unix)]

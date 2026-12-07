@@ -1,4 +1,5 @@
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::Timestamp;
@@ -203,6 +204,17 @@ pub(super) fn gap(root: &Path, error: notify::Error) -> Record {
     }
 }
 
+/// Whether `error` means that notify stopped watching the project folder at `root`, so that no
+/// event comes any more. notify on Windows names the folder of its one watch in each error from
+/// reading it and then drops the watch, except after a notification it could not read, which it
+/// follows with a rescan. inotify, with a watch on each folder, and FSEvents send no error that
+/// names the project folder.
+pub(super) fn stops_watching(root: &Path, error: &notify::Error) -> bool {
+    let unreadable =
+        matches!(&error.kind, ErrorKind::Io(e) if e.kind() == io::ErrorKind::InvalidData);
+    !unreadable && error.paths.first().is_some_and(|folder| folder == root)
+}
+
 /// `path` relative to `root` as the recording writes it, or `None` for a path outside `root`
 /// or in a `.fair-witness/` folder, which the recorder writes to itself.
 pub(super) fn relative(root: &Path, path: &Path) -> Option<String> {
@@ -289,6 +301,24 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn stops_only_for_an_error_that_names_the_project_folder() {
+        let root = Path::new("/project");
+        let failed = |kind| notify::Error::io(io::Error::from(kind));
+        let denied = failed(io::ErrorKind::PermissionDenied);
+
+        assert!(stops_watching(root, &denied.add_path(root.to_path_buf())));
+        let in_folder = failed(io::ErrorKind::PermissionDenied).add_path(root.join("private"));
+        assert!(!stops_watching(root, &in_folder));
+        assert!(!stops_watching(
+            root,
+            &notify::Error::generic("the event queue broke")
+        ));
+        // notify on Windows goes on watching after a notification it could not read.
+        let unreadable = failed(io::ErrorKind::InvalidData).add_path(root.to_path_buf());
+        assert!(!stops_watching(root, &unreadable));
     }
 
     #[test]

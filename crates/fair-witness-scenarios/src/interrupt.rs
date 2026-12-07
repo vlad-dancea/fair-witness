@@ -5,12 +5,13 @@
 //! The scripts that are running and the runs that ended without being saved sit under one lock,
 //! so that no code takes two locks in an order that could deadlock.
 
-use std::mem;
 use std::process::{Command, Stdio};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Result, bail};
 
+#[cfg(unix)]
+use std::mem;
 #[cfg(unix)]
 use std::sync::Arc;
 #[cfg(unix)]
@@ -27,6 +28,10 @@ use crate::output::{Output, Status};
 /// The process groups of the scripts that are running, until a signal stops them.
 enum Scripts {
     Running(Vec<u32>),
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "only a signal on Unix stops the scripts")
+    )]
     Stopping,
 }
 

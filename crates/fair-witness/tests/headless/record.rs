@@ -1,5 +1,6 @@
 //! `fair-witness record`, `record status` and `record stop` as a participant runs them.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -168,4 +169,86 @@ fn records_a_short_lived_file_and_an_ignored_path_on_every_system() {
     assert_eq!(lines[0]["record"], "start");
     assert_eq!(lines[0]["os"], std::env::consts::OS);
     assert_eq!(lines.last().unwrap()["reason"], "stopped");
+}
+
+/// How many files the burst writes and renames, more than any system keeps events for at once.
+const BURST: usize = 5000;
+/// Threads that write at once, so that events come faster than `record` takes them.
+const WRITERS: usize = 8;
+
+#[test]
+fn records_every_file_of_a_burst_or_a_gap() {
+    let root = tempfile::tempdir().unwrap();
+    let here = root.path().canonicalize().unwrap();
+    let events = here.join(".fair-witness/recording/events.jsonl");
+    let mut recorder = Run::record(&here);
+    recorder.stderr_until("Recording");
+    wait_for_path(&here, &events, "ready");
+
+    // Long names in one folder fill the buffer that Windows holds a watch's events in, 64 KB in
+    // notify 9, with about 150 of them. A rename is quick and makes two events.
+    let names: Vec<String> = (0..BURST)
+        .map(|i| format!("{i:05}-{}", "x".repeat(200)))
+        .collect();
+    let started = Instant::now();
+    thread::scope(|scope| {
+        for share in names.chunks(BURST.div_ceil(WRITERS)) {
+            let here = &here;
+            scope.spawn(move || {
+                for name in share {
+                    fs::write(here.join(name), "1,2\n").unwrap();
+                }
+                for name in share {
+                    fs::rename(here.join(name), here.join(format!("{name}.csv"))).unwrap();
+                }
+            });
+        }
+    });
+    let took = started.elapsed();
+    fs::write(here.join("last"), "").unwrap();
+    // A watch that stopped never reports `last`, so the assertion below says what is missing.
+    let deadline = Instant::now() + PATIENCE;
+    while !fs::read_to_string(&events)
+        .unwrap()
+        .contains("\"path\":\"last\"")
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let (stop_code, _) = fair_witness(&here, &["record", "stop"]);
+
+    assert_eq!(stop_code, Some(0));
+    assert_eq!(recorder.exit_code(), Some(0));
+    let lines: Vec<Value> = fs::read_to_string(&events)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let recorded: HashSet<&str> = lines
+        .iter()
+        .filter_map(|line| line["path"].as_str())
+        .collect();
+    let missing: Vec<String> = names
+        .iter()
+        .map(|name| format!("{name}.csv"))
+        .filter(|name| !recorded.contains(name.as_str()))
+        .collect();
+    let gaps: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["record"] == "gap")
+        .collect();
+    eprintln!(
+        "{BURST} files written and renamed in {took:?}, {} lines, {} files missing, {} gaps, the \
+         first {:?}",
+        lines.len(),
+        missing.len(),
+        gaps.len(),
+        gaps.first()
+    );
+    assert!(
+        missing.is_empty() || !gaps.is_empty(),
+        "{} of {BURST} files are missing from the recording, which has no gap, such as {:?}",
+        missing.len(),
+        &missing[..missing.len().min(2)]
+    );
 }
