@@ -19,7 +19,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _, WatcherKind};
 
-use arrival::{Arrival, event_record, map, relative, stat, stops_watching};
+use arrival::{Arrival, event_record, map, relative, stops_watching};
 pub use line::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
 use storage::Volumes;
 pub use storage::{Storage, StorageKind};
@@ -260,6 +260,8 @@ impl Recorder {
         let from_notify = sender.clone();
         let config = notify::Config::default().with_follow_symlinks(false);
         // notify calls this on its own thread, which must not call `watch` or it waits on itself.
+        // Windows drops the events that come while this thread is busy, so it only stamps the
+        // time.
         let watcher = RecommendedWatcher::new(
             move |result| {
                 let _ = from_notify.send(Message::Arrival(Arrival::now(result)));
@@ -613,14 +615,8 @@ impl Session {
                 if self.writer.full() {
                     return Ok(());
                 }
-                let record = event_record(
-                    &self.root,
-                    EventName::Found,
-                    &path,
-                    stat(&path),
-                    &mut self.volumes,
-                    None,
-                );
+                let record =
+                    event_record(&self.root, EventName::Found, &path, &mut self.volumes, None);
                 if let Some(record) = record {
                     self.writer.write(Timestamp::now(), record)?;
                 }

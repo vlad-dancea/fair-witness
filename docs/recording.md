@@ -2,7 +2,7 @@
 
 `fair-witness record` writes down every file event in a folder, one line of JSON per event, for later study. It is for studies of what researchers do in their folders, such as which files a DMP is about and which are noise. It needs no setup, no DAMAP login, no model and no network. It never reads a file's contents and never sends anything anywhere. You hand the recording over yourself.
 
-`record` is separate from `run`. `run` leaves out [what is ignored](configuration.md#what-is-ignored), waits for the folder to be quiet and merges the events into change sets. `record` keeps every event as the system reported it, with its time and the file's size at that moment. A file created and deleted within a second shows up too, if `record` already watched its folder. [What each system records](#what-each-system-records) lists the exceptions on each system.
+`record` is separate from `run`. `run` leaves out [what is ignored](configuration.md#what-is-ignored), waits for the folder to be quiet and merges the events into change sets. `record` keeps every event as the system reported it, with the time it arrived and the file's size when `record` recorded it. A file created and deleted within a second shows up too, if `record` already watched its folder. [What each system records](#what-each-system-records) lists the exceptions on each system.
 
 ## Record a folder
 
@@ -37,7 +37,7 @@ While `record` runs, the last line is at most a minute old, since `record` write
 
 ### Stop recording
 
-Press `Ctrl+C` in the terminal that runs `record`. From any other terminal, run `fair-witness record stop` in the folder. `record stop` waits until the recorder has written its last line and exited, and then prints `Stopped the recording of <folder>.`
+Press `Ctrl+C` in the terminal that runs `record`. From any other terminal, run `fair-witness record stop` in the folder. `record stop` waits until the recorder has written its last line and exited, and then prints `Stopped the recording of <folder>.` A stop during a large burst first records the events that came before it. When that takes more than 30 seconds, `record stop` says that the recording still runs, and the recorder exits once it has caught up.
 
 If you started `record` at login, also remove the entry that starts it, or it starts again at the next login.
 
@@ -158,12 +158,12 @@ A session without a `stop` line ended without warning, such as in a crash or a p
 |---|---|
 | `event` | What happened, as the table below lists |
 | `path` | The path relative to the project folder, written as [Paths](scripting.md#paths) describes, or `.` for the project folder itself |
-| `entry` | What `record` found at the path when the event arrived: `file`, `folder`, `link` for a symbolic link, `other`, `gone` when nothing was there any more, or `unreadable` when the system refused to say |
-| `size` | The file's size in bytes when the event arrived. Only a `file` has one |
+| `entry` | What `record` found at the path when it recorded the event: `file`, `folder`, `link` for a symbolic link, `other`, `gone` when nothing was there any more, or `unreadable` when the system refused to say |
+| `size` | The file's size in bytes when `record` recorded the event. Only a `file` has one |
 | `storage` | The kind of storage that holds the path, as [Storage](#storage) lists |
 | `tracker` | A number that the two sides of one rename share, on Linux only |
 
-`record` reads `entry` and `size` as soon as the system reports the event. A short-lived file can be gone by then, so a `create_file` with `entry` `gone` is normal.
+`record` reads `entry` and `size` when it records the event, which is at once while the folder is quiet. During a burst, such as a large install, events wait in memory for their turn, so `record` can read `entry` and `size` well after `time`. In a test on a GitHub Actions Windows runner, `record` caught up within a second after bursts of 20,000 events in 3.6 to 5.5 seconds. A short-lived file can be gone by then, so a `create_file` with `entry` `gone` is normal.
 
 | `event` | Meaning |
 |---|---|
@@ -259,6 +259,6 @@ Windows reports events through `ReadDirectoryChangesW`, one watch for the whole 
 - A change to the contents, the size, the times or the attributes comes as `modify`.
 - A rename comes as `rename_from` and then `rename_to`, without a `tracker`.
 - There is no `close_write` and no `found`.
-- Windows holds the events of the folder in a buffer of 64 KB until `record` takes them. When more come at once, such as during a large install or copy, Windows drops them all and `record` writes an `overflow` gap without a `path`.
+- Windows holds the events of the folder in a buffer of 64 KB until `record` takes them. `record` takes them on a thread that does nothing else. On a GitHub Actions Windows runner, it recorded every one of 5000 files that eight threads wrote and renamed in about 5 seconds, some 20,000 events. A faster burst can still fill the buffer. Windows then drops every event in it, and `record` writes an `overflow` gap without a `path`.
 - When Windows reports an error for the folder, it stops watching it. `record` then writes a `stop` line with the reason `failed`, prints the error and exits with code 1.
 - On an SMB share, Windows reports the changes made by every computer that uses the share.
