@@ -79,6 +79,7 @@ explanation = "The DMP keeps the soil measurements as CSV, and now they are an E
 A realistic scenario runs unchanged with the fake model and with a real model. The fake model reads its answer from `scenario.toml`. A real model sees only the DMP, the list of changes and what it reads with `list_changes`, `list_dir` and `read_file`. It never sees the `description` or the `explanation`. So:
 
 - The expected verdict must follow from what a real model sees. The files must hold what a careful reviewer would read to decide, such as the names in a clinic export.
+- Judge each set only by what `dmp.json` states. A value that states nothing, such as a `byte_size` of -1, rules nothing out. What a tool such as DAMAP means by a value but does not write into the plan counts for nothing.
 - A model reads the folder as it is during the review, which can take a minute, not as it was when the set ended. The script may change files while a set is reviewed. Then the expected verdict must hold for what the model finds, such as the contents of an archive extracted next to it.
 - If a careful reviewer could cite more than one field of the DMP, list each of them in `dmp_field`. Then a model that makes a reasonable choice does not count as wrong.
 - Give each contradiction a `kind`, such as `personal-data` or `license`. The runner refuses a realistic scenario with a contradiction that has none, so an analysis can count verdicts by kind.
@@ -126,7 +127,7 @@ realistic/clinic-export-with-patient-names/
   files/          the files the project folder starts with, if any
 ```
 
-The runner finds a scenario by its `scenario.toml` and needs `dmp.json` and `script.sh` beside it. It copies `files/` into a new folder in the system's temp folder and starts `fair-witness run --headless` on that folder with `dmp.json`. Then it runs `script.sh` there with bash. The folder never ran `setup`, so fair-witness keeps no log and no saved state in it. A scenario sees only the sets that its script makes.
+The runner finds a scenario by its `scenario.toml` and needs `dmp.json` and `script.sh` beside it. `dmp.json` must follow the RDA DMP Common Standard 1.2. The runner checks it against the standard's JSON schema, including formats such as dates with a time zone, and refuses a scenario whose plan does not follow it. The plan is the only thing a scenario is judged by, so it may use any field of the standard, also one that DAMAP does not export, such as `security_and_privacy` or `rights`. It copies `files/` into a new folder in the system's temp folder and starts `fair-witness run --headless` on that folder with `dmp.json`. Then it runs `script.sh` there with bash. The folder never ran `setup`, so fair-witness keeps no log and no saved state in it. A scenario sees only the sets that its script makes.
 
 ### scenario.toml
 

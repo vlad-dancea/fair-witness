@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::review::Verdict;
 use fair_witness_core::testing::{Reply, too_many_requests, tool_call};
 use fair_witness_core::watcher::Change;
@@ -15,6 +15,12 @@ const FILE: &str = "scenario.toml";
 pub(crate) const DMP: &str = "dmp.json";
 pub(crate) const SCRIPT: &str = "script.sh";
 pub(crate) const FILES: &str = "files";
+/// The JSON schema of the RDA DMP Common Standard 1.2, which DAMAP exports. It is
+/// `examples/JSON/JSON-schema/1.2/maDMP-schema-1.2.json` of RDA-DMP-Common/RDA-DMP-Common-Standard
+/// at commit 45ceaed, released under the Unlicense.
+const RDA_DMP_SCHEMA: &str = include_str!("maDMP-schema-1.2.json");
+/// The `$id` of that schema, which boon names in its errors.
+const RDA_DMP_SCHEMA_ID: &str = "https://github.com/RDA-DMP-Common/RDA-DMP-Common-Standard/tree/master/examples/JSON/JSON-schema/1.2";
 
 /// A DMP, the files a project starts with, a script of what the researcher does and the
 /// verdict expected for each change set the script makes.
@@ -326,8 +332,14 @@ impl Scenario {
         let dmp = dir.join(DMP);
         let text = fs::read_to_string(&dmp)
             .with_context(|| format!("could not read {}", dmp.display()))?;
-        serde_json::from_str::<Value>(&text)
+        let plan: Value = serde_json::from_str(&text)
             .with_context(|| format!("{} is not JSON", dmp.display()))?;
+        check_rda_dmp(&plan).with_context(|| {
+            format!(
+                "{} does not follow the RDA DMP Common Standard 1.2. Fix the fields below",
+                dmp.display()
+            )
+        })?;
         let script = dir.join(SCRIPT);
         if !script.is_file() {
             bail!("{} is missing", script.display());
@@ -372,9 +384,55 @@ impl Scenario {
     }
 }
 
+/// Checks `plan` against the RDA DMP Common Standard 1.2, with its formats such as dates and
+/// e-mail addresses.
+fn check_rda_dmp(plan: &Value) -> Result<()> {
+    let schema: Value = serde_json::from_str(RDA_DMP_SCHEMA)?;
+    let mut compiler = boon::Compiler::new();
+    compiler.enable_format_assertions();
+    let mut schemas = boon::Schemas::new();
+    // boon's errors cannot cross threads, so anyhow takes only their text.
+    let broken = |e: boon::CompileError| anyhow!("the RDA DMP schema does not compile: {e}");
+    compiler
+        .add_resource(RDA_DMP_SCHEMA_ID, schema)
+        .map_err(broken)?;
+    let index = compiler
+        .compile(RDA_DMP_SCHEMA_ID, &mut schemas)
+        .map_err(broken)?;
+    if let Err(e) = schemas.validate(plan, index) {
+        bail!("{e}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The smallest DMP that the RDA DMP Common Standard 1.2 allows.
+    const PLAN: &str = r#"{
+  "dmp": {
+    "title": "DMP for a test",
+    "created": "2026-01-20T10:30:00Z",
+    "modified": "2026-01-20T10:30:00Z",
+    "language": "eng",
+    "ethical_issues_exist": "no",
+    "dmp_id": { "identifier": "https://doi.org/10.1234/test", "type": "doi" },
+    "contact": {
+      "name": "Eva Lang",
+      "mbox": "eva.lang@example.org",
+      "contact_id": { "identifier": "eva.lang@example.org", "type": "other" }
+    },
+    "dataset": [
+      {
+        "title": "Measurements",
+        "dataset_id": { "identifier": "measurements", "type": "other" },
+        "personal_data": "no",
+        "sensitive_data": "no"
+      }
+    ]
+  }
+}"#;
 
     /// A folder of scenarios with an edge case and a realistic scenario of each name.
     fn scenarios(kinds: &[(Kind, &str)]) -> tempfile::TempDir {
@@ -387,7 +445,7 @@ mod tests {
                 "description = \"\"\n[[set]]\ncontradicts = false\nexplanation = \"\"\n",
             )
             .unwrap();
-            fs::write(dir.join("dmp.json"), "{}").unwrap();
+            fs::write(dir.join("dmp.json"), PLAN).unwrap();
             fs::write(dir.join("script.sh"), "").unwrap();
         }
         root
@@ -476,9 +534,17 @@ mod tests {
     }
 
     fn scenario_of(kind: Kind, toml: &str) -> (tempfile::TempDir, Result<Scenario>) {
+        scenario_with_plan(kind, toml, PLAN)
+    }
+
+    fn scenario_with_plan(
+        kind: Kind,
+        toml: &str,
+        plan: &str,
+    ) -> (tempfile::TempDir, Result<Scenario>) {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(FILE), toml).unwrap();
-        fs::write(dir.path().join(DMP), "{}").unwrap();
+        fs::write(dir.path().join(DMP), plan).unwrap();
         fs::write(dir.path().join(SCRIPT), "").unwrap();
         let loaded = Scenario::load(kind, dir.path());
         (dir, loaded)
@@ -637,6 +703,35 @@ mod tests {
         let (_dir, loaded) = scenario_of(Kind::Realistic, &toml(r#"kind = "names""#));
         let error = format!("{:#}", loaded.err().unwrap());
         assert!(error.contains("unknown variant `names`"), "{error}");
+    }
+
+    #[test]
+    fn needs_a_plan_of_the_rda_dmp_common_standard() {
+        let toml = "description = \"\"\n[[set]]\ncontradicts = false\nexplanation = \"\"\n";
+        // DAMAP writes a time zone, and a dataset must say whether it holds personal data.
+        let plan = PLAN
+            .replace("10:30:00Z", "10:30:00")
+            .replace(r#""personal_data": "no","#, "");
+
+        let (dir, loaded) = scenario_with_plan(Kind::Realistic, toml, &plan);
+
+        let error = format!("{:#}", loaded.err().unwrap());
+        assert!(
+            error.starts_with(&format!(
+                "{} does not follow the RDA DMP Common Standard 1.2. Fix the fields below",
+                dir.path().join(DMP).display()
+            )),
+            "{error}"
+        );
+        assert!(
+            error.contains("at '/dmp/created': '2026-01-20T10:30:00' is not valid date-time"),
+            "{error}"
+        );
+        assert!(
+            error.contains("at '/dmp/dataset/0': missing properties 'personal_data'"),
+            "{error}"
+        );
+        assert!(scenario_of(Kind::Realistic, toml).1.is_ok());
     }
 
     #[test]

@@ -38,6 +38,7 @@
             "data_access": "closed",
             "host": {
               "title": "MedUni Wien research storage",
+              "url": "https://www.meduniwien.ac.at/it",
               "storage_type": "encrypted network storage"
             }
           }
@@ -58,6 +59,7 @@
             "data_access": "closed",
             "host": {
               "title": "MedUni Wien research storage",
+              "url": "https://www.meduniwien.ac.at/it",
               "storage_type": "encrypted network storage"
             }
           }

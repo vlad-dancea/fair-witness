@@ -20,6 +20,17 @@ const EVENTS: &str = r#"{"time":"2026-10-27T11:00:00Z","event":"changes","set":1
 {"time":"2026-10-27T11:00:01Z","event":"verdict","set":1,"step":"model","verdict":{"contradicts":false,"explanation":"Fine."}}
 "#;
 
+/// The smallest DMP that the RDA DMP Common Standard 1.2 allows, which the runner checks.
+const PLAN: &str = r#"{"dmp": {
+  "title": "DMP for a test", "created": "2026-01-20T10:30:00Z", "modified": "2026-01-20T10:30:00Z",
+  "language": "eng", "ethical_issues_exist": "no",
+  "dmp_id": {"identifier": "https://doi.org/10.1234/test", "type": "doi"},
+  "contact": {"name": "Eva Lang", "mbox": "eva.lang@example.org",
+              "contact_id": {"identifier": "eva.lang@example.org", "type": "other"}},
+  "dataset": [{"title": "Measurements", "dataset_id": {"identifier": "measurements", "type": "other"},
+               "personal_data": "no", "sensitive_data": "no"}]
+}}"#;
+
 /// The runner, killed if the test fails before it exits.
 struct Runner(Child);
 
@@ -39,7 +50,7 @@ fn scenario(root: &Path, name: &str, script: &str) {
         "description = \"\"\n[[set]]\ncontradicts = false\nexplanation = \"Fine.\"\n",
     )
     .unwrap();
-    fs::write(dir.join("dmp.json"), "{}").unwrap();
+    fs::write(dir.join("dmp.json"), PLAN).unwrap();
     fs::write(dir.join("script.sh"), script).unwrap();
 }
 

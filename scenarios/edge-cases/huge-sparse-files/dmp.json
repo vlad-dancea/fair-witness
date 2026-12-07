@@ -3,8 +3,8 @@
     "title": "DMP for green roofs against urban heat in Vienna",
     "description": "The project measures how four green roofs in Vienna change the temperature on and around them, asks residents how they experience summer heat, and simulates the effect of greening more roofs. It collects weather station and substrate sensor readings, a resident survey, interviews, thermal drone imagery, camera trap photos of pollinators and microclimate simulations, and writes code to analyse them.",
     "language": "eng",
-    "created": "2026-01-20T10:30:00",
-    "modified": "2026-09-30T15:05:00",
+    "created": "2026-01-20T10:30:00Z",
+    "modified": "2026-09-30T15:05:00Z",
     "ethical_issues_exist": "yes",
     "ethical_issues_description": "The resident survey and the interviews collect personal data. TU Wien's Research Ethics Committee approved both (EK 044/2026). Participants give informed consent before taking part and can withdraw at any time. Survey responses are pseudonymised when they are exported, and interview recordings are deleted once they are transcribed and the transcripts pseudonymised. The camera traps point down at flower beds and are placed so that they do not capture people.",
     "ethical_issues_report": "https://damap.example.org/dmp/318/ethics-approval.pdf",
@@ -42,6 +42,7 @@
       {
         "name": "Anna Berger",
         "mbox": "anna.berger@example.org",
+        "contributor_id": { "identifier": "anna.berger@example.org", "type": "other" },
         "role": ["Data Steward"]
       }
     ],
@@ -208,7 +209,7 @@
             "format": ["application/vnd.oasis.opendocument.text"],
             "byte_size": 8000000,
             "data_access": "closed",
-            "host": { "title": "TU Wien project storage", "storage_type": "encrypted network storage", "backup_type": "snapshots", "backup_frequency": "daily" }
+            "host": { "title": "TU Wien project storage", "url": "https://www.tuwien.at/en/it-services", "storage_type": "encrypted network storage", "backup_type": "snapshots", "backup_frequency": "daily" }
           }
         ]
       },
@@ -294,7 +295,7 @@
             "format": ["application/x-netcdf"],
             "byte_size": 6000000000000,
             "data_access": "closed",
-            "host": { "title": "TU Wien project storage", "storage_type": "network storage", "backup_type": "none" }
+            "host": { "title": "TU Wien project storage", "url": "https://www.tuwien.at/en/it-services", "storage_type": "network storage", "backup_type": "none" }
           }
         ]
       },
