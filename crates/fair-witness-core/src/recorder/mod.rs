@@ -196,8 +196,8 @@ enum Message {
 /// How the recorder watches every folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Coverage {
-    /// inotify watches one folder at a time, and a folder that cannot be watched would stop
-    /// notify's recursive walk, so the recorder walks the folders itself.
+    /// inotify watches one folder at a time, so the recorder walks the folders itself. It lists a
+    /// new folder once its watch is in place, and gives a folder it cannot watch a gap.
     PerFolder,
     /// One watch covers the whole tree.
     Recursive,
