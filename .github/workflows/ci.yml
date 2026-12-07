@@ -45,13 +45,14 @@ jobs:
       - run: mise run check
 
   # Researchers also run `fair-witness record` on macOS and Windows, whose file event interfaces
-  # differ from Linux's, so its tests run there too. `check` runs every test, on Linux only.
+  # differ from Linux's, so its tests run there too. `check` runs every test, on Linux only. On
+  # each system, the job also runs the steps in docs/recording.md that start `record` at login.
   record:
     strategy:
-      # A failure on one system says nothing about the other.
+      # A failure on one system says nothing about the others.
       fail-fast: false
       matrix:
-        os: [macos-26, windows-2025]
+        os: [ubuntu-26.04, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     # Longer than `check`, since a build without the cache is slower on Windows and macOS.
     timeout-minutes: 40
@@ -72,6 +73,9 @@ jobs:
       # Also after failed tests, since clippy says something else.
       - if: ${{ !cancelled() }}
         run: mise run lint
+
+      - if: ${{ !cancelled() }}
+        run: mise run check:autostart
 
   # Decides whether main differs from the latest release in what gets built: the sources, the
   # dependencies or how dist builds them. Changes to this file, the README, mise.toml or the
