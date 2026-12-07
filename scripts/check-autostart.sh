@@ -31,8 +31,11 @@ wait_for() {
   return 1
 }
 
+# Reads the whole output first, since `grep -q` would close the pipe while fair-witness prints.
 running() {
-  (cd "$phd" && "$fair_witness" record status) | grep -q "^A recording of $phd is running\.$"
+  local status
+  status=$(cd "$phd" && "$fair_witness" record status)
+  [ "${status%%$'\n'*}" = "A recording of $phd is running." ]
 }
 
 # The recorder holds its lock before its watch is in place, so a file written right after
