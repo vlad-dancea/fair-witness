@@ -28,11 +28,19 @@ struct Stat {
     device: Option<u64>,
 }
 
-/// A folder to watch after an event, and whether to record what is already in it.
+/// A folder to watch after an event, and what to write for what is already in it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Walk {
     pub(super) folder: PathBuf,
-    pub(super) found: bool,
+    pub(super) writes: Writes,
+}
+
+/// What a walk writes for each entry it lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Writes {
+    Found,
+    Markers,
+    Nothing,
 }
 
 impl Arrival {
@@ -129,7 +137,7 @@ pub(super) fn map(
         };
         let walk = Walk {
             folder: root.to_path_buf(),
-            found: false,
+            writes: Writes::Nothing,
         };
         return vec![(gap, Some(walk))];
     }
@@ -156,7 +164,7 @@ pub(super) fn map(
             );
             let walk = (arrived && folder).then_some(Walk {
                 folder: path,
-                found: true,
+                writes: Writes::Found,
             });
             Some((record, walk))
         })
@@ -258,7 +266,7 @@ mod tests {
                 },
                 Some(Walk {
                     folder: root.to_path_buf(),
-                    found: false,
+                    writes: Writes::Nothing,
                 }),
             )]
         );

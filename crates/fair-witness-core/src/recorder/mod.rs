@@ -19,14 +19,14 @@ use anyhow::{Context, Result, anyhow, bail};
 use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _, WatcherKind};
 
-use arrival::{Arrival, event_record, map, relative, stops_watching};
+use arrival::{Arrival, Writes, event_record, map, relative, stops_watching};
 pub use line::{Entry, EventName, FORMAT, GapReason, Line, Record, StopReason};
 use storage::Volumes;
 pub use storage::{Storage, StorageKind};
 
 use crate::now;
 use crate::project::{DIR_NAME, Project, RECORDING_DIR, append_private, write_gitignore};
-use crate::watcher::{explain, not_started};
+use crate::watcher::{counts_as_marker, explain, not_started};
 
 /// The command that starts the recorder again.
 const RESTART: &str = "fair-witness record";
@@ -227,8 +227,8 @@ impl Recorder {
         self
     }
 
-    /// Takes the lock, writes the start line and watches every folder in the project folder, then
-    /// records on a thread until stopped.
+    /// Takes the lock, writes the start line, watches every folder in the project folder and
+    /// writes a line for each marker in it, then records on a thread until stopped.
     pub fn start(self) -> Result<Running> {
         let (session, stopper) = self.open()?;
         let ended = thread::Builder::new()
@@ -296,9 +296,7 @@ impl Recorder {
         };
         session.watch_root()?;
         session.writer.write(time, start)?;
-        if coverage == Coverage::PerFolder {
-            session.walk(session.root.clone(), false)?;
-        }
+        session.walk(session.root.clone(), Writes::Markers)?;
         session.writer.flush()?;
         Ok((session, Stopper(sender)))
     }
@@ -553,16 +551,15 @@ impl Session {
                 return Ok(());
             }
             if let (Coverage::PerFolder, Some(walk)) = (self.coverage, walk) {
-                self.walk(walk.folder, walk.found)?;
+                self.walk(walk.folder, walk.writes)?;
             }
         }
         Ok(())
     }
 
-    /// Watches `folder` and every folder in it, each before listing it, so that what is made
-    /// in it from then on comes as an event. With `found`, records each path already there.
-    /// Stops once the recording is full.
-    fn walk(&mut self, folder: PathBuf, found: bool) -> Result<()> {
+    /// Lists `folder` and every folder in it. With `Coverage::PerFolder`, it watches each folder before listing it, so that what is made in it
+    /// from then on comes as an event. Stops once the recording is full.
+    fn walk(&mut self, folder: PathBuf, writes: Writes) -> Result<()> {
         let mut folders = vec![folder];
         while let Some(folder) = folders.pop() {
             if self.writer.full() {
@@ -573,8 +570,9 @@ impl Session {
             };
             // A folder that cannot be watched is still listed, so that each folder in it gets a
             // gap of its own, or its watch when only this folder is refused. The project folder's
-            // own watch is in place before any walk, since the recording cannot start without it.
-            let watched = if folder == self.root {
+            // own watch is in place before any walk, since the recording cannot start without it,
+            // and with `Coverage::Recursive` that watch covers every folder.
+            let watched = if folder == self.root || self.coverage == Coverage::Recursive {
                 Ok(())
             } else {
                 self.watcher.watch(&folder, RecursiveMode::NonRecursive)
@@ -597,7 +595,7 @@ impl Session {
                         reason: GapReason::Unwatched,
                         path: Some(relative_folder),
                         message: format!(
-                            "could not list the folder, so its folders go unwatched: {e}"
+                            "could not list the folder, so events in it may go unseen: {e}"
                         ),
                     };
                     self.writer.write(Timestamp::now(), gap)?;
@@ -609,15 +607,19 @@ impl Session {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     folders.push(path.clone());
                 }
-                if !found {
-                    continue;
-                }
-                if self.writer.full() {
-                    return Ok(());
-                }
-                let record =
-                    event_record(&self.root, EventName::Found, &path, &mut self.volumes, None);
+                let record = match writes {
+                    Writes::Found => {
+                        event_record(&self.root, EventName::Found, &path, &mut self.volumes, None)
+                    }
+                    Writes::Markers if counts_as_marker(&path) => {
+                        relative(&self.root, &path).map(|path| Record::Marker { path })
+                    }
+                    Writes::Markers | Writes::Nothing => None,
+                };
                 if let Some(record) = record {
+                    if self.writer.full() {
+                        return Ok(());
+                    }
                     self.writer.write(Timestamp::now(), record)?;
                 }
             }
