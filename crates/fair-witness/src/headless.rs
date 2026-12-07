@@ -48,9 +48,24 @@ pub(crate) fn signalled() -> Result<impl Future<Output = ()>> {
 pub(crate) fn signalled() -> Result<impl Future<Output = ()>> {
     // tokio's handler holds off the end of the process after a close until the caller is done.
     let mut closed = tokio::signal::windows::ctrl_close()?;
-    let session_ends = crate::session_end::session_ends()?;
+    // Without the window, a sign-out still ends the process, only without warning, which costs
+    // less than not starting at all.
+    let session_ends = crate::session_end::session_ends()
+        .inspect_err(|e| {
+            eprintln!(
+                "Could not listen for a sign-out or shutdown, so either stops fair-witness without \
+                 warning: {e}"
+            );
+        })
+        .ok();
     let interrupted = tokio::signal::ctrl_c();
     Ok(async move {
+        let session_ends = async {
+            match session_ends {
+                Some(ends) => ends.await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = closed.recv() => {}
             () = session_ends => {}

@@ -32,7 +32,9 @@ pub(crate) fn session_ends() -> io::Result<impl Future<Output = ()>> {
 
 fn listen(created: &mpsc::Sender<io::Result<()>>) {
     let class: Vec<u16> = "fair-witness session end\0".encode_utf16().collect();
-    // SAFETY: the class name outlives the window, and every pointer is valid or null.
+    // Windows names the window when it waits for it at a sign-out.
+    let title: Vec<u16> = "fair-witness\0".encode_utf16().collect();
+    // SAFETY: the names outlive the window, and every pointer is valid or null.
     let window = unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
         let mut description: WNDCLASSW = std::mem::zeroed();
@@ -44,7 +46,7 @@ fn listen(created: &mpsc::Sender<io::Result<()>>) {
         CreateWindowExW(
             0,
             class.as_ptr(),
-            class.as_ptr(),
+            title.as_ptr(),
             0,
             0,
             0,

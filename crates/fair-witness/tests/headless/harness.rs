@@ -90,18 +90,6 @@ impl Run {
         }
     }
 
-    /// Takes over `child`, started some other way, whose stderr `stderr` reads.
-    #[cfg(windows)]
-    pub(crate) fn adopt(child: Child, stderr: Receiver<String>) -> Self {
-        Self {
-            child,
-            stdin: None,
-            stdout: mpsc::channel().1,
-            unread: None,
-            stderr,
-        }
-    }
-
     /// The lines on stderr until the one that starts with `prefix`.
     pub(crate) fn stderr_until(&self, prefix: &str) -> Vec<String> {
         let mut seen = Vec::new();
