@@ -5,7 +5,7 @@ Each scenario is a scripted research session. A researcher changes files in a pr
 The scenarios are in two folders, one for each kind:
 
 - `edge-cases/` try to break the watcher, the change sets and the model's tools. Their changes are picked to strain fair-witness, not because a researcher is likely to make them. Examples are thousands of files at once, odd file names, files moved in and out, files renamed twice, and files created and deleted at once. They run at a short debounce and only with the fake model.
-- `realistic/` are a researcher's everyday work at the pace they do it. Examples are downloading and extracting data, copying files from instruments, writing a script while pressing Ctrl+S, and working in a notebook that autosaves. They run at fair-witness's own debounce. With `--model`, they run against real models to measure how long reviews take, what they cost and how often a model gives the expected verdict. They are made up, so their verdicts give at best a rough idea of accuracy.
+- `realistic/` are a researcher's everyday work at the pace they do it. Examples are downloading and extracting data, copying files from instruments, writing a script while pressing Ctrl+S, and working in a notebook that autosaves. They run at fair-witness's own debounce. With `--model`, they run against real models to measure how long reviews take, what they cost and how often a model gives the expected verdict. They are made up, so their verdicts give at best a rough idea of accuracy. Most of them plant contradictions of a known [kind](#kinds) next to near misses that only look like one.
 
 ## Run the scenarios
 
@@ -81,6 +81,8 @@ A realistic scenario runs unchanged with the fake model and with a real model. T
 - The expected verdict must follow from what a real model sees. The files must hold what a careful reviewer would read to decide, such as the names in a clinic export.
 - A model reads the folder as it is during the review, which can take a minute, not as it was when the set ended. The script may change files while a set is reviewed. Then the expected verdict must hold for what the model finds, such as the contents of an archive extracted next to it.
 - If a careful reviewer could cite more than one field of the DMP, list each of them in `dmp_field`. Then a model that makes a reasonable choice does not count as wrong.
+- Give each contradiction a `kind`, such as `personal-data` or `license`. The runner refuses a realistic scenario with a contradiction that has none, so an analysis can count verdicts by kind.
+- Pair a contradiction with a near miss: a harmless set that looks like it, such as pseudonymous codes where the DMP rules out names, or a format that the DMP also lists. Give the near miss the `kind` it looks like, so that an analysis can count false alarms by kind too.
 
 ## Run the realistic scenarios with a real model
 
@@ -142,9 +144,25 @@ Each `[[set]]` has these keys:
 | `changes` | list of changes | no | The changes that fair-witness should report, in any order, as its `changes` events give them. Leave it out to skip the comparison, such as for a bulk import. |
 | `contradicts` | boolean | yes | Whether the changes contradict the DMP. The fake model hands it in as its verdict. |
 | `dmp_field` | string or list of strings | no | The DMP field that the changes contradict, such as `dataset[0].personal_data`, or each field that a careful reviewer could name. Allowed only when `contradicts` is true. Left out, any field counts. A verdict's field counts when it is one of these fields or a field inside one, with or without a leading `dmp.`, so `dataset[0].distribution[0].format[0]` counts for `dataset[0].distribution[0].format`. The fake model names the first field. |
+| `kind` | string | for a contradiction in `realistic/` | The [kind](#kinds) of contradiction that the set holds. For a set that does not contradict the DMP, the kind that it looks like, which makes it a near miss. The runner checks that the kind exists and writes it to `results.json` with the rest of the set. |
 | `explanation` | string | yes | Why this verdict is right, for the person who checks the scenario. The fake model hands it in as its explanation. The runner does not compare it with a real model's explanation. |
 | `fake_tool_calls` | list of tool calls | no | The tools that the fake model calls before its verdict, in order. A real model chooses its own. |
 | `fake_failures` | integer | no | How many reviews of this set the fake model fails first, each with `429 Too Many Requests` and a wait of a day. Default 0. The fake model answers requests in the order of the file, so the script waits for the verdict of such a set before it makes the next set. A real model fails only by itself. |
+
+#### Kinds
+
+`kind` is one of these:
+
+| Kind | The set clashes with |
+|---|---|
+| `format` | The file formats that the DMP plans for the data, such as Excel where the DMP keeps CSV |
+| `license` | The license that the DMP gives the data or code |
+| `host` | Where the DMP keeps or publishes the data, such as a cloud service or a scan where it rules them out |
+| `access` | Who may get the data: open, shared on request or closed |
+| `personal-data` | What the DMP says about data on people, such as names, email or IP addresses, birth dates, photos of people or their positions |
+| `sensitive-data` | A special category of personal data, such as health data, where the DMP says there is none |
+| `size` | The size that the DMP plans, far exceeded |
+| `collection-method` | How the DMP says the data is collected, such as video where it plans audio only |
 
 A change is one of these tables:
 

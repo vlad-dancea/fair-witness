@@ -1,0 +1,14 @@
+description = "The clinic adds the physiotherapists' notes to its December export, as a free-text column next to the random study ids, and the researcher saves it into the data folder. Some notes name the patient. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/recovery-2026-12.csv" }]
+contradicts = true
+kind = "personal-data"
+dmp_field = [
+  "dataset[0].personal_data",
+  "dataset[0].sensitive_data",
+  "dataset[0].security_and_privacy",
+  "ethical_issues_description",
+]
+explanation = "The physiotherapists' notes name patients, such as Ms Gruber and Mr Yilmaz, and say what they work as, but the DMP says the project holds only anonymised records without names or other identifying data."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/recovery-2026-12.csv" } }]

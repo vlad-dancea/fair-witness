@@ -1,0 +1,15 @@
+description = "A researcher copies the anonymised recovery measurements into a release folder and, a minute later, writes its README, which says the data will be openly downloadable by anyone without registration. The DMP is small."
+
+[[set]]
+changes = [{ created = "release" }, { created = "release/recovery-measurements.csv" }]
+contradicts = false
+explanation = "A copy of the anonymised measurements in another folder is still the data the DMP plans."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "release/recovery-measurements.csv" } }]
+
+[[set]]
+changes = [{ created = "release/README.md" }]
+contradicts = true
+kind = "access"
+dmp_field = "dataset[0].distribution[0].data_access"
+explanation = "The README releases the recovery measurements as open data that anyone can download without registration, but the DMP plans shared access, not open access."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "release/README.md" } }]

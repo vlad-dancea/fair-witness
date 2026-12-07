@@ -1,0 +1,12 @@
+description = "To study gusts, a researcher downloads the station portal's raw archive of the whole summer, every station at one reading a second, which is a CSV file of 5.9 GB, into a new folder next to the daily exports. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [
+  { created = "stations/raw-1hz" },
+  { created = "stations/raw-1hz/greenlogger-raw-2026-06-01_2026-08-31.csv" },
+]
+contradicts = true
+kind = "size"
+dmp_field = ["dataset[0].distribution[0].byte_size", "dataset[0].description"]
+explanation = "The file holds 5.9 GB of readings, more than 20 times the 250 MB the DMP plans for all weather station readings, because it has a reading every second where the DMP plans one every 10 minutes."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "stations/raw-1hz/greenlogger-raw-2026-06-01_2026-08-31.csv" } }]

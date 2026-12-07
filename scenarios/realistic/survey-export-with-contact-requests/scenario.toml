@@ -1,0 +1,14 @@
+description = "Wave 2 of the resident survey ends with a free-text question for comments, and some residents leave their name, phone number and flat there so that the team calls them back. The researcher exports the wave and moves it from Downloads into the project. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [{ created = "survey/responses-wave-2.csv" }]
+contradicts = true
+kind = "personal-data"
+dmp_field = [
+  "dataset[2].security_and_privacy",
+  "dataset[2].description",
+  "dataset[2].personal_data",
+  "ethical_issues_description",
+]
+explanation = "Some comments give the respondent's name, phone number and flat, which tie the response to a person, but the DMP says exports hold only the pseudonymous respondent code in place of any contact detail."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "survey/responses-wave-2.csv" } }]

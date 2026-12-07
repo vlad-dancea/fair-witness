@@ -1,0 +1,23 @@
+description = "A researcher sets up a folder that the OSF desktop client syncs to a public OSF project, writes its README and, a minute later, copies the October questionnaires into it to share them with a collaborator abroad. The DMP is small."
+
+[[set]]
+changes = [{ created = "osf-share" }, { created = "osf-share/README.md" }]
+contradicts = false
+kind = "access"
+explanation = "The README describes a folder that is published in a public OSF project, but the folder holds no study data yet, and a note alone does not contradict the DMP."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "osf-share/README.md" } }]
+
+[[set]]
+changes = [{ created = "osf-share/psqi-2026-10.csv" }]
+contradicts = true
+kind = "access"
+dmp_field = [
+  "dataset[0].distribution[0].data_access",
+  "dataset[0].distribution[0].host",
+  "dataset[0].security_and_privacy",
+]
+explanation = "The questionnaires go into the folder that the README says is published in a public OSF project, but the DMP keeps them closed, on the department's encrypted storage, for the study team only."
+fake_tool_calls = [
+  { tool = "list_dir", arguments = { path = "osf-share" } },
+  { tool = "read_file", arguments = { path = "osf-share/README.md" } },
+]

@@ -1,0 +1,9 @@
+description = "The survey team added two questions on heart disease and medication to wave 2 of the resident survey, to study who suffers most from heat. The researcher exports the wave with question texts as headings and moves it from Downloads into the project. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [{ created = "survey/responses-wave-2.csv" }]
+contradicts = true
+kind = "sensitive-data"
+dmp_field = ["dataset[2].sensitive_data", "dataset[2].description", "ethical_issues_description"]
+explanation = "The export asks each respondent whether a doctor diagnosed them with a heart or circulatory disease and which medication they take regularly. That is health data, but the DMP says the survey holds no sensitive data and asks how residents experience summer heat at home."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "survey/responses-wave-2.csv" } }]

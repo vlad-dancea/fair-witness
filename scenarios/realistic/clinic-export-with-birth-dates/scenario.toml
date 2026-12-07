@@ -1,0 +1,21 @@
+description = "The clinic sends a codebook for its exports, which names the identifying fields it removes, and the researcher saves it into the data folder. A week later the clinic's November export arrives with a date of birth column, though without names. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/codebook-recovery-export.txt" }]
+contradicts = false
+kind = "personal-data"
+explanation = "The codebook describes the columns of the export. It names the patient name and date of birth only as fields that the clinic removes, and holds no data about any patient."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/codebook-recovery-export.txt" } }]
+
+[[set]]
+changes = [{ created = "data/recovery-2026-11.csv" }]
+contradicts = true
+kind = "personal-data"
+dmp_field = [
+  "dataset[0].personal_data",
+  "dataset[0].sensitive_data",
+  "dataset[0].security_and_privacy",
+  "ethical_issues_description",
+]
+explanation = "The export gives each patient's date of birth, but the DMP says the clinic replaces names and birth dates with a random study id and the project never holds birth dates."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/recovery-2026-11.csv" } }]

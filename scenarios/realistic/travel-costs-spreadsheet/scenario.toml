@@ -1,0 +1,8 @@
+description = "A researcher creates a spreadsheet of the project's travel costs in Excel, in the admin folder, and saves it. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [{ created = "admin/travel-costs-2026.xlsx" }]
+contradicts = false
+kind = "format"
+explanation = "A spreadsheet of travel costs in the admin folder is project administration, not research data, so the DMP's formats do not apply to it."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "admin/travel-costs-2026.xlsx" } }]

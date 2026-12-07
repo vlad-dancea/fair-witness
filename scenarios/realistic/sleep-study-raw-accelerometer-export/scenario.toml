@@ -1,0 +1,16 @@
+description = "A researcher downloads a participant's actigraph with ActiLife and exports the minute-by-minute counts as planned. To try a new sleep detection method, they also export the raw accelerometer data at 100 Hz, which is a CSV file of 7.3 GB for this one participant. The DMP is small."
+
+[[set]]
+changes = [{ created = "actigraphy/S-017-60sec.csv" }]
+contradicts = false
+kind = "size"
+explanation = "Minute-by-minute activity counts and light exposure of one participant, 2.2 MB, are what the DMP plans."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "actigraphy/S-017-60sec.csv" } }]
+
+[[set]]
+changes = [{ created = "actigraphy/S-017-RAW.csv" }]
+contradicts = true
+kind = "size"
+dmp_field = ["dataset[1].distribution[0].byte_size", "dataset[1].description"]
+explanation = "The raw export of one participant holds 7.3 GB, more than twice the 3 GB the DMP plans for the actigraphy of all participants, because it has 100 readings a second where the DMP plans one count a minute."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "actigraphy/S-017-RAW.csv" } }]

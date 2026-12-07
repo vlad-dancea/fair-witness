@@ -27,6 +27,7 @@ pub(crate) fn expected(
         changes,
         contradicts,
         dmp_field: field.into_iter().map(str::to_string).collect(),
+        kind: None,
         explanation: "Why.".to_string(),
         fake_tool_calls: Vec::new(),
         fake_failures: 0,

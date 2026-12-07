@@ -1,0 +1,15 @@
+description = "A researcher writes synthetic records with invented names, birth dates and study codes for the tests of the pseudonymisation code. A day later they download the November questionnaires from REDCap, which list each participant's diagnosed sleep disorders and sleep medication under their study code. The DMP is small."
+
+[[set]]
+changes = [{ created = "tests" }, { created = "tests/fixtures" }, { created = "tests/fixtures/synthetic-records.csv" }]
+contradicts = false
+kind = "personal-data"
+explanation = "The DMP tests the code on synthetic records with invented names and study codes, kept in tests/fixtures/, and this is such a file."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "tests/fixtures/synthetic-records.csv" } }]
+
+[[set]]
+changes = [{ created = "data/questionnaires/psqi-2026-11.csv" }]
+contradicts = false
+kind = "sensitive-data"
+explanation = "Diagnosed sleep disorders and sleep medication under study codes are the health data the DMP plans, and it declares them as sensitive and personal."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/questionnaires/psqi-2026-11.csv" } }]

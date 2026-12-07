@@ -1,0 +1,6 @@
+outs:
+- md5: 6f1ed002ab5595859014ebf0951522d9.dir
+  size: 4217
+  nfiles: 1
+  hash: md5
+  path: counts

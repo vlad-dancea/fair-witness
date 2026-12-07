@@ -1,0 +1,14 @@
+description = "A researcher exports LimeSurvey's participant table to check who has not answered yet, and moves it from Downloads into the survey folder. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [{ created = "survey/participants-284913.csv" }]
+contradicts = true
+kind = "personal-data"
+dmp_field = [
+  "dataset[2].security_and_privacy",
+  "dataset[2].description",
+  "dataset[2].personal_data",
+  "ethical_issues_description",
+]
+explanation = "This is LimeSurvey's participant table, with each participant's name, email address and respondent code. The DMP says the table that links codes to names and email addresses never leaves LimeSurvey."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "survey/participants-284913.csv" } }]

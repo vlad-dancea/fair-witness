@@ -1,0 +1,17 @@
+description = "To save a trip to the department, a study nurse scans the signed consent forms of ward 4B and saves the PDF into the project. Later the same day they type the paper code list into a CSV file next to it. The DMP is small."
+
+[[set]]
+changes = [{ created = "consent-forms" }, { created = "consent-forms/signed-consent-forms-ward-4B.pdf" }]
+contradicts = true
+kind = "host"
+dmp_field = "ethical_issues_description"
+explanation = "The file is a scan of the signed consent forms, but the DMP says the signed forms stay on paper in a locked cabinet and are never scanned or stored digitally."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "consent-forms/signed-consent-forms-ward-4B.pdf" } }]
+
+[[set]]
+changes = [{ created = "consent-forms/code-list-ward-4B.csv" }]
+contradicts = true
+kind = "host"
+dmp_field = ["ethical_issues_description", "dataset[0].security_and_privacy"]
+explanation = "The file links each study code to a participant's name and birth date, but the DMP says this list stays on paper in a locked cabinet and is never stored digitally."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "consent-forms/code-list-ward-4B.csv" } }]

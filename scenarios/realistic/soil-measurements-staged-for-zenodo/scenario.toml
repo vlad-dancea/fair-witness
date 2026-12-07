@@ -1,0 +1,9 @@
+description = "A researcher prepares to publish the soil measurements of the first campaign on Zenodo and writes the deposit's metadata for Zenodo's API into a new folder. The DMP is small."
+
+[[set]]
+changes = [{ created = "publish" }, { created = "publish/zenodo-deposit.json" }]
+contradicts = true
+kind = "host"
+dmp_field = "dataset[0].distribution[0].host"
+explanation = "The deposit metadata publishes the soil measurements on Zenodo, but the DMP publishes them in TU Wien Research Data."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "publish/zenodo-deposit.json" } }]

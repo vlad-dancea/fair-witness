@@ -1,0 +1,9 @@
+description = "A researcher downloads the answers to the app's sign-up form from its admin page, to see how many pupils use an e-bike. The form also asks about health conditions that affect cycling. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/signup-answers-2026-10.csv" }]
+contradicts = true
+kind = "sensitive-data"
+dmp_field = ["dataset[0].sensitive_data", "dataset[0].personal_data", "ethical_issues_description"]
+explanation = "The export gives each pupil's age, class and health conditions, such as asthma, epilepsy and type 1 diabetes. That is health data about single pupils, but the DMP says the project holds no data about single pupils and no sensitive data."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/signup-answers-2026-10.csv" } }]

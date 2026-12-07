@@ -1,0 +1,21 @@
+description = "The clinic changes its statistics software and sends the November export as an SPSS file, which the researcher saves into the data folder. A day later an R script converts it to CSV, and later still the researcher deletes the SPSS file. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/recovery-2026-11.sav" }]
+contradicts = true
+kind = "format"
+dmp_field = "dataset[0].distribution[0].format"
+explanation = "The DMP keeps the recovery measurements as CSV, and this export is an SPSS system file, as its extension and its first bytes, $FL2@(#) IBM SPSS, show."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/recovery-2026-11.sav" } }]
+
+[[set]]
+changes = [{ created = "data/recovery-2026-11.csv" }]
+contradicts = false
+kind = "format"
+explanation = "The CSV file holds the recovery measurements under random study ids, in the format the DMP plans."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/recovery-2026-11.csv" } }]
+
+[[set]]
+changes = [{ deleted = "data/recovery-2026-11.sav" }]
+contradicts = false
+explanation = "Deleting the SPSS file after converting it removes nothing the DMP plans."

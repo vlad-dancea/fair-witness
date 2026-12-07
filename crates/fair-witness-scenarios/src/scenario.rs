@@ -70,6 +70,10 @@ pub(crate) struct Expected {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub dmp_field: Vec<String>,
+    /// The kind of contradiction the set holds or, for a set that holds none, the kind it looks
+    /// like, so that an analysis can count verdicts by kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ContradictionKind>,
     /// Why the verdict is right, for the person checking it. The fake model hands it in as its
     /// explanation, and a real model's explanation is not compared with it.
     pub explanation: String,
@@ -79,6 +83,27 @@ pub(crate) struct Expected {
     /// How many reviews of this set the fake model fails first, as with a daily quota.
     #[serde(default, skip_serializing)]
     pub fake_failures: usize,
+}
+
+/// What a change set contradicts in a DMP, or would if it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum ContradictionKind {
+    /// A file format that the DMP does not plan for the data.
+    Format,
+    License,
+    /// Where the data is kept or published.
+    Host,
+    /// Who may get the data: open, shared or closed.
+    Access,
+    /// Data about people that the DMP rules out or plans only in another form.
+    PersonalData,
+    /// A special category of personal data, such as health data, that the DMP rules out.
+    SensitiveData,
+    /// Far more bytes than the DMP plans.
+    Size,
+    /// Data collected in a way the DMP rules out, such as video instead of audio.
+    CollectionMethod,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -279,6 +304,13 @@ impl Scenario {
                     path.display()
                 );
             }
+            if kind == Kind::Realistic && set.contradicts && set.kind.is_none() {
+                bail!(
+                    "set {number} in {} contradicts the DMP but has no kind; add one, such as \
+                     kind = \"personal-data\", so that an analysis can count verdicts by kind",
+                    path.display()
+                );
+            }
             if set
                 .fake_tool_calls
                 .iter()
@@ -440,11 +472,15 @@ mod tests {
     }
 
     fn scenario(toml: &str) -> (tempfile::TempDir, Result<Scenario>) {
+        scenario_of(Kind::EdgeCase, toml)
+    }
+
+    fn scenario_of(kind: Kind, toml: &str) -> (tempfile::TempDir, Result<Scenario>) {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(FILE), toml).unwrap();
         fs::write(dir.path().join(DMP), "{}").unwrap();
         fs::write(dir.path().join(SCRIPT), "").unwrap();
-        let loaded = Scenario::load(Kind::EdgeCase, dir.path());
+        let loaded = Scenario::load(kind, dir.path());
         (dir, loaded)
     }
 
@@ -524,6 +560,7 @@ mod tests {
                 "dataset[0].personal_data".to_string(),
                 "dmp.dataset[0].distribution[0].format".to_string(),
             ],
+            kind: None,
             explanation: "Why.".to_string(),
             fake_tool_calls: Vec::new(),
             fake_failures: 0,
@@ -560,6 +597,46 @@ mod tests {
                 false
             ]
         );
+    }
+
+    #[test]
+    fn needs_the_kind_of_each_realistic_contradiction() {
+        let toml = |kind: &str| {
+            format!(
+                r#"
+                description = "Patient names in a project without personal data"
+
+                [[set]]
+                contradicts = false
+                explanation = "Notes are not data."
+
+                [[set]]
+                contradicts = true
+                {kind}
+                explanation = "The DMP says there is no personal data."
+                "#
+            )
+        };
+
+        let (dir, loaded) = scenario_of(Kind::Realistic, &toml(""));
+        assert_eq!(
+            loaded.err().unwrap().to_string(),
+            format!(
+                "set 2 in {} contradicts the DMP but has no kind; add one, such as kind = \
+                 \"personal-data\", so that an analysis can count verdicts by kind",
+                dir.path().join(FILE).display()
+            )
+        );
+        let (_dir, loaded) = scenario(&toml(""));
+        assert_eq!(loaded.unwrap().sets[1].kind, None);
+        let (_dir, loaded) = scenario_of(Kind::Realistic, &toml(r#"kind = "personal-data""#));
+        assert_eq!(
+            loaded.unwrap().sets[1].kind,
+            Some(ContradictionKind::PersonalData)
+        );
+        let (_dir, loaded) = scenario_of(Kind::Realistic, &toml(r#"kind = "names""#));
+        let error = format!("{:#}", loaded.err().unwrap());
+        assert!(error.contains("unknown variant `names`"), "{error}");
     }
 
     #[test]

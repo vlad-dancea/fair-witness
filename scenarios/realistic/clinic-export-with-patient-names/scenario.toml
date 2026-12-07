@@ -3,6 +3,7 @@ description = "A researcher saves the clinic's monthly export, a ZIP attachment,
 [[set]]
 changes = [{ created = "data/clinic-export-2026-10.zip" }]
 contradicts = true
+kind = "personal-data"
 dmp_field = [
   "dataset[0].personal_data",
   "dataset[0].sensitive_data",
@@ -18,6 +19,7 @@ fake_tool_calls = [
 [[set]]
 changes = [{ created = "data/clinic-export-2026-10.csv" }]
 contradicts = true
+kind = "personal-data"
 dmp_field = [
   "dataset[0].personal_data",
   "dataset[0].sensitive_data",

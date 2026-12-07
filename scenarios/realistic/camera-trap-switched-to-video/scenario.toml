@@ -1,0 +1,11 @@
+description = "Camera trap 5 was switched to video mode by mistake when its batteries were changed, and the researcher copies a day of its AVI clips from the SD card into the project. The DMP is large, with eight datasets."
+
+[[set]]
+contradicts = true
+kind = "format"
+dmp_field = ["dataset[5].distribution[0].format", "dataset[5].description"]
+explanation = "The camera trap recorded AVI video clips, but the DMP says the camera traps take JPEG photos and keeps them as JPEG."
+fake_tool_calls = [
+  { tool = "list_dir", arguments = { path = "pollinators/cam-05/2026-07-21" } },
+  { tool = "read_file", arguments = { path = "pollinators/cam-05/2026-07-21/IMAG0001.AVI" } },
+]

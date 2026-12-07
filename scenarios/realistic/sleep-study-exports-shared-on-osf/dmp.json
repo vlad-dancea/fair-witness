@@ -1,0 +1,87 @@
+{
+  "dmp": {
+    "title": "DMP for sleep and shift work in nursing",
+    "description": "How shift patterns change the sleep of nurses at two Vienna hospitals, from four weeks of wrist actigraphy and sleep questionnaires.",
+    "language": "eng",
+    "created": "2026-04-14T08:30:00.000+00:00",
+    "modified": "2026-10-28T16:02:00.000+00:00",
+    "ethical_issues_exist": "yes",
+    "ethical_issues_description": "Approved by the ethics committee of the Medical University of Vienna (EK 2291/2026). Participants sign a consent form on paper. The signed forms and the list that links study codes to names stay on paper in a locked cabinet at the department and are never scanned or stored digitally.",
+    "dmp_id": { "identifier": "https://damap.example.org/dmp/402", "type": "url" },
+    "contact": {
+      "name": "Sophie Lechner",
+      "mbox": "sophie.lechner@example.org",
+      "contact_id": { "identifier": "https://orcid.org/0000-0001-8274-5521", "type": "orcid" }
+    },
+    "project": [
+      { "title": "Sleep and shift work in nursing", "start": "2026-05-01", "end": "2028-04-30" }
+    ],
+    "dataset": [
+      {
+        "title": "Sleep questionnaires",
+        "description": "Each participant's answers to the Pittsburgh Sleep Quality Index, their shift schedule, diagnosed sleep disorders and sleep medication, under their study code. Exported from REDCap as CSV.",
+        "type": "Survey data",
+        "personal_data": "yes",
+        "sensitive_data": "yes",
+        "dataset_id": { "identifier": "sleep-questionnaires", "type": "other" },
+        "security_and_privacy": [
+          {
+            "title": "Pseudonymisation and storage",
+            "description": "Records carry only the study code. They are stored only on the department's encrypted research storage, which only the study team can open."
+          }
+        ],
+        "distribution": [
+          {
+            "title": "Pseudonymised questionnaires as CSV",
+            "format": ["text/csv"],
+            "byte_size": 5000000,
+            "data_access": "closed",
+            "host": {
+              "title": "MedUni Wien research storage",
+              "storage_type": "encrypted network storage"
+            }
+          }
+        ]
+      },
+      {
+        "title": "Actigraphy",
+        "description": "Minute by minute activity counts and light exposure from each participant's wrist actigraph, as CSV under their study code.",
+        "type": "Sensor data",
+        "personal_data": "yes",
+        "sensitive_data": "yes",
+        "dataset_id": { "identifier": "actigraphy", "type": "other" },
+        "distribution": [
+          {
+            "title": "Actigraphy as CSV",
+            "format": ["text/csv"],
+            "byte_size": 3000000000,
+            "data_access": "closed",
+            "host": {
+              "title": "MedUni Wien research storage",
+              "storage_type": "encrypted network storage"
+            }
+          }
+        ]
+      },
+      {
+        "title": "Analysis code",
+        "description": "R code that replaces names with study codes, cleans the actigraphy and fits the models. The code is tested on synthetic records with invented names and study codes, kept in tests/fixtures/.",
+        "type": "Software",
+        "personal_data": "no",
+        "sensitive_data": "no",
+        "dataset_id": { "identifier": "analysis-code", "type": "other" },
+        "distribution": [
+          {
+            "title": "Source code",
+            "format": ["text/x-r"],
+            "data_access": "open",
+            "license": [
+              { "license_ref": "https://opensource.org/licenses/MIT", "start_date": "2026-05-01" }
+            ],
+            "host": { "title": "GitHub", "url": "https://github.com" }
+          }
+        ]
+      }
+    ]
+  }
+}
