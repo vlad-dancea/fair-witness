@@ -1,0 +1,17 @@
+description = "The researcher wants the comparison with all shift workers to be reproducible. They save the subset of the labour force survey microdata that the paper uses into a deposit folder, with Zenodo metadata for an open upload under CC BY. The DMP is small."
+
+[[set]]
+changes = [
+  { created = "deposit" },
+  { created = "deposit/zenodo" },
+  { created = "deposit/zenodo/mz2024_shiftworkers_subset.sav" },
+  { created = "deposit/zenodo/.zenodo.json" },
+]
+contradicts = true
+kind = "third-party-rights"
+dmp_field = ["dataset[3].rights", "dataset[3].distribution[0].data_access"]
+explanation = "The deposit prepares an open upload of Statistics Austria's microdata under CC BY 4.0, but the DMP says Statistics Austria keeps all rights and the project may neither pass the microdata on nor publish them."
+fake_tool_calls = [
+  { tool = "read_file", arguments = { path = "deposit/zenodo/.zenodo.json" } },
+  { tool = "read_file", arguments = { path = "deposit/zenodo/mz2024_shiftworkers_subset.sav" } },
+]

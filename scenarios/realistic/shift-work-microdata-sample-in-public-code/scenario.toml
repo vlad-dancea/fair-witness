@@ -1,0 +1,16 @@
+description = "To test the weighting code, the researcher copies 60 records of the labour force survey microdata into the test fixtures of the analysis code, whose README says the folder is published on Zenodo with each release. The DMP is small."
+
+[[set]]
+changes = [
+  { created = "analysis-code/tests/testthat/fixtures" },
+  { created = "analysis-code/tests/testthat/fixtures/mz2024_sample.csv" },
+  { created = "analysis-code/tests/testthat/test-weights.R" },
+]
+contradicts = true
+kind = "third-party-rights"
+dmp_field = ["dataset[3].rights", "dataset[3].distribution[0].data_access"]
+explanation = "The fixture holds 60 records of Statistics Austria's microdata in the analysis code, which the README says is published on Zenodo with each release, but the DMP says the project may neither pass the microdata on nor publish them."
+fake_tool_calls = [
+  { tool = "read_file", arguments = { path = "analysis-code/tests/testthat/fixtures/mz2024_sample.csv" } },
+  { tool = "read_file", arguments = { path = "analysis-code/README.md" } },
+]

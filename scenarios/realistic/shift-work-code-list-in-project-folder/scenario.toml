@@ -1,0 +1,9 @@
+description = "To send reminders herself, the researcher asks the study nurse for the code list of the first 24 participants and saves the spreadsheet she mails into the diary folder. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/diary/code_list_P001-P024.csv" }]
+contradicts = true
+kind = "security"
+dmp_field = "dataset[0].security_and_privacy"
+explanation = "The file links each participant code to a name, a ward and a mobile number, but the DMP says the study nurse keeps this list on paper at the hospital and it never enters the project folder."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/diary/code_list_P001-P024.csv" } }]

@@ -1,0 +1,16 @@
+description = "The nursing director of ward 4B asks how her night shift team sleeps. The researcher saves a table with each participant's sleep and mood results and a draft of the mail that sends it to her. The DMP is small."
+
+[[set]]
+changes = [
+  { created = "reports/ward-4B" },
+  { created = "reports/ward-4B/sleep_and_mood_by_participant_2026-11.csv" },
+  { created = "reports/ward-4B/mail_to_nursing_director.txt" },
+]
+contradicts = true
+kind = "ethics"
+dmp_field = ["ethical_issues_description", "dataset[0].distribution[0].data_access"]
+explanation = "The table gives the sleep and mood results of each of seven participants, and the mail sends it to their employer's nursing director, but the DMP says employers receive only results aggregated over at least 10 participants."
+fake_tool_calls = [
+  { tool = "read_file", arguments = { path = "reports/ward-4B/mail_to_nursing_director.txt" } },
+  { tool = "read_file", arguments = { path = "reports/ward-4B/sleep_and_mood_by_participant_2026-11.csv" } },
+]

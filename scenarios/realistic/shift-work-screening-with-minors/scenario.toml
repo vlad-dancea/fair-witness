@@ -1,0 +1,16 @@
+description = "The study nurse exports the screening form after two recruitment days. The first export holds adults only. The second, from the logistics centre, has two apprentices aged 16 and 17 and a column of ICD-10 diagnoses that someone added to the form. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/screening/screening_2026-11-28.csv" }]
+contradicts = false
+kind = "ethics"
+explanation = "Every person screened is 18 or older, and the export holds no diagnoses, as the DMP's ethics statement requires."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/screening/screening_2026-11-28.csv" } }]
+
+[[set]]
+changes = [{ created = "data/screening/screening_2026-12-05.csv" }]
+contradicts = true
+kind = "ethics"
+dmp_field = ["ethical_issues_description", "ethical_issues_report", "ethical_issues_exist"]
+explanation = "The export screens two people aged 16 and 17 as eligible and records ICD-10 diagnoses and medication, but the DMP says only adults take part and the study collects no clinical diagnoses."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/screening/screening_2026-12-05.csv" } }]

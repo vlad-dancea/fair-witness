@@ -110,6 +110,16 @@ pub(crate) enum ContradictionKind {
     Size,
     /// Data collected in a way the DMP rules out, such as video instead of audio.
     CollectionMethod,
+    /// What the DMP's ethics statement rules out, such as minors where it takes adults only.
+    Ethics,
+    /// Rights that a reused dataset's owner keeps, such as a deposit of data the DMP may not pass
+    /// on.
+    ThirdPartyRights,
+    /// Data from others that the DMP lists among no reused datasets.
+    UndeclaredReuse,
+    /// A security or privacy measure that the DMP promises for a dataset, such as participant
+    /// codes instead of names.
+    Security,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

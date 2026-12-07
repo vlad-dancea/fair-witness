@@ -164,6 +164,10 @@ Each `[[set]]` has these keys:
 | `sensitive-data` | A special category of personal data, such as health data, where the DMP says there is none |
 | `size` | The size that the DMP plans, far exceeded |
 | `collection-method` | How the DMP says the data is collected, such as video where it plans audio only |
+| `ethics` | The DMP's statement on ethical issues, such as minors or diagnoses where it takes adults only and collects no diagnoses |
+| `third-party-rights` | The rights that the owner of a reused dataset keeps, such as a deposit of data that the DMP may not pass on |
+| `undeclared-reuse` | The reused datasets the DMP lists, such as a public dataset downloaded that no dataset of the DMP names. The review prompt counts data the DMP does not describe as a contradiction, so public data counts too |
+| `security` | A security or privacy measure that the DMP promises for a dataset, such as participant codes where an export holds names |
 
 A change is one of these tables:
 
