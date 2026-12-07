@@ -9,12 +9,12 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use crate::project::{DIR_NAME, IGNORE_FILE};
 
 /// Folders tools fill on their own and files editors, office suites,
-/// browsers, sync clients and file managers leave behind. The project's
-/// `.gitignore` is deliberately not read: data kept out of git is often
-/// exactly the data the DMP is about.
+/// browsers, sync clients, build tools and file managers leave behind. The
+/// project's `.gitignore` is deliberately not read: data kept out of git is
+/// often exactly the data the DMP is about.
 const BUILT_IN: &[&str] = &[
-    // `ReadBoundary` keeps `.git` out whatever the rules say. It stays here so that the
-    // built-in rules remain the 24 patterns that derived rules are compared with.
+    // `ReadBoundary` keeps `.git` out of the watcher, but `NoiseRules::is_noise` judges recorded
+    // paths without it.
     ".git",
     ".venv/",
     "venv/",
@@ -46,6 +46,102 @@ const BUILT_IN: &[&str] = &[
     ".owncloudsync.log*",
     ".nextcloudsync.log*",
     ".nextcloudpermissions.log*",
+    // The rest are the patterns that the default exclude lists of at least two families of
+    // other tools agree on, without those that could hide research data. Order matters: a
+    // `!` line for a folder makes the pattern before it match files only, so that a folder
+    // named like the file, such as `model.o/`, stays research data.
+    //
+    // Compiled programs, libraries and object files, from C, Java, Emacs Lisp, gettext and
+    // libtool.
+    "*.a",
+    "!*.a/",
+    "*.class",
+    "!*.class/",
+    "*.elc",
+    "!*.elc/",
+    "*.gmo",
+    "!*.gmo/",
+    "*.la",
+    "!*.la/",
+    "*.lo",
+    "!*.lo/",
+    "*.loT",
+    "!*.loT/",
+    // The saved firmware settings of a VMware virtual machine.
+    "*.nvram",
+    "!*.nvram/",
+    // Object files.
+    "*.o",
+    "!*.o/",
+    // What `patch` and merge tools leave when a change does not apply cleanly.
+    "*.orig",
+    "!*.orig/",
+    "*.rej",
+    "!*.rej/",
+    // Shared libraries.
+    "*.so",
+    "!*.so/",
+    // Emacs locks are links, never folders.
+    "!.#*/",
+    // The macOS Finder's metadata, also in lower case and with a suffix that sync clients add.
+    ".DS_Store*",
+    "!.DS_Store*/",
+    ".ds_store",
+    "!.ds_store/",
+    // Emacs auto-save files are never folders.
+    r"!\#*#/",
+    // What autoconf, a `configure` script and libtool write while they build.
+    "autom4te",
+    "!autom4te/",
+    "confdefs.h",
+    "!confdefs.h/",
+    "config.status",
+    "!config.status/",
+    "confstat",
+    "!confstat/",
+    "conftest",
+    "!conftest/",
+    // The folder settings of Windows Explorer.
+    "desktop.ini",
+    "!desktop.ini/",
+    "libtool",
+    "!libtool/",
+    // The thumbnail cache of Windows Explorer.
+    "thumbs.db",
+    "!thumbs.db/",
+    // Temporary files of Microsoft Office.
+    "~*.tmp",
+    "!~*.tmp/",
+    // Files that Syncthing is still downloading.
+    "~syncthing~*",
+    "!~syncthing~*/",
+    // Compiled Python.
+    "*.pyc",
+    "*.pyo",
+    // Swap files of Kate and of Vim beyond the three above.
+    ".*.kate-swp",
+    ".*.sw?",
+    // The resource forks that macOS writes on drives without its own file system.
+    "._*",
+    // The folders of Bazaar, Mercurial, Jujutsu and Subversion.
+    ".bzr",
+    ".hg",
+    ".jj/",
+    ".svn",
+    // Temporary files of LibreOffice and of other office suites.
+    ".~*",
+    // Syncthing's marker, ignore file and old versions at the top of a synced folder.
+    "/.stfolder",
+    "/.stignore",
+    "/.stversions",
+    // The folders of CVS and darcs, the Windows thumbnail cache and compiled Python by their
+    // usual capitalisation and form.
+    "CVS",
+    "Thumbs.db",
+    "__pycache__",
+    "_darcs",
+    // Where crash reporters collect core dumps.
+    "core-dumps/",
 ];
 
 /// The file that marks a folder as a cache, as the Cache Directory Tagging
@@ -72,7 +168,7 @@ impl NoiseRules {
         Self::build(&builder)
     }
 
-    /// The 24 rules fair-witness uses when a project adds none.
+    /// The rules fair-witness uses when a project adds none.
     pub fn built_in() -> Self {
         Self::new(BUILT_IN.iter().copied()).expect("the built-in rules are valid")
     }
@@ -179,9 +275,12 @@ mod tests {
             .unwrap();
 
         let rules = NoiseRules::of_project(root.path()).unwrap().rules;
+        let built_in = NoiseRules::built_in().rules;
 
-        assert_eq!(rules.num_ignores(), BUILT_IN.len() as u64);
-        assert_eq!(rules.num_whitelists(), 0);
+        assert_eq!(
+            (rules.num_ignores(), rules.num_whitelists()),
+            (built_in.num_ignores(), built_in.num_whitelists())
+        );
     }
 
     #[test]
@@ -255,6 +354,50 @@ mod tests {
                 "downloads/era5-2026-10.nc",
                 "data/campaign-2026-04.csv",
                 "data/sync_status.db",
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_build_output_and_system_files_but_keeps_data_named_like_them() {
+        let rules = NoiseRules::built_in();
+        let paths = [
+            ("model.o", false),
+            ("model.o", true),
+            ("model.o/weights.csv", false),
+            ("results.orig", false),
+            ("results.orig.csv", false),
+            ("src/Analysis.class", false),
+            ("scripts/__pycache__/clean.cpython-312.pyc", false),
+            ("scripts/clean.pyc", false),
+            ("photos/Thumbs.db", false),
+            ("photos/._site-04.jpg", false),
+            ("photos/site-04.jpg", false),
+            ("archive/.hg/store/data", false),
+            ("archive/.svn", true),
+            ("archive/hg-export.csv", false),
+            (".stversions/data.csv", false),
+            ("survey/.stversions/answers.csv", false),
+            ("conftest", true),
+            ("conftest/cases.csv", false),
+        ];
+
+        let kept: Vec<(&str, bool)> = paths
+            .into_iter()
+            .filter(|(path, is_dir)| !rules.is_noise(Path::new(path), *is_dir))
+            .collect();
+
+        assert_eq!(
+            kept,
+            [
+                ("model.o", true),
+                ("model.o/weights.csv", false),
+                ("results.orig.csv", false),
+                ("photos/site-04.jpg", false),
+                ("archive/hg-export.csv", false),
+                ("survey/.stversions/answers.csv", false),
+                ("conftest", true),
+                ("conftest/cases.csv", false),
             ]
         );
     }
