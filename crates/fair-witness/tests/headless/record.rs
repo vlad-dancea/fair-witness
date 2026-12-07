@@ -295,3 +295,128 @@ fn records_every_file_of_a_burst_or_a_gap() {
         );
     }
 }
+
+/// How Windows ends `record` when the user closes its window, signs out or shuts down.
+#[cfg(windows)]
+mod windows {
+    use std::fs;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    use serde_json::Value;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, TRUE};
+    use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ENDSESSION_LOGOFF, EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW,
+        WM_CLOSE, WM_ENDSESSION,
+    };
+    use windows_sys::core::BOOL;
+
+    use crate::harness::{Run, lines};
+
+    #[test]
+    fn writes_its_stop_line_when_the_user_signs_out() {
+        let root = tempfile::tempdir().unwrap();
+        let here = root.path().canonicalize().unwrap();
+        let mut recorder = Run::record(&here);
+        recorder.stderr_until("Recording");
+
+        // Windows sends this to every top-level window once the user agreed to sign out.
+        post(
+            recorder.child.id(),
+            None,
+            WM_ENDSESSION,
+            1,
+            ENDSESSION_LOGOFF as LPARAM,
+        );
+
+        assert_eq!(recorder.exit_code(), Some(0));
+        assert_stopped(&here);
+    }
+
+    #[test]
+    fn writes_its_stop_line_when_its_console_window_closes() {
+        let root = tempfile::tempdir().unwrap();
+        let here = root.path().canonicalize().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_fair-witness"))
+            .current_dir(&here)
+            .arg("record")
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = lines(child.stderr.take().unwrap());
+        let mut recorder = Run::adopt(child, stderr);
+        recorder.stderr_until("Recording");
+
+        // The close button of the window sends this.
+        post(
+            recorder.child.id(),
+            Some("ConsoleWindowClass"),
+            WM_CLOSE,
+            0,
+            0,
+        );
+
+        assert_eq!(recorder.exit_code(), Some(0));
+        assert_stopped(&here);
+    }
+
+    fn assert_stopped(here: &std::path::Path) {
+        let events = fs::read_to_string(here.join(".fair-witness/recording/events.jsonl")).unwrap();
+        let last: Value = serde_json::from_str(events.lines().last().unwrap()).unwrap();
+        assert_eq!(
+            (&last["record"], &last["reason"]),
+            (&"stop".into(), &"stopped".into())
+        );
+    }
+
+    /// Posts `message` to each top-level window of process `id`, or only to those of `class`.
+    fn post(id: u32, class: Option<&str>, message: u32, wparam: usize, lparam: LPARAM) {
+        struct Post<'a> {
+            id: u32,
+            class: Option<&'a str>,
+            message: u32,
+            wparam: usize,
+            lparam: LPARAM,
+            posted: usize,
+        }
+        unsafe extern "system" fn each(window: HWND, post: LPARAM) -> BOOL {
+            // SAFETY: `post` is the `Post` that `EnumWindows` was given, alive until it returns.
+            let post = unsafe { &mut *(post as *mut Post) };
+            let mut owner = 0;
+            let mut name = [0u16; 64];
+            // SAFETY: `window` is a window Windows enumerates, and the buffers are valid.
+            let (owner, name) = unsafe {
+                GetWindowThreadProcessId(window, &mut owner);
+                let length = GetClassNameW(window, name.as_mut_ptr(), name.len() as i32);
+                (
+                    owner,
+                    String::from_utf16_lossy(&name[..length.max(0) as usize]),
+                )
+            };
+            if owner == post.id && post.class.is_none_or(|class| class == name) {
+                // SAFETY: posting does not wait for the window, which may belong to any process.
+                unsafe { PostMessageW(window, post.message, post.wparam, post.lparam) };
+                post.posted += 1;
+            }
+            TRUE
+        }
+        let mut post = Post {
+            id,
+            class,
+            message,
+            wparam,
+            lparam,
+            posted: 0,
+        };
+        // SAFETY: `post` outlives the enumeration, and `each` only reads it as a `Post`.
+        unsafe { EnumWindows(Some(each), &mut post as *mut Post as LPARAM) };
+        assert!(
+            post.posted > 0,
+            "process {id} has no window of the class {class:?}"
+        );
+    }
+}

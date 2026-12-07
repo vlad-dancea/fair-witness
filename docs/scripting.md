@@ -128,7 +128,7 @@ A `dmp_status` event comes when the version, the line that names the DMP, or the
 
 ## Stopping and exit codes
 
-`--headless` stops and exits with 0 when stdin closes, on `Ctrl+C` or on SIGTERM, even while it is still starting. It exits with 1 instead when nothing reads stdout and it cannot write out the events it has within 2 seconds. While it runs, at most 1,000 events wait to be written. When stdout is not read fast enough to catch up for 30 seconds, `run` stops and exits with 1 as well. [Exit codes](commands.md#exit-codes) lists the other cases.
+`--headless` stops and exits with 0 when stdin closes, on `Ctrl+C` or on SIGTERM, even while it is still starting. On Windows, it also stops when its console window closes, the user signs out or Windows shuts down. It exits with 1 instead when nothing reads stdout and it cannot write out the events it has within 2 seconds. While it runs, at most 1,000 events wait to be written. When stdout is not read fast enough to catch up for 30 seconds, `run` stops and exits with 1 as well. [Exit codes](commands.md#exit-codes) lists the other cases.
 
 `--headless` never asks you to log in to DAMAP. When the saved login has expired as `run` starts, `run` falls back to the saved copy of the DMP, or fails if there is none. When the login expires later, the reviews go on as [When the DMP changes](how-reviews-work.md#when-the-dmp-changes) describes.
 
@@ -174,7 +174,7 @@ With a DMP and a model, a set that fails its review is tried again in place, aft
 
 ### Stopping and exit codes
 
-`replay` ends by itself after the last commit's set is decided, with exit code 0. A closed stdin does not stop it, so a script can run it with `</dev/null`. `Ctrl+C` or SIGTERM stops it once the git command in progress ends, with exit code 0. `replay` removes the clone before it exits.
+`replay` ends by itself after the last commit's set is decided, with exit code 0. A closed stdin does not stop it, so a script can run it with `</dev/null`. `Ctrl+C` or SIGTERM stops it once the git command in progress ends, with exit code 0. On Windows, so do closing its console window, signing out and shutting down, but Windows ends `replay` a few seconds later, whether the git command has ended or not. `replay` removes the clone before it exits.
 
 It exits with 2 before it prints an event when it cannot start. Examples are a repository that cannot be cloned, a revision git does not know, a DMP file that cannot be read, a model the API refuses, or `--dmp-file` without a model. It exits with 1 after a `watch_stopped` event, which `replay` prints when git cannot check out or read a commit, and when nothing reads its events, as for `run`. It also exits with 1, and prints no event, when a bug in `replay` stops it before the last commit, so that a script never takes the events it got for a whole history.
 

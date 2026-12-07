@@ -4,6 +4,8 @@ mod headless;
 mod model_settings;
 mod notifications;
 mod prompts;
+#[cfg(windows)]
+mod session_end;
 mod setup;
 mod tui;
 
