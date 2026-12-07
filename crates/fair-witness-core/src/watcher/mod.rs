@@ -75,8 +75,10 @@ enum Watching {
     #[allow(dead_code, reason = "held to keep the watches, read only by tests")]
     On(Debouncer<RecommendedWatcher, RecommendedCache>),
     /// The system stopped watching the project folder, but the debouncer still holds the events
-    /// from before. It hands them on by `at`, two debounces after the error came. Watching stops
-    /// for the reason given once `at` has passed, the channel is empty and no doubt is pending.
+    /// from before. It hands them on by `at`, two debounces after the error came, unless its
+    /// thread stalls. Watching stops for the reason given once `at` has passed, the channel is
+    /// empty and no doubt is pending. Files on a share that went away cannot be read, so their
+    /// changes may still go unseen.
     Stopping {
         #[allow(dead_code, reason = "held to hand on the events it holds")]
         debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
