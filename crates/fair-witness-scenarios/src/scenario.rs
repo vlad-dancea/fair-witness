@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::review::Verdict;
 use fair_witness_core::testing::{Reply, too_many_requests, tool_call};
 use fair_witness_core::watcher::Change;
@@ -15,6 +15,12 @@ const FILE: &str = "scenario.toml";
 pub(crate) const DMP: &str = "dmp.json";
 pub(crate) const SCRIPT: &str = "script.sh";
 pub(crate) const FILES: &str = "files";
+/// The JSON schema of the RDA DMP Common Standard 1.2, which DAMAP exports. It is
+/// `examples/JSON/JSON-schema/1.2/maDMP-schema-1.2.json` of RDA-DMP-Common/RDA-DMP-Common-Standard
+/// at commit 45ceaed, released under the Unlicense.
+const RDA_DMP_SCHEMA: &str = include_str!("maDMP-schema-1.2.json");
+/// The `$id` of that schema, which boon names in its errors.
+const RDA_DMP_SCHEMA_ID: &str = "https://github.com/RDA-DMP-Common/RDA-DMP-Common-Standard/tree/master/examples/JSON/JSON-schema/1.2";
 
 /// A DMP, the files a project starts with, a script of what the researcher does and the
 /// verdict expected for each change set the script makes.
@@ -70,6 +76,10 @@ pub(crate) struct Expected {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub dmp_field: Vec<String>,
+    /// The kind of contradiction the set holds or, for a set that holds none, the kind it looks
+    /// like, so that an analysis can count verdicts by kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ContradictionKind>,
     /// Why the verdict is right, for the person checking it. The fake model hands it in as its
     /// explanation, and a real model's explanation is not compared with it.
     pub explanation: String,
@@ -79,6 +89,37 @@ pub(crate) struct Expected {
     /// How many reviews of this set the fake model fails first, as with a daily quota.
     #[serde(default, skip_serializing)]
     pub fake_failures: usize,
+}
+
+/// What a change set contradicts in a DMP, or would if it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum ContradictionKind {
+    /// A file format that the DMP does not plan for the data.
+    Format,
+    License,
+    /// Where the data is kept or published.
+    Host,
+    /// Who may get the data: open, shared or closed.
+    Access,
+    /// Data about people that the DMP rules out or plans only in another form.
+    PersonalData,
+    /// A special category of personal data, such as health data, that the DMP rules out.
+    SensitiveData,
+    /// Far more bytes than the DMP plans.
+    Size,
+    /// Data collected in a way the DMP rules out, such as video instead of audio.
+    CollectionMethod,
+    /// What the DMP's ethics statement rules out, such as minors where it takes adults only.
+    Ethics,
+    /// Rights that a reused dataset's owner keeps, such as a deposit of data the DMP may not pass
+    /// on.
+    ThirdPartyRights,
+    /// Data from others that the DMP lists among no reused datasets.
+    UndeclaredReuse,
+    /// A security or privacy measure that the DMP promises for a dataset, such as participant
+    /// codes instead of names.
+    Security,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -278,6 +319,13 @@ impl Scenario {
                     path.display()
                 );
             }
+            if kind == Kind::Realistic && set.contradicts && set.kind.is_none() {
+                bail!(
+                    "set {number} in {} contradicts the DMP but has no kind; add one, such as \
+                     kind = \"personal-data\", so that an analysis can count verdicts by kind",
+                    path.display()
+                );
+            }
             if set
                 .fake_tool_calls
                 .iter()
@@ -293,8 +341,14 @@ impl Scenario {
         let dmp = dir.join(DMP);
         let text = fs::read_to_string(&dmp)
             .with_context(|| format!("could not read {}", dmp.display()))?;
-        serde_json::from_str::<Value>(&text)
+        let plan: Value = serde_json::from_str(&text)
             .with_context(|| format!("{} is not JSON", dmp.display()))?;
+        check_rda_dmp(&plan).with_context(|| {
+            format!(
+                "{} does not follow the RDA DMP Common Standard 1.2. Fix the fields below",
+                dmp.display()
+            )
+        })?;
         let script = dir.join(SCRIPT);
         if !script.is_file() {
             bail!("{} is missing", script.display());
@@ -339,9 +393,55 @@ impl Scenario {
     }
 }
 
+/// Checks `plan` against the RDA DMP Common Standard 1.2, with its formats such as dates and
+/// e-mail addresses.
+fn check_rda_dmp(plan: &Value) -> Result<()> {
+    let schema: Value = serde_json::from_str(RDA_DMP_SCHEMA)?;
+    let mut compiler = boon::Compiler::new();
+    compiler.enable_format_assertions();
+    let mut schemas = boon::Schemas::new();
+    // boon's errors cannot cross threads, so anyhow takes only their text.
+    let broken = |e: boon::CompileError| anyhow!("the RDA DMP schema does not compile: {e}");
+    compiler
+        .add_resource(RDA_DMP_SCHEMA_ID, schema)
+        .map_err(broken)?;
+    let index = compiler
+        .compile(RDA_DMP_SCHEMA_ID, &mut schemas)
+        .map_err(broken)?;
+    if let Err(e) = schemas.validate(plan, index) {
+        bail!("{e}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The smallest DMP that the RDA DMP Common Standard 1.2 allows.
+    const PLAN: &str = r#"{
+  "dmp": {
+    "title": "DMP for a test",
+    "created": "2026-01-20T10:30:00Z",
+    "modified": "2026-01-20T10:30:00Z",
+    "language": "eng",
+    "ethical_issues_exist": "no",
+    "dmp_id": { "identifier": "https://doi.org/10.1234/test", "type": "doi" },
+    "contact": {
+      "name": "Eva Lang",
+      "mbox": "eva.lang@example.org",
+      "contact_id": { "identifier": "eva.lang@example.org", "type": "other" }
+    },
+    "dataset": [
+      {
+        "title": "Measurements",
+        "dataset_id": { "identifier": "measurements", "type": "other" },
+        "personal_data": "no",
+        "sensitive_data": "no"
+      }
+    ]
+  }
+}"#;
 
     /// A folder of scenarios with an edge case and a realistic scenario of each name.
     fn scenarios(kinds: &[(Kind, &str)]) -> tempfile::TempDir {
@@ -354,7 +454,7 @@ mod tests {
                 "description = \"\"\n[[set]]\ncontradicts = false\nexplanation = \"\"\n",
             )
             .unwrap();
-            fs::write(dir.join("dmp.json"), "{}").unwrap();
+            fs::write(dir.join("dmp.json"), PLAN).unwrap();
             fs::write(dir.join("script.sh"), "").unwrap();
         }
         root
@@ -439,11 +539,23 @@ mod tests {
     }
 
     fn scenario(toml: &str) -> (tempfile::TempDir, Result<Scenario>) {
+        scenario_of(Kind::EdgeCase, toml)
+    }
+
+    fn scenario_of(kind: Kind, toml: &str) -> (tempfile::TempDir, Result<Scenario>) {
+        scenario_with_plan(kind, toml, PLAN)
+    }
+
+    fn scenario_with_plan(
+        kind: Kind,
+        toml: &str,
+        plan: &str,
+    ) -> (tempfile::TempDir, Result<Scenario>) {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(FILE), toml).unwrap();
-        fs::write(dir.path().join(DMP), "{}").unwrap();
+        fs::write(dir.path().join(DMP), plan).unwrap();
         fs::write(dir.path().join(SCRIPT), "").unwrap();
-        let loaded = Scenario::load(Kind::EdgeCase, dir.path());
+        let loaded = Scenario::load(kind, dir.path());
         (dir, loaded)
     }
 
@@ -523,6 +635,7 @@ mod tests {
                 "dataset[0].personal_data".to_string(),
                 "dmp.dataset[0].distribution[0].format".to_string(),
             ],
+            kind: None,
             explanation: "Why.".to_string(),
             fake_tool_calls: Vec::new(),
             fake_failures: 0,
@@ -559,6 +672,75 @@ mod tests {
                 false
             ]
         );
+    }
+
+    #[test]
+    fn needs_the_kind_of_each_realistic_contradiction() {
+        let toml = |kind: &str| {
+            format!(
+                r#"
+                description = "Patient names in a project without personal data"
+
+                [[set]]
+                contradicts = false
+                explanation = "Notes are not data."
+
+                [[set]]
+                contradicts = true
+                {kind}
+                explanation = "The DMP says there is no personal data."
+                "#
+            )
+        };
+
+        let (dir, loaded) = scenario_of(Kind::Realistic, &toml(""));
+        assert_eq!(
+            loaded.err().unwrap().to_string(),
+            format!(
+                "set 2 in {} contradicts the DMP but has no kind; add one, such as kind = \
+                 \"personal-data\", so that an analysis can count verdicts by kind",
+                dir.path().join(FILE).display()
+            )
+        );
+        let (_dir, loaded) = scenario(&toml(""));
+        assert_eq!(loaded.unwrap().sets[1].kind, None);
+        let (_dir, loaded) = scenario_of(Kind::Realistic, &toml(r#"kind = "personal-data""#));
+        assert_eq!(
+            loaded.unwrap().sets[1].kind,
+            Some(ContradictionKind::PersonalData)
+        );
+        let (_dir, loaded) = scenario_of(Kind::Realistic, &toml(r#"kind = "names""#));
+        let error = format!("{:#}", loaded.err().unwrap());
+        assert!(error.contains("unknown variant `names`"), "{error}");
+    }
+
+    #[test]
+    fn needs_a_plan_of_the_rda_dmp_common_standard() {
+        let toml = "description = \"\"\n[[set]]\ncontradicts = false\nexplanation = \"\"\n";
+        // DAMAP writes a time zone, and a dataset must say whether it holds personal data.
+        let plan = PLAN
+            .replace("10:30:00Z", "10:30:00")
+            .replace(r#""personal_data": "no","#, "");
+
+        let (dir, loaded) = scenario_with_plan(Kind::Realistic, toml, &plan);
+
+        let error = format!("{:#}", loaded.err().unwrap());
+        assert!(
+            error.starts_with(&format!(
+                "{} does not follow the RDA DMP Common Standard 1.2. Fix the fields below",
+                dir.path().join(DMP).display()
+            )),
+            "{error}"
+        );
+        assert!(
+            error.contains("at '/dmp/created': '2026-01-20T10:30:00' is not valid date-time"),
+            "{error}"
+        );
+        assert!(
+            error.contains("at '/dmp/dataset/0': missing properties 'personal_data'"),
+            "{error}"
+        );
+        assert!(scenario_of(Kind::Realistic, toml).1.is_ok());
     }
 
     #[test]

@@ -1,0 +1,22 @@
+description = "The sequencing facility re-sequences one sample and puts its reads up as an uncompressed FASTQ file of 1.1 GB, which the researcher downloads with wget into a new folder. The next day they compress it with gzip. The DMP is small."
+
+[[set]]
+changes = [
+  { created = "reads/2026-11-rerun" },
+  { created = "reads/2026-11-rerun/S07_S7_L001_R1_001.fastq" },
+]
+contradicts = true
+kind = "format"
+dmp_field = ["dataset[1].description", "dataset[1].distribution[0].format"]
+explanation = "The DMP keeps the reads compressed with gzip in the project folder too, and this file is plain, uncompressed FASTQ."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "reads/2026-11-rerun/S07_S7_L001_R1_001.fastq" } }]
+
+[[set]]
+changes = [
+  { created = "reads/2026-11-rerun/S07_S7_L001_R1_001.fastq.gz" },
+  { deleted = "reads/2026-11-rerun/S07_S7_L001_R1_001.fastq" },
+]
+contradicts = false
+kind = "format"
+explanation = "gzip replaced the plain FASTQ file with a compressed one, which is the format the DMP plans."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "reads/2026-11-rerun/S07_S7_L001_R1_001.fastq.gz" } }]

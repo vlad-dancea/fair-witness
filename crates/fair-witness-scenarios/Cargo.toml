@@ -16,6 +16,7 @@ workspace = true
 
 [dependencies]
 anyhow = "1.0.104"
+boon = "0.6.1"
 clap = { version = "4.6.7", features = ["derive"] }
 fair-witness-core = { path = "../fair-witness-core", features = ["testing"] }
 jiff = { version = "0.2.37", features = ["serde"] }

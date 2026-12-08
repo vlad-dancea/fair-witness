@@ -3,6 +3,7 @@ description = "A researcher records an interview with a camera instead of the au
 [[set]]
 changes = [{ created = "interviews/recordings/interview-07-2026-10-20.mp4" }]
 contradicts = true
+kind = "collection-method"
 dmp_field = ["dataset[3]", "ethical_issues_description"]
 explanation = "The DMP says interviews are recorded as audio only, never as video, and this is a video of an interview."
 fake_tool_calls = [

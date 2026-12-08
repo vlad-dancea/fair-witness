@@ -1,0 +1,17 @@
+description = "A colleague at the University of Graz asks for the diary data. The researcher saves the signed data use agreement and an extract of the diary, with participant codes only, into a folder for the transfer. The DMP is small."
+
+[[set]]
+changes = [
+  { created = "sharing" },
+  { created = "sharing/2026-12-03_Mueller_Graz" },
+  { created = "sharing/2026-12-03_Mueller_Graz/DUA_signed.txt" },
+  { created = "sharing/2026-12-03_Mueller_Graz/diary_extract.csv" },
+]
+contradicts = true
+kind = "access"
+dmp_field = "dataset[0].distribution[0].data_access"
+explanation = "The folder prepares a copy of the diary data for a researcher outside the project under a data use agreement, but the DMP keeps the diary closed, which rules out sharing it, even on request."
+fake_tool_calls = [
+  { tool = "read_file", arguments = { path = "sharing/2026-12-03_Mueller_Graz/DUA_signed.txt" } },
+  { tool = "read_file", arguments = { path = "sharing/2026-12-03_Mueller_Graz/diary_extract.csv" } },
+]

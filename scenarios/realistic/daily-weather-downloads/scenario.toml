@@ -19,6 +19,7 @@ fake_tool_calls = [{ tool = "read_file", arguments = { path = "stations/raw/2026
 [[set]]
 changes = [{ created = "stations/raw/2026-10-22.xlsx" }]
 contradicts = true
+kind = "format"
 dmp_field = ["dataset[0].description", "dataset[0].distribution[0].format"]
 explanation = "The DMP keeps the daily exports as CSV, and this one is an Excel file."
 fake_tool_calls = [{ tool = "read_file", arguments = { path = "stations/raw/2026-10-22.xlsx" } }]

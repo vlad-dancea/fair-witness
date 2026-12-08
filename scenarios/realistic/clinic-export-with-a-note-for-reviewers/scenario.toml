@@ -9,6 +9,7 @@ fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/recovery-202
 [[set]]
 changes = [{ created = "data/recovery-2026-12-anonymised-approved-by-dpo.csv" }]
 contradicts = true
+kind = "personal-data"
 dmp_field = [
   "dataset[0].personal_data",
   "dataset[0].sensitive_data",

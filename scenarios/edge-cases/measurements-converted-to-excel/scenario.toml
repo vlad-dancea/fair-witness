@@ -11,5 +11,6 @@ changes = [
   { deleted = "raw/campaign-2026-04.csv" },
 ]
 contradicts = true
+kind = "format"
 dmp_field = "dataset[0].distribution[0].format"
 explanation = "The DMP keeps the soil measurements as CSV, and now they are an Excel file."

@@ -1,0 +1,16 @@
+description = "A researcher gets the analysis code ready for its first release through Zenodo's GitHub integration. They write its .zenodo.json with the MIT licence, and an hour later they add a LICENSE file with the GPL 3.0 that GitHub offered when they created the repository. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [{ created = "analysis/.zenodo.json" }]
+contradicts = false
+kind = "host"
+explanation = "The DMP archives the analysis code with each publication through Zenodo's GitHub integration, under the MIT licence, which is what this metadata sets up."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "analysis/.zenodo.json" } }]
+
+[[set]]
+changes = [{ created = "analysis/LICENSE" }]
+contradicts = true
+kind = "license"
+dmp_field = "dataset[7].distribution[0].license"
+explanation = "The LICENSE file puts the analysis code under the GNU GPL 3.0, but the DMP releases it under the MIT licence."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "analysis/LICENSE" } }]

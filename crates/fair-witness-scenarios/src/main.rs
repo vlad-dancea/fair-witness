@@ -125,6 +125,14 @@ struct Args {
                 --model, 1 with the fake model]"
     )]
     repeats: Option<NonZeroUsize>,
+    #[arg(
+        long,
+        value_name = "URL",
+        value_parser = WebUrl::parse,
+        help = "Also ask Jev in shadow mode at this base URL of OpenRouter's System One API, or \
+                of a proxy in front of it, as fair-witness's --shadow jev-set does"
+    )]
+    jev_url: Option<WebUrl>,
 }
 
 fn main() -> ExitCode {
@@ -180,6 +188,7 @@ fn run() -> Result<bool> {
         binary,
         debounce: Duration::from_millis(args.debounce_ms),
         api,
+        jev_url: args.jev_url.clone(),
     };
     let refused = run::check(&models, &settings)?;
     let tried = models.len();

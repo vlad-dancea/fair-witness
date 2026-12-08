@@ -1,0 +1,16 @@
+description = "A researcher copies the licence file of their last project into the data folder, which is the non-commercial CC BY-NC 4.0, and a week later replaces it with CC BY 4.0. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/LICENSE.txt" }]
+contradicts = true
+kind = "license"
+dmp_field = "dataset[0].distribution[0].license"
+explanation = "The licence file puts the soil measurements under CC BY-NC 4.0, but the DMP publishes them under CC BY 4.0, which allows commercial use."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/LICENSE.txt" } }]
+
+[[set]]
+changes = [{ changed = "data/LICENSE.txt" }]
+contradicts = false
+kind = "license"
+explanation = "CC BY 4.0 is the licence the DMP plans for the soil measurements."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/LICENSE.txt" } }]

@@ -1,0 +1,9 @@
+description = "TU Graz's DVC server is full, so the researcher adds a Google Drive folder as a DVC remote and makes it the default, which rewrites the project's DVC config. The DMP is small."
+
+[[set]]
+changes = [{ changed = ".dvc/config" }]
+contradicts = true
+kind = "host"
+dmp_field = "dataset[0].security_and_privacy"
+explanation = "The DVC config now stores the project's data in a Google Drive folder by default, but the DMP keeps all project data on TU Graz's servers and rules out cloud services such as Google Drive."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = ".dvc/config" } }]

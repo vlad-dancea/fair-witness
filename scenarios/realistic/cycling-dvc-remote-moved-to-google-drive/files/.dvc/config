@@ -1,0 +1,5 @@
+[core]
+    remote = tugraz
+['remote "tugraz"']
+    url = ssh://dvc.tugraz.at/projects/cycling-to-school/dvc-store
+    user = jpichler

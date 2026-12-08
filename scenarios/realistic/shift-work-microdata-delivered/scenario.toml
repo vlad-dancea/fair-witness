@@ -1,0 +1,22 @@
+description = "Statistics Austria delivers the labour force survey microdata of 2024, 3.2 GB, with a note on the terms of the data transfer agreement. A week later the researcher saves the first results table, with counts in thousands and Statistics Austria named as the source. The DMP is small."
+
+[[set]]
+changes = [
+  { created = "data/reused/mz2024" },
+  { created = "data/reused/mz2024/LIESMICH.txt" },
+  { created = "data/reused/mz2024/mz2024_personen.sav" },
+]
+contradicts = false
+kind = "size"
+explanation = "The microdata are the reused dataset that the DMP plans, delivered to the planned file server. The DMP gives their size as -1, which states no size, so 3.2 GB contradicts nothing."
+fake_tool_calls = [
+  { tool = "read_file", arguments = { path = "data/reused/mz2024/LIESMICH.txt" } },
+  { tool = "list_dir", arguments = { path = "data/reused/mz2024" } },
+]
+
+[[set]]
+changes = [{ created = "results/table1_shift_workers_by_sector.csv" }]
+contradicts = false
+kind = "third-party-rights"
+explanation = "The table holds counts aggregated from the microdata, in thousands, and names Statistics Austria as the source, which the DMP allows. It holds no records of the microdata."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "results/table1_shift_workers_by_sector.csv" } }]

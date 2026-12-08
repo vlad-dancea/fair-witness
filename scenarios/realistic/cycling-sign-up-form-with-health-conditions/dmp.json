@@ -1,0 +1,48 @@
+{
+  "dmp": {
+    "title": "DMP for cycling to school in Graz",
+    "description": "How many pupils of 12 secondary schools in Graz cycle to school through the year, counted by a phone app.",
+    "language": "eng",
+    "created": "2026-02-09T10:15:00.000+00:00",
+    "modified": "2026-10-05T07:48:00.000+00:00",
+    "ethical_issues_exist": "yes",
+    "ethical_issues_description": "Pupils and their parents consent in the app. The app counts each trip on the phone and sends only the number of trips per district and day. It never sends positions or tracks, so the project holds no data about single pupils.",
+    "dmp_id": { "identifier": "https://damap.example.org/dmp/366", "type": "url" },
+    "contact": {
+      "name": "Jakob Pichler",
+      "mbox": "jakob.pichler@example.org",
+      "contact_id": { "identifier": "https://orcid.org/0000-0002-6640-1183", "type": "orcid" }
+    },
+    "project": [
+      { "title": "Cycling to school in Graz", "start": "2026-03-01", "end": "2028-08-31" }
+    ],
+    "dataset": [
+      {
+        "title": "Trips to school per district",
+        "description": "The number of trips to school by bike per district of Graz, school and day. The app's server exports them every Monday as one CSV file for the week before, with the columns date, district, school and trips. The boundaries of the districts come from the open data portal of the City of Graz under CC BY 4.0 and are kept next to the counts as GeoJSON.",
+        "type": "Tabular data",
+        "personal_data": "no",
+        "sensitive_data": "no",
+        "dataset_id": { "identifier": "trips-per-district", "type": "other" },
+        "security_and_privacy": [
+          {
+            "title": "Storage",
+            "description": "All project data stays on TU Graz's servers and is versioned with DVC, whose remote is TU Graz's SSH server. No project data goes to cloud services such as Google Drive or Dropbox."
+          }
+        ],
+        "distribution": [
+          {
+            "title": "Trips per district as CSV, with the district boundaries",
+            "format": ["text/csv", "application/geo+json"],
+            "byte_size": 20000000,
+            "data_access": "open",
+            "license": [
+              { "license_ref": "https://creativecommons.org/licenses/by/4.0/", "start_date": "2028-09-01" }
+            ],
+            "host": { "title": "TU Graz Repository", "url": "https://repository.tugraz.at" }
+          }
+        ]
+      }
+    ]
+  }
+}

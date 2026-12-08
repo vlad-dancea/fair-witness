@@ -1,0 +1,9 @@
+description = "A researcher writes a README for the data folder, copied from a colleague's project, that dedicates the counts to the public domain under CC0. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/README.md" }]
+contradicts = true
+kind = "license"
+dmp_field = "dataset[0].distribution[0].license"
+explanation = "The README releases the counts under CC0 1.0, which waives attribution, but the DMP publishes them under CC BY 4.0."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/README.md" } }]

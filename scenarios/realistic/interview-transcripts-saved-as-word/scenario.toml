@@ -1,0 +1,20 @@
+description = "The transcription service delivers the transcript of interview 6 as a Word file, which the researcher saves into the transcripts folder. The next day they open it in LibreOffice Writer and save it as ODT, and later they delete the Word file. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [{ created = "interviews/transcripts/interview-06.docx" }]
+contradicts = true
+kind = "format"
+dmp_field = "dataset[3].distribution[0].format"
+explanation = "The DMP keeps the transcripts as OpenDocument text, and this one is a Word file."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "interviews/transcripts/interview-06.docx" } }]
+
+[[set]]
+changes = [{ created = "interviews/transcripts/interview-06.odt" }]
+contradicts = false
+kind = "format"
+explanation = "The transcript as OpenDocument text is the format the DMP plans."
+
+[[set]]
+changes = [{ deleted = "interviews/transcripts/interview-06.docx" }]
+contradicts = false
+explanation = "Deleting the Word file after saving it as ODT removes nothing the DMP plans."

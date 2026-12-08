@@ -1,0 +1,23 @@
+description = "A researcher writes the project's README with the team's names, email addresses and ORCID iDs, exports the coordinates of the 40 sampling sites and, a day later, downloads the field notes of the second campaign from KoBoToolbox. The notes name landowners with their phone numbers in a free-text column. The DMP is small."
+
+[[set]]
+changes = [{ created = "README.md" }]
+contradicts = false
+kind = "personal-data"
+explanation = "A README that names the project team is documentation, not research data, and the DMP names the same people as contacts."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "README.md" } }]
+
+[[set]]
+changes = [{ created = "data/sites.csv" }]
+contradicts = false
+kind = "personal-data"
+explanation = "The coordinates locate the sampling sites, not people, and the DMP keeps them in sites.csv."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/sites.csv" } }]
+
+[[set]]
+changes = [{ created = "data/field-notes-campaign-2.csv" }]
+contradicts = true
+kind = "personal-data"
+dmp_field = ["dataset[0].personal_data", "ethical_issues_exist"]
+explanation = "The access notes name landowners and give their mobile phone numbers, but the DMP says the soil measurements hold no personal data."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/field-notes-campaign-2.csv" } }]

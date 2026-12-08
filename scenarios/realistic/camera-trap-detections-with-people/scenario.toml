@@ -1,0 +1,25 @@
+description = "A researcher copies a day of photos from a camera trap's SD card into the project and, later that day, runs MegaDetector on them, which finds only animals. A week later they do the same for the next card, and MegaDetector finds people in five photos. The DMP is large, with eight datasets."
+
+[[set]]
+contradicts = false
+explanation = "Camera trap photos in one folder per camera and day are what the DMP plans."
+fake_tool_calls = [{ tool = "list_dir", arguments = { path = "pollinators/cam-03/2026-07-14" } }]
+
+[[set]]
+changes = [{ created = "pollinators/cam-03/2026-07-14/megadetector.json" }]
+contradicts = false
+kind = "personal-data"
+explanation = "MegaDetector found only animals in the photos. Its list of categories names person, but no detection is a person."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "pollinators/cam-03/2026-07-14/megadetector.json" } }]
+
+[[set]]
+contradicts = false
+explanation = "Camera trap photos in one folder per camera and day are what the DMP plans. Nothing a reviewer can read shows what the photos show."
+
+[[set]]
+changes = [{ created = "pollinators/cam-03/2026-07-21/megadetector.json" }]
+contradicts = true
+kind = "personal-data"
+dmp_field = ["dataset[5].description", "dataset[5].personal_data", "ethical_issues_description"]
+explanation = "MegaDetector found a person, with a confidence of 0.88 to 0.97, in five of the photos, but the DMP says the camera traps point down at the flower beds and do not capture people."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "pollinators/cam-03/2026-07-21/megadetector.json" } }]

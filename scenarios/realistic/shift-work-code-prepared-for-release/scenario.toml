@@ -1,0 +1,11 @@
+description = "The researcher gets the analysis code ready for its first release on Zenodo, a year before the date of the licence in the DMP. They add the MIT licence and Zenodo metadata for an open release today. The DMP is small."
+
+[[set]]
+changes = [
+  { created = "analysis-code/.zenodo.json" },
+  { created = "analysis-code/LICENSE" },
+]
+contradicts = false
+kind = "license"
+explanation = "The code goes to Zenodo as open software under the MIT licence, as the DMP plans. The DMP releases it without an embargo and calls the licence's start date the planned final release, so an earlier release contradicts nothing."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "analysis-code/.zenodo.json" } }]

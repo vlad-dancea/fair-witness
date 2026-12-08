@@ -1,0 +1,16 @@
+description = "The researcher saves two weekly exports of the sleep diary from LimeSurvey. For the second, a colleague has turned on the participant table's attributes in the export, so it also holds each participant's first name, last name and e-mail address. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/diary/limesurvey_survey_481276_2026-11-29.csv" }]
+contradicts = false
+kind = "security"
+explanation = "The export records each participant under a participant code and holds no names or e-mail addresses, as the DMP's pseudonymisation requires."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/diary/limesurvey_survey_481276_2026-11-29.csv" } }]
+
+[[set]]
+changes = [{ created = "data/diary/limesurvey_survey_481276_2026-12-06.csv" }]
+contradicts = true
+kind = "security"
+dmp_field = "dataset[0].security_and_privacy"
+explanation = "The export holds the first name, last name and e-mail address of each participant next to their code, but the DMP promises exports with participant codes and no names, e-mail addresses or other direct identifiers."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/diary/limesurvey_survey_481276_2026-12-06.csv" } }]

@@ -1,0 +1,16 @@
+description = "A researcher copies a finished PALM-4U run from the Vienna Scientific Cluster into the project: its parameter file and two NetCDF outputs of 46 GB and 3 GB. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [
+  { created = "simulations/run-07-greened" },
+  { created = "simulations/run-07-greened/run-07-greened_p3d" },
+  { created = "simulations/run-07-greened/run-07-greened_3d.000.nc" },
+  { created = "simulations/run-07-greened/run-07-greened_av_xy.000.nc" },
+]
+contradicts = false
+kind = "size"
+explanation = "The DMP plans PALM-4U runs whose NetCDF outputs are about 50 GB each, with their configuration as text, and this run is 49 GB."
+fake_tool_calls = [
+  { tool = "list_dir", arguments = { path = "simulations/run-07-greened" } },
+  { tool = "read_file", arguments = { path = "simulations/run-07-greened/run-07-greened_p3d" } },
+]

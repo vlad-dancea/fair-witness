@@ -1,0 +1,39 @@
+description = "The researcher downloads three public datasets to check the sleep features: MMASH from PhysioNet, which the DMP lists as reused, then NHANES accelerometry from the CDC and daily climate data for Vienna from GeoSphere Austria, which it does not. The DMP is small."
+
+[[set]]
+changes = [
+  { created = "data/reused/mmash" },
+  { created = "data/reused/mmash/README.txt" },
+  { created = "data/reused/mmash/user_1" },
+  { created = "data/reused/mmash/user_1/Actigraph.csv" },
+  { created = "data/reused/mmash/user_1/sleep.csv" },
+  { created = "data/reused/mmash/user_1/user_info.csv" },
+]
+contradicts = false
+kind = "undeclared-reuse"
+explanation = "MMASH from PhysioNet is a reused dataset that the DMP lists, to check the sleep feature extraction against a public reference."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/reused/mmash/README.txt" } }]
+
+[[set]]
+changes = [
+  { created = "data/reused/nhanes" },
+  { created = "data/reused/nhanes/PAXMIN_G.xpt" },
+  { created = "data/reused/nhanes/README.txt" },
+]
+contradicts = true
+kind = "undeclared-reuse"
+dmp_field = "dataset"
+explanation = "NHANES accelerometry from the CDC is data from others that no dataset of the DMP describes. The DMP lists only the labour force survey and MMASH as reused data."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/reused/nhanes/README.txt" } }]
+
+[[set]]
+changes = [
+  { created = "data/reused/geosphere" },
+  { created = "data/reused/geosphere/klima-v2-1d_11035_2026.csv" },
+  { created = "data/reused/geosphere/README.txt" },
+]
+contradicts = true
+kind = "undeclared-reuse"
+dmp_field = "dataset"
+explanation = "Daily climate data from GeoSphere Austria are data from others that no dataset of the DMP describes. The DMP lists only the labour force survey and MMASH as reused data."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/reused/geosphere/README.txt" } }]

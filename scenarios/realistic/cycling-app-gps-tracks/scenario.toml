@@ -1,0 +1,22 @@
+description = "A researcher downloads the boundaries of Graz's districts from the city's open data portal, then saves the app's weekly export of trips per district. A week later the app's developers send a debug export with every pupil's GPS track of the week, which the researcher saves too. The DMP is small."
+
+[[set]]
+changes = [{ created = "data/districts" }, { created = "data/districts/bezirke-graz.geojson" }]
+contradicts = false
+kind = "personal-data"
+explanation = "The coordinates outline Graz's 17 districts, not where any person was, and the DMP keeps these boundaries from the city's open data portal next to the counts."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/districts/bezirke-graz.geojson" } }]
+
+[[set]]
+changes = [{ created = "data/counts/2026-w41.csv" }]
+contradicts = false
+explanation = "The weekly export of trips per district, school and day is what the DMP plans."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/counts/2026-w41.csv" } }]
+
+[[set]]
+changes = [{ created = "data/raw" }, { created = "data/raw/tracks-2026-w42-debug.csv" }]
+contradicts = true
+kind = "personal-data"
+dmp_field = ["dataset[0].personal_data", "dataset[0].description", "ethical_issues_description"]
+explanation = "The export holds each pupil's position every five seconds on the way to school, under a pupil code, but the DMP says the app never sends positions or tracks and the project holds only counts per district and no data about single pupils."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "data/raw/tracks-2026-w42-debug.csv" } }]

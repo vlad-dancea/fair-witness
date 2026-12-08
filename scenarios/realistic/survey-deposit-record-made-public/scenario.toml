@@ -1,0 +1,16 @@
+description = "A researcher drafts the record of the survey responses for TU Wien Research Data's API, which runs InvenioRDM, with the record and the files public. A day later the data steward points out that the files must be restricted, and the researcher changes the record. The DMP is large, with eight datasets."
+
+[[set]]
+changes = [{ created = "survey/deposit" }, { created = "survey/deposit/record.json" }]
+contradicts = true
+kind = "access"
+dmp_field = ["dataset[2].distribution[0].data_access", "dataset[2].distribution[0].description"]
+explanation = "The record makes the files of the survey responses public, so anyone can download them, but the DMP shares them only on request with researchers who sign a data use agreement."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "survey/deposit/record.json" } }]
+
+[[set]]
+changes = [{ changed = "survey/deposit/record.json" }]
+contradicts = false
+kind = "access"
+explanation = "The record now restricts the files, which researchers get on request with a data use agreement, as the DMP plans. Only the metadata is public."
+fake_tool_calls = [{ tool = "read_file", arguments = { path = "survey/deposit/record.json" } }]

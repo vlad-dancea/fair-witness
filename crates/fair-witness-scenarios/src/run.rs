@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use fair_witness_core::model::{Effort, ModelChoice};
+use fair_witness_core::net::WebUrl;
 use fair_witness_core::project::AiConfig;
 use fair_witness_core::review::secret::hide;
 use fair_witness_core::review::{Api, ChoiceCheck, ModelReviewer};
@@ -50,6 +51,8 @@ pub(crate) struct Settings {
     pub debounce: Duration,
     /// The API of the real models.
     pub api: Api,
+    /// Where fair-witness asks Jev in shadow mode, if it does.
+    pub jev_url: Option<WebUrl>,
 }
 
 /// The model that reviews the change sets of a run.
@@ -285,11 +288,16 @@ fn witness_command(
         // fake model answers only what the scenario expects.
         .arg("--skip-model-check")
         // Shadow mode changes no review, so every run also says what the pre-filters would do.
-        .arg("--shadow=file-types")
-        .arg(format!(
-            "--debounce-ms={}",
-            settings.debounce_for(scenario).as_millis()
-        ));
+        .arg("--shadow=file-types");
+    if let Some(url) = &settings.jev_url {
+        command
+            .arg("--shadow=jev-set")
+            .arg(format!("--jev-url={}", url.as_str()));
+    }
+    command.arg(format!(
+        "--debounce-ms={}",
+        settings.debounce_for(scenario).as_millis()
+    ));
     if model.mode() == Mode::Fake {
         command.arg(format!("--retry-wait-ms={}", FAKE_RETRY_WAIT.as_millis()));
     }
@@ -740,6 +748,7 @@ mod tests {
             binary: PathBuf::from("fair-witness"),
             debounce: Duration::from_millis(500),
             api: api("https://api.example.org/v1", Some("sk-secret")),
+            jev_url: Some(WebUrl::parse("http://localhost:8412/api/v1").unwrap()),
         };
         let real = Model::Real(AiConfig {
             url: "https://api.example.org/v1".to_string(),
@@ -785,6 +794,8 @@ mod tests {
                 "--effort=high",
                 "--skip-model-check",
                 "--shadow=file-types",
+                "--shadow=jev-set",
+                "--jev-url=http://localhost:8412/api/v1",
                 "--debounce-ms=500"
             ]
         );
@@ -817,6 +828,7 @@ mod tests {
             binary: PathBuf::from("fair-witness"),
             debounce: Duration::from_millis(500),
             api: api(&url, Some("sk-secret")),
+            jev_url: None,
         };
 
         let refused = check(

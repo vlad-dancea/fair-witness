@@ -1,0 +1,147 @@
+{
+  "dmp": {
+    "title": "DMP for the study Shift work, sleep and mood",
+    "description": "How rotating shift schedules relate to sleep and mood in hospital and logistics workers.",
+    "created": "2026-02-16T09:20:00Z",
+    "modified": "2026-10-05T14:02:00Z",
+    "language": "eng",
+    "dmp_id": { "identifier": "https://doi.org/10.82041/dmp.shiftsleep", "type": "doi" },
+    "contact": {
+      "name": "Lena Hofer",
+      "mbox": "lena.hofer@uni.example.ac.at",
+      "contact_id": { "identifier": "https://orcid.org/0000-0002-4410-8817", "type": "orcid" }
+    },
+    "contributor": [
+      {
+        "name": "Lena Hofer",
+        "mbox": "lena.hofer@uni.example.ac.at",
+        "contributor_id": { "identifier": "https://orcid.org/0000-0002-4410-8817", "type": "orcid" },
+        "role": ["Project Leader", "Data Manager"]
+      },
+      {
+        "name": "Jakob Wagner",
+        "mbox": "jakob.wagner@uni.example.ac.at",
+        "contributor_id": { "identifier": "jakob.wagner@uni.example.ac.at", "type": "other" },
+        "role": ["Data Collector"]
+      }
+    ],
+    "project": [
+      {
+        "title": "Shift work, sleep and mood",
+        "acronym": "SHIFTSLEEP",
+        "description": "A 14-day diary and actigraphy study of 120 adult shift workers in two hospitals and a logistics centre in Vienna.",
+        "start": "2026-03-01",
+        "end": "2028-02-29"
+      }
+    ],
+    "ethical_issues_exist": "yes",
+    "ethical_issues_report": "https://ethics.uni.example.ac.at/decisions/EK-2026-014",
+    "ethical_issues_description": "The university ethics committee approved the study (EK 2026-014). Only adults aged 18 or older take part. The study collects no clinical diagnoses. The participants' employers receive only results aggregated over at least 10 participants, never results of single participants.",
+    "dataset": [
+      {
+        "title": "Sleep diary and mood questionnaire",
+        "dataset_id": { "identifier": "shiftsleep-diary", "type": "other" },
+        "description": "Daily bed and wake times and PANAS mood scores per participant code, exported from the university's LimeSurvey.",
+        "type": "Survey data",
+        "is_reused": false,
+        "personal_data": "yes",
+        "sensitive_data": "yes",
+        "security_and_privacy": [
+          {
+            "title": "Pseudonymisation",
+            "description": "LimeSurvey records each participant under a participant code from P001 to P120. Exports hold no names, e-mail addresses or other direct identifiers."
+          },
+          {
+            "title": "Code list kept apart",
+            "description": "The study nurse keeps the list that links the codes to names on paper in a locked cabinet at the hospital. It never enters the project folder."
+          }
+        ],
+        "distribution": [
+          {
+            "title": "Diary exports",
+            "format": ["text/csv"],
+            "byte_size": 20000000,
+            "data_access": "closed",
+            "host": { "title": "Institute file server", "url": "https://fileserver.uni.example.ac.at" }
+          }
+        ]
+      },
+      {
+        "title": "Wrist actigraphy recordings",
+        "dataset_id": { "identifier": "shiftsleep-actigraphy", "type": "other" },
+        "description": "Raw accelerometer recordings at 50 Hz from GENEActiv devices, 14 days per participant.",
+        "type": "Sensor data",
+        "is_reused": false,
+        "personal_data": "yes",
+        "sensitive_data": "yes",
+        "distribution": [
+          {
+            "title": "GENEActiv binary files",
+            "format": ["application/octet-stream"],
+            "byte_size": 1200000000000,
+            "data_access": "closed",
+            "host": { "title": "Institute file server", "url": "https://fileserver.uni.example.ac.at" }
+          }
+        ]
+      },
+      {
+        "title": "Analysis code",
+        "dataset_id": { "identifier": "shiftsleep-code", "type": "other" },
+        "description": "R scripts that clean the diary, extract sleep features and fit the models.",
+        "type": "Software",
+        "is_reused": false,
+        "personal_data": "no",
+        "sensitive_data": "no",
+        "distribution": [
+          {
+            "title": "Code release on Zenodo",
+            "description": "The code goes to Zenodo as soon as it is ready, without an embargo. The start date of the licence is the planned final release at the end of the project.",
+            "format": ["text/x-r"],
+            "byte_size": 5000000,
+            "data_access": "open",
+            "host": { "title": "Zenodo", "url": "https://zenodo.org" },
+            "license": [{ "license_ref": "https://opensource.org/license/mit", "start_date": "2028-01-15" }]
+          }
+        ]
+      },
+      {
+        "title": "Austrian labour force survey microdata 2024",
+        "dataset_id": { "identifier": "https://doi.org/10.82041/statistik-austria.mz2024", "type": "doi" },
+        "description": "Record-level labour force survey data from Statistics Austria, delivered under a data transfer agreement, to compare the sample with all shift workers in Austria.",
+        "type": "Survey data",
+        "is_reused": true,
+        "personal_data": "no",
+        "sensitive_data": "no",
+        "rights": "Statistics Austria keeps all rights to the microdata. The project may neither pass the microdata on nor publish them. It may publish results aggregated from them, citing Statistics Austria as the source.",
+        "distribution": [
+          {
+            "title": "Microdata delivery",
+            "format": ["application/x-spss-sav"],
+            "byte_size": -1,
+            "data_access": "closed",
+            "host": { "title": "Institute file server", "url": "https://fileserver.uni.example.ac.at" }
+          }
+        ]
+      },
+      {
+        "title": "Multilevel Monitoring of Activity and Sleep in Healthy people (MMASH)",
+        "dataset_id": { "identifier": "https://doi.org/10.13026/cerq-fc86", "type": "doi" },
+        "description": "Open actigraphy, sleep and questionnaire data of 22 healthy young men from PhysioNet, to check the sleep feature extraction against a public reference.",
+        "type": "Sensor data",
+        "is_reused": true,
+        "personal_data": "no",
+        "sensitive_data": "no",
+        "distribution": [
+          {
+            "title": "MMASH 1.0.0 on PhysioNet",
+            "format": ["text/csv"],
+            "byte_size": 31000000,
+            "data_access": "open",
+            "host": { "title": "PhysioNet", "url": "https://physionet.org" },
+            "license": [{ "license_ref": "https://opendatacommons.org/licenses/by/1-0/", "start_date": "2020-04-23" }]
+          }
+        ]
+      }
+    ]
+  }
+}

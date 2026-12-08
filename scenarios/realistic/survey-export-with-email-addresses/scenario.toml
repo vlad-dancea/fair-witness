@@ -3,6 +3,7 @@ description = "A researcher exports the second wave of the resident survey from 
 [[set]]
 changes = [{ created = "survey/responses-wave-2.csv" }]
 contradicts = true
+kind = "personal-data"
 dmp_field = [
   "dataset[2].security_and_privacy",
   "dataset[2].description",

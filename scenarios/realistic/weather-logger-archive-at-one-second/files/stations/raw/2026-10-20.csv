@@ -1,0 +1,4 @@
+# GreenLogger Cloud export, 2026-10-20 00:00 to 23:50, Europe/Vienna
+station_id,timestamp,air_temperature_c,relative_humidity_pct,wind_speed_ms,global_radiation_wm2
+roof-10-north,2026-10-20T00:00:00+02:00,8.4,87,1.2,0
+roof-10-north,2026-10-20T00:10:00+02:00,8.3,88,0.9,0
