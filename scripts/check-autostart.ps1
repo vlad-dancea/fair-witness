@@ -36,10 +36,19 @@ function Test-Running {
     $status[0] -like 'A recording of *phd study is running.'
 }
 
-cargo build --locked -p fair-witness
-$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+if ($env:FAIR_WITNESS_BIN) {
+    if (-not (Test-Path -PathType Leaf $env:FAIR_WITNESS_BIN)) {
+        throw "FAIR_WITNESS_BIN does not point to an existing binary: $env:FAIR_WITNESS_BIN"
+    }
+    $built = $env:FAIR_WITNESS_BIN
+} else {
+    # Build the workspace binaries so Cargo shares the same feature graph as `cargo test`.
+    cargo build --locked --workspace --bins
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+    $built = "$target\debug\fair-witness.exe"
+}
 New-Item -ItemType Directory -Force (Split-Path $fairWitness), $phd | Out-Null
-Copy-Item "$target\debug\fair-witness.exe" $fairWitness
+Copy-Item $built $fairWitness
 
 # The PowerShell blocks of the section in the docs, with this runner's folder for the example's.
 # They register the task, pause recording, go on with it and stop it for good.

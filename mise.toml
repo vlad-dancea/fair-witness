@@ -1,6 +1,5 @@
 [tools]
-# Keep equal to cargo-dist-version in dist-workspace.toml: another dist version generates a
-# different release.yml.
+# Keep equal to cargo-dist-version in dist-workspace.toml so local and CI runs use the same dist.
 "aqua:axodotdev/cargo-dist" = "0.33.0"
 # clippy and rustfmt are listed so `check` finds them whatever rustup profile installs Rust.
 rust = { version = "1.99.1", components = "clippy,rustfmt" }
@@ -14,39 +13,48 @@ description = "Check that the Rust sources are formatted"
 run = "cargo fmt --check"
 
 [tasks.lint]
-description = "Run clippy on all targets, with every warning as an error"
-run = "cargo clippy --all-targets --locked -- -D warnings"
+description = "Run clippy on all targets, with every warning as an error, and check the release feature graph"
+run = [
+  "cargo clippy --all-targets --locked -- -D warnings",
+  # Workspace builds turn on fair-witness-core's `testing` feature via dev-dependencies; release builds do not.
+  "cargo check --locked -p fair-witness",
+]
+
+[tasks.build]
+description = "Build every test and workspace binary once, sharing one feature graph"
+wait_for = ["lint"]
+run = [
+  "cargo test --locked --no-run",
+  "cargo build --locked --workspace --bins",
+]
 
 [tasks.test]
 description = "Run the tests"
+wait_for = ["build"]
 run = "cargo test --locked"
 
 [tasks."test:record"]
 description = "Run the tests of `fair-witness record`, which CI also runs on macOS and Windows, and show what they print"
-run = [
-  "cargo test --locked -p fair-witness-core recorder::",
-  "cargo test --locked -p fair-witness --test headless record:: -- --show-output",
-]
+run = "cargo test --locked -p fair-witness-core -p fair-witness --lib --test headless -- --show-output recorder:: record::"
 
 [tasks."check:autostart"]
 description = "In CI only: start `record` at login as docs/recording.md says, check that it records, then stop it and remove the entry"
+wait_for = ["build"]
 run = "scripts/check-autostart.sh"
 run_windows = "pwsh -NoProfile -File scripts/check-autostart.ps1"
 
 [tasks."check:docs"]
 description = "Check that the links and anchors in the documentation resolve and that docs/scripting.md names every event"
-run = "cargo test --locked -p fair-witness --test docs"
+run = "scripts/check-docs.sh"
 
 [tasks.scenarios]
 description = "Run the researcher scenarios in scenarios/ with the fake model or, with --model, the realistic ones with a real model, with arguments after --, such as `mise run scenarios -- --help`"
-run = [
-  "cargo build --locked -p fair-witness",
-  "cargo run --locked -p fair-witness-scenarios --",
-]
+wait_for = ["build"]
+run = "scripts/run-scenarios.sh"
 
 [tasks."check:dist"]
-description = "Check that .github/workflows/release.yml is what dist generates from dist-workspace.toml"
-run = "dist generate --mode ci --check"
+description = "Check that dist plans cleanly and release.yml covers every configured target"
+run = "scripts/check-dist.sh"
 
 [tasks."check:layers"]
 description = "Check that fair-witness-core depends on no terminal crate"
@@ -67,9 +75,50 @@ run = "scripts/check-names.sh"
 description = "Check the commits of the branch against the commit rules in AGENTS.md"
 run = "scripts/check-commits.sh"
 
+[tasks."ci:scope"]
+description = "In CI only: classify changed paths and main exact-tree provenance"
+run = "scripts/ci-scope.sh"
+
+[tasks."ci:result"]
+description = "In CI only: reconcile downstream job results against scope and write a PR receipt"
+run = "scripts/ci-result.sh"
+
+[tasks."ci:lint"]
+description = "CI static and lint checks on Linux"
+depends = ["format:check", "lint", "check:dist", "check:layers"]
+
+[tasks."ci:linux"]
+description = "CI Linux tests, scenarios and autostart from one build"
+depends = ["build", "test", "scenarios", "check:autostart"]
+
+[tasks."ci:record"]
+description = "CI native lint, record tests and autostart on macOS and Windows"
+run = [
+  "mise run lint",
+  "mise run test:record",
+  "mise run check:autostart",
+]
+
+[tasks."release:dispatch"]
+description = "In CI only: decide whether main needs a release, tag it, and dispatch release.yml on main"
+run = "scripts/release-dispatch.sh"
+
+[tasks."release:validate"]
+description = "In CI only: validate a release tag and emit its verified commit SHA"
+run = "scripts/release-validate.sh"
+
+[tasks."release:build"]
+description = "In CI only: build local release artifacts for one target with dist"
+run = "scripts/release-build.sh"
+run_windows = "bash scripts/release-build.sh"
+
+[tasks."release:publish"]
+description = "In CI only: assemble global installers and checksums and publish the GitHub release"
+run = "scripts/release-publish.sh"
+
 [tasks.check]
-description = "Everything CI checks: formatting, clippy, tests, scenarios, the generated release workflow, layers, the earlier project name, the commit rules and documentation"
-depends = ["format:check", "lint", "test", "scenarios", "check:dist", "check:layers", "check:names", "check:commits", "check:docs"]
+description = "Everything CI checks: formatting, clippy, tests, scenarios, the release plan, layers, the earlier project name, the commit rules and documentation"
+depends = ["format:check", "lint", "build", "test", "scenarios", "check:dist", "check:layers", "check:names", "check:commits"]
 
 [tasks.dev]
 description = "Run fair-witness from source, with arguments after --, such as `mise run dev -- setup`"
