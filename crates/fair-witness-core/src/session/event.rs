@@ -219,15 +219,17 @@ impl Events {
 #[cfg(test)]
 mod tests {
     use serde_json::{Number, json};
-    use tokio::sync::mpsc;
 
     use super::*;
     use crate::review::{Decision, JevSetDetails};
-    use crate::session::fixtures::describe;
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn says_once_when_the_log_cannot_be_written() {
+        use tokio::sync::mpsc;
+
+        use crate::session::fixtures::describe;
+
         // Every write to /dev/full fails as if the disk were full.
         let full = File::options().write(true).open("/dev/full").unwrap();
         let (sender, mut received) = mpsc::unbounded_channel();

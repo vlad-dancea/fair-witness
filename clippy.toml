@@ -1,6 +1,9 @@
 allow-print-in-tests = true
 
 disallowed-methods = [
+  { path = "std::fs::canonicalize", reason = "a Windows share root such as \\\\?\\UNC\\host\\share has no root directory, so that each path relative to it would start with a separator. Call fair_witness_core::canonicalize, which adds one" },
+  { path = "std::path::Path::canonicalize", reason = "a Windows share root such as \\\\?\\UNC\\host\\share has no root directory, so that each path relative to it would start with a separator. Call fair_witness_core::canonicalize, which adds one" },
+  { path = "dunce::canonicalize", reason = "it leaves a Windows share root without a root directory, so that each path relative to it starts with a separator. Call fair_witness_core::canonicalize" },
   { path = "std::env::current_dir", reason = "only commands/mod.rs reads the working directory. Take the Project it finds instead" },
   { path = "reqwest::RequestBuilder::bearer_auth", reason = "a token may leave only to a SecretUrl or an Api. Call SecretUrl::get in net.rs, or send the model API's key through Api" },
   { path = "reqwest::RequestBuilder::form", reason = "a form may hold a password or token, and leaves only to a SecretUrl. Call SecretUrl::post_form in net.rs" },

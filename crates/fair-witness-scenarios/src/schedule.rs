@@ -10,7 +10,7 @@ use crate::interrupt;
 use crate::output::Output;
 use crate::report;
 use crate::run::{self, Mode, Model, Settings};
-use crate::scenario::Scenario;
+use crate::scenario::{Kind, Scenario};
 use crate::tables;
 
 /// A run of a scenario with a model, the how-manyth with it.
@@ -42,6 +42,12 @@ pub(crate) fn plan<'a>(
         }
     }
     jobs
+}
+
+/// Orders fake-model jobs so the longer realistic scenarios start first, without changing where
+/// each outcome appears in the report (`place`).
+pub(crate) fn realistic_first(jobs: &mut [Job<'_>]) {
+    jobs.sort_by_key(|job| job.scenario.kind != Kind::Realistic);
 }
 
 /// The models with their places in `models`, in the order their runs take turns: each model at
@@ -162,5 +168,31 @@ mod tests {
             .collect();
 
         assert_eq!(order, [0, 2, 1, 3]);
+    }
+
+    #[test]
+    fn starts_realistic_scenarios_first_while_keeping_report_order() {
+        let scenario = |name: &str, kind: Kind| Scenario {
+            name: name.to_string(),
+            kind,
+            dir: std::path::PathBuf::from(name),
+            description: String::new(),
+            sets: Vec::new(),
+        };
+        let scenarios = [
+            scenario("edge-a", Kind::EdgeCase),
+            scenario("edge-b", Kind::EdgeCase),
+            scenario("real-a", Kind::Realistic),
+            scenario("real-b", Kind::Realistic),
+        ];
+        let models = [Model::Fake];
+
+        let mut jobs = plan(&scenarios, &models, 1);
+        realistic_first(&mut jobs);
+
+        let names: Vec<&str> = jobs.iter().map(|job| job.scenario.name.as_str()).collect();
+        let places: Vec<usize> = jobs.iter().map(|job| job.place).collect();
+        assert_eq!(names, ["real-a", "real-b", "edge-a", "edge-b"]);
+        assert_eq!(places, [2, 3, 0, 1]);
     }
 }

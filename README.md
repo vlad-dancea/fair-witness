@@ -18,7 +18,22 @@ Windows (PowerShell):
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/vlad-dancea/fair-witness/releases/latest/download/fair-witness-installer.ps1 | iex"
 ```
 
-Check that it works with `fair-witness --version`.
+The installer adds its folder to your PATH for terminals you open afterwards. Open a new terminal and check that it works with `fair-witness --version`.
+
+### Uninstall
+
+fair-witness keeps its settings and recordings in the `.fair-witness/` folder of each project, so remove those folders yourself. If you start `fair-witness record` at login, remove that first, as [Start recording at login](docs/recording.md#start-recording-at-login) shows.
+
+On macOS and Linux, delete `~/.local/bin/fair-witness`, the folder `~/.config/fair-witness/` and the file `~/.config/fish/conf.d/fair-witness.env.fish`. Then remove the line `. "$HOME/.config/fair-witness/env.sh"` from `~/.profile`, `~/.bashrc`, `~/.bash_profile` and `~/.zshrc`, wherever the installer added it.
+
+On Windows, run this in PowerShell. The last two lines take `.local\bin` out of your PATH, so leave them out if other programs are installed there.
+
+```powershell
+Remove-Item "$env:USERPROFILE\.local\bin\fair-witness.exe"
+Remove-Item -Recurse "$env:LOCALAPPDATA\fair-witness"
+$path = [Environment]::GetEnvironmentVariable('Path', 'User')
+[Environment]::SetEnvironmentVariable('Path', (($path -split ';') | Where-Object { $_ -and $_ -ne "$env:USERPROFILE\.local\bin" }) -join ';', 'User')
+```
 
 ## Quick start
 

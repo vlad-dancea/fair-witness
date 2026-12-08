@@ -62,15 +62,23 @@ Some files in a project are not research data, and checking them would only cost
 
 - `.fair-witness/`, even in a subfolder, such as one that `setup` made there or that came with a colleague's folder
 - `.git`, even in a subfolder, so a commit does not count as a change and the model cannot read a token in its `config`
-- folders that tools fill on their own: `.venv/`, `venv/`, `__pycache__/`, `node_modules/` and `.ipynb_checkpoints/`
+- folders that tools fill on their own: `.venv/`, `venv/`, `__pycache__/`, `node_modules/`, `.ipynb_checkpoints/` and `core-dumps/`
 - folders a tool tagged as a cache with a [`CACHEDIR.TAG`](https://bford.info/cachedir/) file. Cargo tags `target/`, and pytest, mypy and ruff tag `.pytest_cache/`, `.mypy_cache/` and `.ruff_cache/`.
-- editor swap and backup files (`*.swp`, `*.swo`, `*.swx`, `*~`, `.#*`, `#*#`) and `.DS_Store`
-- the locks LibreOffice and Microsoft Office keep next to an open document (`.~lock.*#`, `~$*`)
+- Python virtual environments, whatever their folder is called. A folder that holds a `pyvenv.cfg` file is one, as [PEP 405](https://peps.python.org/pep-0405/) describes. `python -m venv`, virtualenv and uv write that file. A link named `pyvenv.cfg` does not count.
+- the folders of other version control systems: `.hg`, `.svn`, `.bzr`, `.jj/`, `CVS` and `_darcs`
+- editor swap and backup files (`*.swp`, `*.swo`, `*.swx`, `.*.sw?`, `.*.kate-swp`, `*~`, `.#*`, `#*#`)
+- what `patch` and merge tools leave behind (`*.orig`, `*.rej`)
+- compiled programs and libraries (`*.o`, `*.a`, `*.so`, `*.la`, `*.lo`, `*.loT`, `*.class`, `*.elc`, `*.gmo`, `*.pyc`, `*.pyo`), the files autoconf and libtool write while they build (`autom4te`, `confdefs.h`, `config.status`, `confstat`, `conftest`, `libtool`) and VMware's `*.nvram`
+- what macOS and Windows write beside your files (`.DS_Store*`, `._*`, `Thumbs.db`, `desktop.ini`)
+- the locks and temporary files LibreOffice and Microsoft Office keep next to an open document (`.~lock.*#`, `~$*`, `.~*`, `~*.tmp`)
+- Syncthing's files in a synced folder (`~syncthing~*`, and `.stfolder`, `.stignore` and `.stversions` at the project root)
 - downloads that are not finished yet, from browsers (`*.part`, `*.crdownload`) and from the ownCloud and Nextcloud clients (`.*.~*`). A download shows up only under its final name.
 - the journal and logs of the ownCloud and Nextcloud clients (`.sync_*.db*`, `._sync_*.db*`, `.csync_journal.db*`, `.owncloudsync.log*`, `.nextcloudsync.log*`, `.nextcloudpermissions.log*`)
 - what a symbolic link leads to, such as a share linked into the project to reach large data without copying it. Only the link itself counts as a file.
 
-To ignore more, edit `.fair-witness/ignore`, which `setup` creates with a commented template. It uses the syntax of a `.gitignore`. Paths are relative to the project root. A line starting with `!` undoes a rule, including a built-in one or a folder's cache tag. No rule can undo the first two items, so `.fair-witness/` and `.git` are always skipped, wherever they are:
+Most patterns for compiled files match files only, so a folder called `model.o/` still counts. A pattern matches the whole name, so `results.orig.csv` still counts too. These patterns are the ones that the default exclude lists of at least two families of other tools agree on, without those that could hide research data.
+
+To ignore more, edit `.fair-witness/ignore`, which `setup` creates with a commented template. It uses the syntax of a `.gitignore`. Paths are relative to the project root. A line starting with `!` undoes a rule, including a built-in one, a folder's cache tag or its `pyvenv.cfg`. No rule can undo the first two items, so `.fair-witness/` and `.git` are always skipped, wherever they are:
 
 ```gitignore
 # scratch output of the analysis scripts

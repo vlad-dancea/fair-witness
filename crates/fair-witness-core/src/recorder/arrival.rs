@@ -12,49 +12,46 @@ use crate::escape;
 use crate::project::DIR_NAME;
 use crate::watcher::{explain, missing};
 
-/// What notify reported, with what the callback saw when it arrived.
+/// What notify reported, and when.
 pub(super) struct Arrival {
     pub(super) time: Timestamp,
     pub(super) result: notify::Result<Event>,
-    /// One for each of the event's paths, or none for an event that is not recorded.
-    pub(super) stats: Vec<Stat>,
 }
 
-/// A path as it was when its event arrived.
+/// A path as `record` found it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Stat {
-    pub(super) entry: Entry,
-    pub(super) size: Option<u64>,
+struct Stat {
+    entry: Entry,
+    size: Option<u64>,
     /// The path's st_dev, or its parent's when the path is gone.
-    pub(super) device: Option<u64>,
+    device: Option<u64>,
 }
 
-/// A folder to watch after an event, and whether to record what is already in it.
+/// A folder to watch after an event, and what to write for what is already in it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Walk {
     pub(super) folder: PathBuf,
-    pub(super) found: bool,
+    pub(super) writes: Writes,
+}
+
+/// What a walk writes for each entry it lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Writes {
+    Found,
+    Markers,
+    Nothing,
 }
 
 impl Arrival {
-    /// Stamps the time and looks at each path at once, so that the size is the one at arrival.
     pub(super) fn now(result: notify::Result<Event>) -> Self {
-        let time = Timestamp::now();
-        let stats = match &result {
-            Ok(event) if name(&event.kind).is_some() => {
-                event.paths.iter().map(|path| stat(path)).collect()
-            }
-            _ => Vec::new(),
-        };
         Self {
-            time,
+            time: Timestamp::now(),
             result,
-            stats,
         }
     }
 }
 
-pub(super) fn stat(path: &Path) -> Stat {
+fn stat(path: &Path) -> Stat {
     let error = match fs::symlink_metadata(path) {
         Ok(metadata) => {
             let kind = metadata.file_type();
@@ -139,7 +136,7 @@ pub(super) fn map(
         };
         let walk = Walk {
             folder: root.to_path_buf(),
-            found: false,
+            writes: Writes::Nothing,
         };
         return vec![(gap, Some(walk))];
     }
@@ -147,38 +144,46 @@ pub(super) fn map(
         return Vec::new();
     };
     let tracker = event.tracker();
+    // A folder that arrives by a rename can be filled as it moves in, like a new one.
+    let arrived = matches!(
+        name,
+        EventName::CreateFolder | EventName::Create | EventName::RenameTo
+    );
     event
         .paths
         .into_iter()
-        .zip(arrival.stats)
-        .filter_map(|(path, stat)| {
-            let record = event_record(root, name, &path, stat, volumes, tracker)?;
-            // A folder that arrives by a rename can be filled as it moves in, like a new one.
-            let arrived = matches!(
-                name,
-                EventName::CreateFolder | EventName::Create | EventName::RenameTo
+        .filter_map(|path| {
+            let record = event_record(root, name, &path, volumes, tracker)?;
+            let folder = matches!(
+                record,
+                Record::Event {
+                    entry: Entry::Folder,
+                    ..
+                }
             );
-            let walk = (arrived && stat.entry == Entry::Folder).then_some(Walk {
+            let walk = (arrived && folder).then_some(Walk {
                 folder: path,
-                found: true,
+                writes: Writes::Found,
             });
             Some((record, walk))
         })
         .collect()
 }
 
-/// The line for an event at `path`, or `None` for a path that `relative` leaves out.
+/// The line for an event at `path`, with what is there now, or `None` for a path that
+/// `relative` leaves out.
 pub(super) fn event_record(
     root: &Path,
     name: EventName,
     path: &Path,
-    stat: Stat,
     volumes: &mut Volumes,
     tracker: Option<usize>,
 ) -> Option<Record> {
+    let relative = relative(root, path)?;
+    let stat = stat(path);
     Some(Record::Event {
         event: name,
-        path: relative(root, path)?,
+        path: relative,
         entry: stat.entry,
         size: stat.size,
         storage: volumes.kind(path, stat.device),
@@ -249,7 +254,7 @@ mod tests {
                 },
                 Some(Walk {
                     folder: root.to_path_buf(),
-                    found: false,
+                    writes: Writes::Nothing,
                 }),
             )]
         );
@@ -356,5 +361,22 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn records_paths_at_the_root_of_a_windows_share_without_a_separator_in_front() {
+        // What `canonicalize` gives for the share root `\\host.lan\Proj206`.
+        let root = crate::with_root_dir(PathBuf::from(r"\\?\UNC\host.lan\Proj206"));
+        let recorded = |path: &str| relative(&root, Path::new(path));
+        assert_eq!(
+            recorded(r"\\?\UNC\host.lan\Proj206\rec.txt").as_deref(),
+            Some("rec.txt")
+        );
+        assert_eq!(
+            recorded(r"\\?\UNC\host.lan\Proj206\data\rec.txt").as_deref(),
+            Some("data/rec.txt")
+        );
+        assert_eq!(relative(&root, &root).as_deref(), Some("."));
     }
 }

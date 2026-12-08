@@ -24,7 +24,7 @@ The runner writes the events and results of every run to a new folder in `target
 Three options change how the scenarios run:
 
 - `--repeats <N>` runs each scenario N times, such as to catch a change set that splits only sometimes.
-- `--jobs <N>` sets how many scenarios run at once. The default is the number of CPUs, at most 8. Each scenario holds an inotify instance, and Linux allows a user 128 by default.
+- `--jobs <N>` sets how many scenarios run at once. The default is 12 with the fake model and the number of CPUs, at most 8, with `--model`. Each scenario holds an inotify instance, and Linux allows a user 128 by default.
 - `--jev-url <URL>` also asks Jev in shadow mode whether each set contradicts the DMP, at OpenRouter's System One API or a proxy in front of it. Each request costs money, so the maintainer decides when a run asks Jev. The table of [pre-filters in shadow mode](#pre-filters-in-shadow-mode) counts the sets Jev would clear.
 
 ## Add a scenario
@@ -110,7 +110,7 @@ Only the maintainer runs real models, with their API key. A run costs tokens and
 - The API is TU Wien's Aqueduct unless `--ai-url` names another one. With a key, `--ai-url` follows the [Plain HTTP](../docs/configuration.md#plain-http) rule of fair-witness, so a stub API on this machine works.
 - Each `--model` runs at each `--effort`, by default only `default`. `--effort` takes the names that [the model panel](../docs/commands.md#the-model-panel) offers, and any other name goes to the API as given.
 - A model's verdicts vary, so each scenario runs 5 times with each model and effort. `--repeats` changes that number.
-- The runs take turns between the models. As many run at once as with the fake model. On Aqueduct, where some models allow 12.5 requests a minute, pass `--jobs 4`. With it, 30 reviews of `glm-5.3-744b-experimental` took under 4 minutes, and the 12 requests that Aqueduct refused all went through on their first retry.
+- The runs take turns between the models, up to the number of CPUs and at most 8 at once. On Aqueduct, where some models allow 12.5 requests a minute, pass `--jobs 4`. With it, 30 reviews of `glm-5.3-744b-experimental` took under 4 minutes, and the 12 requests that Aqueduct refused all went through on their first retry.
 
 The reference describes the [model check](#model-check), [the API key](#api-key) and [rate limits and retries](#rate-limits-and-retries).
 

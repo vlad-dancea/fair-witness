@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::storage::{Storage, StorageKind};
 
 /// The version of the line format, which the start line of each session names.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// One line of a recording, with when it happened and the session it belongs to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,6 +44,11 @@ pub enum Record {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tracker: Option<usize>,
     },
+    /// A file that makes `run` skip its folder was there when the session started.
+    Marker {
+        /// Relative to the project folder, written as `escape::path` writes it.
+        path: String,
+    },
     /// Events may be missing from here on, for the folder named or for any.
     Gap {
         reason: GapReason,
@@ -63,6 +68,7 @@ impl Record {
         match self {
             Self::Start { .. } => "start",
             Self::Event { .. } => "event",
+            Self::Marker { .. } => "marker",
             Self::Gap { .. } => "gap",
             Self::Alive => "alive",
             Self::Stop { .. } => "stop",
@@ -120,7 +126,8 @@ pub enum GapReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
-    /// Ctrl+C, SIGTERM or `fair-witness record stop`.
+    /// Ctrl+C, SIGTERM, `fair-witness record stop`, or on Windows a closed console window, a
+    /// sign-out or a shutdown.
     Stopped,
     /// The recording reached its size limit.
     SizeLimit,
@@ -137,26 +144,39 @@ mod tests {
     #[test]
     fn writes_each_record_as_one_flat_object() {
         let session: Timestamp = "2026-12-03T10:00:00.123Z".parse().unwrap();
-        let line = Line {
-            time: "2026-12-03T10:00:01.5Z".parse().unwrap(),
-            session,
-            record: Record::Event {
-                event: EventName::RenameFrom,
-                path: "data/a.csv".to_string(),
-                entry: Entry::Gone,
-                size: None,
-                storage: StorageKind::Local,
-                tracker: Some(7),
-            },
-        };
+        let time: Timestamp = "2026-12-03T10:00:01.5Z".parse().unwrap();
+        let lines = [
+            (
+                Record::Event {
+                    event: EventName::RenameFrom,
+                    path: "data/a.csv".to_string(),
+                    entry: Entry::Gone,
+                    size: None,
+                    storage: StorageKind::Local,
+                    tracker: Some(7),
+                },
+                r#"{"time":"2026-12-03T10:00:01.5Z","session":"2026-12-03T10:00:00.123Z","record":"event","event":"rename_from","path":"data/a.csv","entry":"gone","storage":"local","tracker":7}"#,
+            ),
+            (
+                Record::Marker {
+                    path: "env/pyvenv.cfg".to_string(),
+                },
+                r#"{"time":"2026-12-03T10:00:01.5Z","session":"2026-12-03T10:00:00.123Z","record":"marker","path":"env/pyvenv.cfg"}"#,
+            ),
+        ];
 
-        let text = serde_json::to_string(&line).unwrap();
+        for (record, expected) in lines {
+            let line = Line {
+                time,
+                session,
+                record,
+            };
 
-        assert_eq!(
-            text,
-            r#"{"time":"2026-12-03T10:00:01.5Z","session":"2026-12-03T10:00:00.123Z","record":"event","event":"rename_from","path":"data/a.csv","entry":"gone","storage":"local","tracker":7}"#
-        );
-        assert_eq!(serde_json::from_str::<Line>(&text).unwrap(), line);
+            let text = serde_json::to_string(&line).unwrap();
+
+            assert_eq!(text, expected);
+            assert_eq!(serde_json::from_str::<Line>(&text).unwrap(), line);
+        }
     }
 
     #[test]
@@ -180,6 +200,9 @@ mod tests {
                 size: None,
                 storage: StorageKind::Local,
                 tracker: None,
+            },
+            Record::Marker {
+                path: "env/pyvenv.cfg".to_string(),
             },
             Record::Gap {
                 reason: GapReason::Error,

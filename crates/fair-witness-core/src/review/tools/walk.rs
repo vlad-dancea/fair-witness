@@ -31,7 +31,7 @@ pub(super) fn walk(root: &Path, project: &Folder, path: &str) -> Result<Found, S
         .into_iter()
         .map(|hop| (hop, true))
         .collect();
-    // The filter looks for cache tags by path, so it judges what the walk opens only while
+    // The filter looks for noise markers by path, so it judges what the walk opens only while
     // the project folder is still at its path.
     if !project.is_at(root) {
         return Err(format!(
@@ -88,7 +88,7 @@ pub(super) fn walk(root: &Path, project: &Folder, path: &str) -> Result<Found, S
                             // Canonical like the project folder, so that a link through
                             // another name for it, such as /var for /private/var on
                             // macOS, still leads inside.
-                            let target = target.canonicalize().map_err(failed)?;
+                            let target = crate::canonicalize(&target).map_err(failed)?;
                             folders.truncate(1);
                             real.clear();
                             target
@@ -290,8 +290,7 @@ impl Folder {
 
     /// Whether `path` leads to this folder without a link.
     pub(super) fn is_at(&self, path: &Path) -> bool {
-        path.canonicalize()
-            .is_ok_and(|canonical| canonical == self.0)
+        crate::canonicalize(path).is_ok_and(|canonical| canonical == self.0)
     }
 
     fn names(&self) -> io::Result<Vec<OsString>> {

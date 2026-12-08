@@ -68,9 +68,11 @@ The rules below need judgment. The table at the end lists the rules that a check
   `docs/demo/record.sh` needs an Aqueduct API key, so ask the maintainer to run it.
 - A workflow step calls a mise task. Default permissions are read-only, and only the job that
   writes gets write permission. Every job has a timeout. Actions are pinned to a full commit SHA
-  with the release in a trailing comment. dist generates `release.yml`, so read
-  [Releasing](docs/development.md#releasing) before you change it. Renovate leaves `release.yml`
-  alone, so dist and its actions are updated by hand.
+  with the release in a trailing comment. `.github/workflows/release.yml` is maintained directly
+  with `allow-dirty = ["ci"]` in `dist-workspace.toml`, and `dist` builds the archives, installers,
+  and checksums. Read [Releasing](docs/development.md#releasing) before you change it. Renovate
+  keeps action SHAs in both workflows current, while `cargo-dist` in `mise.toml` and
+  `dist-workspace.toml` is updated together by hand.
 - Prose follows the writing rules in the global agent instructions. Use the `technical-writing`
   skill for the README, `docs/`, commit messages and pull request descriptions.
 
@@ -79,18 +81,19 @@ The rules below need judgment. The table at the end lists the rules that a check
 | Rule | Check |
 |---|---|
 | rustfmt formats every source | `mise run format:check` |
-| No compiler or clippy warning | `mise run lint`, with `-D warnings` |
+| No compiler or clippy warning, and the release feature set compiles without `testing` | `mise run lint`, with `-D warnings` and `cargo check -p fair-witness` |
 | An `allow` gives a reason | `allow_attributes_without_reason` in `Cargo.toml` |
 | An item is `pub` only when code outside its crate can reach it | `unreachable_pub` in `Cargo.toml` |
 | `fair-witness-core` calls no print macro | `print_stdout` and `print_stderr` denied in its `lib.rs` |
 | Only `commands/mod.rs` calls `std::env::current_dir` | `disallowed-methods` in `clippy.toml` |
+| Every canonical path comes from `fair_witness_core::canonicalize`, which gives a Windows share root a root directory | `disallowed-methods` in `clippy.toml` |
 | No code sends a token with `bearer_auth`, a form with `RequestBuilder::form` or a key with `AuthData::from_single`. `SecretUrl` and `Api` do it instead | `disallowed-methods` in `clippy.toml` |
 | `fair-witness-core` depends on no terminal crate | `mise run check:layers` |
 | The tests pass, and the snapshots match the screen | `mise run test`. insta never writes snapshots in CI |
-| Every relative link and anchor in the README, `scenarios/README.md` and `docs/` resolves, and `docs/scripting.md` names every event and trace | `mise run check:docs` |
+| Every relative link and anchor in the README, `scenarios/README.md` and `docs/` resolves, and `docs/scripting.md` names every event and trace | `mise run check:docs` and `mise run test` |
 | Each scenario gets the change sets and verdicts its `scenario.toml` expects | `mise run scenarios` |
 | The earlier project name is in no tracked file or path | `mise run check:names` |
-| `.github/workflows/release.yml` is what dist generates from `dist-workspace.toml` | `mise run check:dist` |
+| `dist` can plan a release from `dist-workspace.toml` and `.github/workflows/release.yml` covers every target | `mise run check:dist` |
 | A commit title has no type prefix, starts with a capital letter and ends without a period. No message has a `Co-Authored-By` or "Generated with" line | `mise run check:commits` |
 | `main` takes only squash-merged pull requests whose branch has the latest `main`, whose `check` job passes and whose review threads are resolved. Nobody force-pushes or deletes `main` | the "Protect main" ruleset, copied in `.github/rulesets/main.json` |
 | Auto-merge stays off | the repository settings |

@@ -271,15 +271,86 @@ fn records_a_folder_it_cannot_watch_as_a_gap_and_watches_the_rest() {
     );
 }
 
+/// The `marker` lines of each session in the recording, with the session's place.
+fn markers(lines: &[Line]) -> Vec<(usize, String)> {
+    let mut sessions = 0;
+    let mut markers = Vec::new();
+    for line in lines {
+        match &line.record {
+            Record::Start { .. } => sessions += 1,
+            Record::Marker { path } => markers.push((sessions, path.clone())),
+            _ => {}
+        }
+    }
+    // The walk lists folders in the order the system gives.
+    markers.sort();
+    markers
+}
+
+#[test]
+fn names_each_marker_there_when_a_session_starts_before_any_event() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let tagged = b"Signature: 8a477f597d28d172789f06886806bc55\n# a cache tag\n";
+    for folder in ["env", "target", "fake", "data/pyvenv.cfg", "linked", "late"] {
+        fs::create_dir_all(root.path().join(folder)).unwrap();
+    }
+    fs::write(root.path().join("env/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+    fs::write(root.path().join("target/CACHEDIR.TAG"), tagged).unwrap();
+    fs::write(root.path().join("fake/CACHEDIR.TAG"), "no signature").unwrap();
+    symlink(
+        root.path().join("env/pyvenv.cfg"),
+        root.path().join("linked/pyvenv.cfg"),
+    )
+    .unwrap();
+    fs::create_dir_all(root.path().join(".fair-witness/cache")).unwrap();
+    fs::write(root.path().join(".fair-witness/cache/CACHEDIR.TAG"), tagged).unwrap();
+
+    let first = recorder(root.path()).start().unwrap();
+    fs::write(root.path().join("late/pyvenv.cfg"), "").unwrap();
+    wait_for(root.path(), |events| {
+        names(events, "late/pyvenv.cfg").contains(&EventName::CloseWrite)
+    });
+    stop(first);
+    let second = recorder(root.path()).start().unwrap();
+    stop(second);
+
+    let lines = lines(root.path());
+    assert_eq!(
+        markers(&lines),
+        [
+            (1, "env/pyvenv.cfg".to_string()),
+            (1, "target/CACHEDIR.TAG".to_string()),
+            (2, "env/pyvenv.cfg".to_string()),
+            (2, "late/pyvenv.cfg".to_string()),
+            (2, "target/CACHEDIR.TAG".to_string()),
+        ]
+    );
+    let records: Vec<_> = lines.iter().map(|line| line.record.name()).collect();
+    let first_event = records.iter().position(|name| *name == "event").unwrap();
+    assert_eq!(
+        records[..first_event],
+        ["start", "marker", "marker"],
+        "{records:?}"
+    );
+}
+
 #[test]
 fn writes_no_gap_for_a_folder_that_is_gone_before_its_walk() {
     let root = tempfile::tempdir().unwrap();
     let (mut session, _stopper) = recorder(root.path()).open().unwrap();
     fs::write(root.path().join("now_a_file"), "").unwrap();
 
-    session.walk(root.path().join("brief"), false).unwrap();
-    session.walk(root.path().join("brief"), true).unwrap();
-    session.walk(root.path().join("now_a_file"), false).unwrap();
+    session
+        .walk(root.path().join("brief"), Writes::Nothing)
+        .unwrap();
+    session
+        .walk(root.path().join("brief"), Writes::Found)
+        .unwrap();
+    session
+        .walk(root.path().join("now_a_file"), Writes::Nothing)
+        .unwrap();
     session.writer.flush().unwrap();
 
     let records: Vec<_> = lines(root.path())
@@ -386,7 +457,7 @@ fn records_what_is_queued_before_it_stops() {
     use notify::event::{CreateKind, Event, EventKind};
 
     let parent = tempfile::tempdir().unwrap();
-    let root = parent.path().canonicalize().unwrap().join("project");
+    let root = crate::canonicalize(parent.path()).unwrap().join("project");
     fs::create_dir(&root).unwrap();
     let files: Vec<_> = (0..5).map(|n| format!("{n}.csv")).collect();
     for file in &files {
@@ -501,6 +572,50 @@ fn writes_a_failed_stop_line_when_recording_fails() {
         Record::Stop {
             reason: StopReason::Failed
         }
+    );
+}
+
+#[test]
+fn stops_with_an_error_once_the_system_stops_watching_the_project_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let root = crate::canonicalize(root.path()).unwrap();
+    let alive_every = Duration::from_millis(50);
+    let (mut session, stopper) = recorder(&root).alive_every(alive_every).open().unwrap();
+    session.backend = WatcherKind::ReadDirectoryChangesWatcher;
+    let before = lines(&root).len();
+    // As notify on Windows reports a failed read of its one watch, which it then drops.
+    let failed = notify::Error::io(io::Error::from_raw_os_error(5)).add_path(root.clone());
+    stopper
+        .0
+        .send(Message::Arrival(Arrival::now(Err(failed))))
+        .unwrap();
+    // A recorder that went on after the error would write `alive` lines until this stop.
+    let later = thread::spawn(move || {
+        thread::sleep(alive_every * 4);
+        stopper.stop();
+    });
+
+    let ended = session.run();
+    later.join().unwrap();
+
+    let after: Vec<Record> = lines(&root)
+        .split_off(before)
+        .into_iter()
+        .map(|line| line.record)
+        .collect();
+    assert_eq!(
+        after,
+        [Record::Stop {
+            reason: StopReason::Failed
+        }]
+    );
+    assert_eq!(
+        ended.unwrap_err().to_string(),
+        format!(
+            "the system stopped reporting file events in {}: Input/output error (os error 5); \
+             start the recording again with `fair-witness record`",
+            root.display()
+        )
     );
 }
 

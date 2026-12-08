@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use super::noise::{NoiseRules, is_cache};
+use super::noise::{NoiseRules, is_marked};
 use crate::boundary::ReadBoundary;
 
 /// Decides which paths in the project folder the watcher reports and the model's tools may read:
@@ -33,12 +33,12 @@ impl Filter {
     }
 
     /// Like `skips`, for a path relative to the project folder. A folder that no rule matches is
-    /// skipped when it is tagged as a cache.
+    /// skipped when it holds one of the noise `MARKERS`, such as a cache tag.
     pub(crate) fn skips_relative(&self, relative: &Path, is_dir: bool) -> bool {
         ReadBoundary::contains(relative)
-            || self
-                .noise
-                .is_noise_where(relative, is_dir, |folder| is_cache(&self.root.join(folder)))
+            || self.noise.is_noise_where(relative, is_dir, |folder| {
+                is_marked(&self.root.join(folder))
+            })
     }
 }
 
@@ -48,7 +48,8 @@ mod tests {
 
     use super::*;
     use crate::project::{DIR_NAME, IGNORE_FILE};
-    use crate::watcher::noise::CACHE_TAG;
+
+    const CACHE_TAG: &str = "CACHEDIR.TAG";
 
     fn filter(rules: &str) -> (tempfile::TempDir, Result<Filter>) {
         let root = tempfile::tempdir().unwrap();
@@ -144,6 +145,50 @@ mod tests {
         assert!(status.success());
 
         assert!(filter.skips(&root.join("cache/a.csv"), false));
+        assert!(!filter.skips(&root.join("linked/a.csv"), false));
+        assert!(!filter.skips(&root.join("piped/a.csv"), false));
+    }
+
+    #[test]
+    fn skips_a_python_venv_whatever_its_name_unless_a_rule_keeps_it() {
+        let (root, filter) = filter("!envs/kept/\n");
+        let filter = filter.unwrap();
+        for folder in ["envs/analysis", "envs/kept", "configs"] {
+            fs::create_dir_all(root.path().join(folder)).unwrap();
+        }
+        let config = "home = /usr/bin\nversion = 3.12.3\n";
+        fs::write(root.path().join("envs/analysis/pyvenv.cfg"), config).unwrap();
+        fs::write(root.path().join("envs/kept/pyvenv.cfg"), config).unwrap();
+        let skipped = |path: &str, is_dir| filter.skips(&root.path().join(path), is_dir);
+
+        assert!(skipped("envs/analysis", true));
+        assert!(skipped(
+            "envs/analysis/lib/python3.12/site-packages/x.py",
+            false
+        ));
+        assert!(!skipped("envs", true));
+        assert!(!skipped("envs/kept/answers.csv", false));
+        assert!(!skipped("configs/run.csv", false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trusts_only_a_venv_config_that_is_a_regular_file() {
+        let (root, filter) = filter("");
+        let filter = filter.unwrap();
+        let root = root.path();
+        for folder in ["linked", "piped"] {
+            fs::create_dir(root.join(folder)).unwrap();
+        }
+        fs::write(root.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        std::os::unix::fs::symlink(root.join("pyvenv.cfg"), root.join("linked/pyvenv.cfg"))
+            .unwrap();
+        let status = std::process::Command::new("mkfifo")
+            .arg(root.join("piped/pyvenv.cfg"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+
         assert!(!filter.skips(&root.join("linked/a.csv"), false));
         assert!(!filter.skips(&root.join("piped/a.csv"), false));
     }

@@ -43,9 +43,10 @@ impl Effect {
         self.moves() || matches!(self, Self::Write | Self::Unclassified)
     }
 
-    /// Whether the event counts as writing a cache tag. Opening a tag to read it is an event
-    /// too, so reads do not count, and neither does a modify that notify could not classify.
-    pub(super) fn writes_tag(self) -> bool {
+    /// Whether the event counts as writing a noise marker, such as a cache tag. Opening a marker
+    /// to read it is an event too, so reads do not count, and neither does a modify that notify
+    /// could not classify.
+    pub(super) fn writes_marker(self) -> bool {
         self.moves() || self == Self::Write
     }
 }
@@ -68,8 +69,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn says_which_events_move_a_path_make_a_change_or_write_a_tag() {
-        // (kind, moves, can change, writes a tag)
+    fn says_which_events_move_a_path_make_a_change_or_write_a_marker() {
+        // (kind, moves, can change, writes a marker)
         let table = [
             (EventKind::Create(CreateKind::File), true, true, true),
             (EventKind::Remove(RemoveKind::File), true, true, true),
@@ -96,11 +97,11 @@ mod tests {
             (EventKind::Access(AccessKind::Read), false, false, false),
             (EventKind::Any, false, false, false),
         ];
-        for (kind, moves, can_change, writes_tag) in table {
+        for (kind, moves, can_change, writes_marker) in table {
             let effect = Effect::of(&kind);
             assert_eq!(
-                (effect.moves(), effect.can_change(), effect.writes_tag()),
-                (moves, can_change, writes_tag),
+                (effect.moves(), effect.can_change(), effect.writes_marker()),
+                (moves, can_change, writes_marker),
                 "{kind:?}"
             );
         }

@@ -2,7 +2,7 @@
 
 `fair-witness record` writes down every file event in a folder, one line of JSON per event, for later study. It is for studies of what researchers do in their folders, such as which files a DMP is about and which are noise. It needs no setup, no DAMAP login, no model and no network. It never reads a file's contents and never sends anything anywhere. You hand the recording over yourself.
 
-`record` is separate from `run`. `run` leaves out [what is ignored](configuration.md#what-is-ignored), waits for the folder to be quiet and merges the events into change sets. `record` keeps every event as the system reported it, with its time and the file's size at that moment. A file created and deleted within a second shows up too, if `record` already watched its folder. [What each system records](#what-each-system-records) lists the exceptions on each system.
+`record` is separate from `run`. `run` leaves out [what is ignored](configuration.md#what-is-ignored), waits for the folder to be quiet and merges the events into change sets. `record` keeps every event as the system reported it, with the time it arrived and the file's size when `record` recorded it. A file created and deleted within a second shows up too, if `record` already watched its folder. [What each system records](#what-each-system-records) lists the exceptions on each system.
 
 ## Record a folder
 
@@ -13,7 +13,7 @@
    Recording every file event in /home/ada/phd to /home/ada/phd/.fair-witness/recording/events.jsonl. Stop with Ctrl+C or `fair-witness record stop`.
    ```
 
-   `record` prints this line once it watches every folder, which can take a few seconds in a folder with many subfolders.
+   `record` prints this line once it watches and has listed every folder, which can take a few seconds in a folder with many subfolders.
 
 3. Leave it running while you work.
 
@@ -37,9 +37,9 @@ While `record` runs, the last line is at most a minute old, since `record` write
 
 ### Stop recording
 
-Press `Ctrl+C` in the terminal that runs `record`. From any other terminal, run `fair-witness record stop` in the folder. `record stop` waits until the recorder has written its last line and exited, and then prints `Stopped the recording of <folder>.`
+Press `Ctrl+C` in the terminal that runs `record`. From any other terminal, run `fair-witness record stop` in the folder. `record stop` waits until the recorder has written its last line and exited, and then prints `Stopped the recording of <folder>.` A stop during a large burst first records the events that came before it. When that takes more than 30 seconds, `record stop` says that the recording still runs, and the recorder exits once it has caught up.
 
-If you started `record` at login, also remove the entry that starts it, or it starts again at the next login.
+If you started `record` at login, first turn off the entry that starts it, as [Start recording at login](#start-recording-at-login) shows for each system. Otherwise it starts again at the next login, and on Windows within a minute.
 
 ### Hand over the recording
 
@@ -97,18 +97,44 @@ On macOS, save this as `~/Library/LaunchAgents/org.fair-witness.record.plist`, w
 
 Then run `launchctl load ~/Library/LaunchAgents/org.fair-witness.record.plist`. To stop it for good, run `launchctl unload` with the same path and delete the file.
 
-On Windows, create a task that starts at logon in PowerShell:
+On Windows, create a task in PowerShell that starts `record` at logon without a window:
 
 ```powershell
-$action = New-ScheduledTaskAction -Execute "$env:USERPROFILE\.local\bin\fair-witness.exe" -Argument 'record --project C:\Users\ada\phd'
+$action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument "--headless `"$env:USERPROFILE\.local\bin\fair-witness.exe`" record --project `"C:\Users\ada\phd`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+$trigger.Repetition = (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)).Repetition
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'fair-witness record' -Action $action -Trigger $trigger -Settings $settings
 ```
 
-By default, Windows does not start a task on battery power, stops it when the computer switches to battery and stops it after 72 hours. The settings turn these limits off and tell Windows to start the task again a minute after it fails.
+The task starts `record` at your next logon. From then on, Windows starts the task every minute, and `-MultipleInstances IgnoreNew` skips the start while `record` still runs. So when `record` ends for any reason, it starts again within a minute. `Start-ScheduledTask -TaskName 'fair-witness record'` starts `record` now, but the starts every minute begin only at the next logon.
 
-To stop it for good, run `Unregister-ScheduledTask -TaskName 'fair-witness record'`.
+`conhost.exe --headless` runs `record` without a console window, so no window can be closed by mistake. Microsoft does not document `--headless`. It was tested on Windows 11 25H2. Without a window, `record` shows no messages, so check it with `fair-witness record status` in the folder. The quotes around the two paths keep a path with spaces, such as `OneDrive - TU Wien`, in one piece.
+
+By default, Windows does not start a task on battery power, stops it when the computer switches to battery and stops it after 72 hours. The settings turn these limits off.
+
+To pause recording, disable the task first, or it starts `record` again within a minute. Then stop `record`:
+
+```powershell
+Disable-ScheduledTask -TaskName 'fair-witness record'
+fair-witness record stop --project "C:\Users\ada\phd"
+```
+
+To go on recording, turn the task back on and start it:
+
+```powershell
+Enable-ScheduledTask -TaskName 'fair-witness record'
+Start-ScheduledTask -TaskName 'fair-witness record'
+```
+
+As after the first `Start-ScheduledTask`, the starts every minute begin again only at the next logon.
+
+To stop recording for good, remove the task and then stop `record`, since removing the task does not stop a `record` that runs:
+
+```powershell
+Unregister-ScheduledTask -TaskName 'fair-witness record' -Confirm:$false
+fair-witness record stop --project "C:\Users\ada\phd"
+```
 
 ## Paths and privacy
 
@@ -124,7 +150,7 @@ Every line has these fields:
 
 | Field | Value |
 |---|---|
-| `record` | What the line is: `start`, `event`, `gap`, `alive` or `stop` |
+| `record` | What the line is: `start`, `marker`, `event`, `gap`, `alive` or `stop` |
 | `time` | When it happened, in UTC, as RFC 3339 with up to nine digits after the second, such as `2026-12-03T14:02:11.204518391Z`. Trailing zeros are left out |
 | `session` | The `time` of the session's `start` line, to the millisecond |
 
@@ -132,16 +158,18 @@ The other fields depend on `record`. Fields without a value are left out.
 
 | `record` | Fields | When it comes |
 |---|---|---|
-| `start` | `format`, `version`, `os`, `backend`, `storage` | `record` started. `format` is the version of this format, now `1`. `version` is the version of fair-witness. `os` is `linux`, `macos` or `windows`. `backend` is the system's file event interface: `inotify` on Linux, `fsevents` on macOS and `read_directory_changes` on Windows. `storage` describes the project folder's storage, as [Storage](#storage) lists |
+| `start` | `format`, `version`, `os`, `backend`, `storage` | `record` started. `format` is the version of this format, now `2`. `version` is the version of fair-witness. `os` is `linux`, `macos` or `windows`. `backend` is the system's file event interface: `inotify` on Linux, `fsevents` on macOS and `read_directory_changes` on Windows. `storage` describes the project folder's storage, as [Storage](#storage) lists |
+| `marker` | `path` | The file in `path` makes `run` skip its folder, and it was there when the session started. [Markers](#markers) explains |
 | `event` | `event`, `path`, `entry`, `size`, `storage`, `tracker` | The system reported a file event, or `record` found a file in a new folder. [Events](#events) lists the fields |
 | `gap` | `reason`, `path`, `message` | Events may be missing. [Gaps](#gaps) lists the reasons |
 | `alive` | | `record` was running. It comes every minute |
-| `stop` | `reason` | `record` stopped: `stopped` after `Ctrl+C`, a termination signal or `record stop`, `size_limit` at the [size limit](#disk-use), `folder_gone` when the project folder was moved or deleted, or `failed` when the system stopped reporting events or `record` failed with an error, such as a full disk. After an error, `record` tries to write the `stop` line and then prints the error |
+| `stop` | `reason` | `record` stopped: `stopped` after `Ctrl+C`, a termination signal or `record stop`, and on Windows also when its console window closes, the user signs out or Windows shuts down or restarts, `size_limit` at the [size limit](#disk-use), `folder_gone` when the project folder was moved or deleted, or `failed` when the system stopped reporting events or `record` failed with an error, such as a full disk. After an error, `record` tries to write the `stop` line and then prints the error |
 
 A session without a `stop` line ended without warning, such as in a crash or a power cut. The last line of the session says when the recorder was last alive. A gap of more than a minute between two lines of one session means the computer was asleep, or the recorder was stopped by the system.
 
 ```
-{"time":"2026-12-03T09:00:00.120Z","session":"2026-12-03T09:00:00.120Z","record":"start","format":1,"version":"1.1.0","os":"linux","backend":"inotify","storage":{"kind":"local","filesystem":"ext4"}}
+{"time":"2026-12-03T09:00:00.120Z","session":"2026-12-03T09:00:00.120Z","record":"start","format":2,"version":"1.1.0","os":"linux","backend":"inotify","storage":{"kind":"local","filesystem":"ext4"}}
+{"time":"2026-12-03T09:00:00.164Z","session":"2026-12-03T09:00:00.120Z","record":"marker","path":"env/pyvenv.cfg"}
 {"time":"2026-12-03T09:00:04.318Z","session":"2026-12-03T09:00:00.120Z","record":"event","event":"create_file","path":"data/run-3.csv","entry":"file","size":0,"storage":"local"}
 {"time":"2026-12-03T09:00:04.319Z","session":"2026-12-03T09:00:00.120Z","record":"event","event":"write","path":"data/run-3.csv","entry":"file","size":4096,"storage":"local"}
 {"time":"2026-12-03T09:00:04.321Z","session":"2026-12-03T09:00:00.120Z","record":"event","event":"close_write","path":"data/run-3.csv","entry":"file","size":18211,"storage":"local"}
@@ -150,18 +178,29 @@ A session without a `stop` line ended without warning, such as in a crash or a p
 {"time":"2026-12-03T09:01:12.540Z","session":"2026-12-03T09:00:00.120Z","record":"stop","reason":"stopped"}
 ```
 
+### Markers
+
+`run` skips every folder that holds a cache tag or a Python virtual environment's `pyvenv.cfg`, as [What is ignored](configuration.md#what-is-ignored) lists. A `marker` line names such a file that was there when the session started, so that an analysis of the recording can skip the same folders as `run`.
+
+- A file counts as it does for `run`. It is a regular file named `pyvenv.cfg`, or a regular file named `CACHEDIR.TAG` that starts with `Signature: 8a477f597d28d172789f06886806bc55`. A link or a folder with either name does not count.
+- As each session starts, `record` lists every folder in the project folder, without following links and without the `.fair-witness/` folders. It writes a `marker` line for each file that counts. The lines come after the `start` line and before the first `event` line of the session, on every system.
+- `path` is the file's path relative to the project folder, written as [Paths](scripting.md#paths) describes. The line names no other file in the folder.
+- A marker made during the session comes as `event` lines, like any other file. A marker removed during the session gets its `event` lines and no `marker` line.
+- `record` writes the lines whatever `.fair-witness/ignore` says. A `!` rule there can make `run` keep a folder with a marker, so judge the recording with the project's rules.
+- A folder that `record` cannot list gets an `unwatched` gap on every system, as [Gaps](#gaps) describes. Its markers and its events may be missing.
+
 ### Events
 
 | Field | Value |
 |---|---|
 | `event` | What happened, as the table below lists |
 | `path` | The path relative to the project folder, written as [Paths](scripting.md#paths) describes, or `.` for the project folder itself |
-| `entry` | What `record` found at the path when the event arrived: `file`, `folder`, `link` for a symbolic link, `other`, `gone` when nothing was there any more, or `unreadable` when the system refused to say |
-| `size` | The file's size in bytes when the event arrived. Only a `file` has one |
+| `entry` | What `record` found at the path when it recorded the event: `file`, `folder`, `link` for a symbolic link, `other`, `gone` when nothing was there any more, or `unreadable` when the system refused to say |
+| `size` | The file's size in bytes when `record` recorded the event. Only a `file` has one |
 | `storage` | The kind of storage that holds the path, as [Storage](#storage) lists |
 | `tracker` | A number that the two sides of one rename share, on Linux only |
 
-`record` reads `entry` and `size` as soon as the system reports the event. A short-lived file can be gone by then, so a `create_file` with `entry` `gone` is normal.
+`record` reads `entry` and `size` when it records the event, which is at once while the folder is quiet. During a burst, such as a large install, events wait in memory for their turn, so `record` can read `entry` and `size` well after `time`. In a test on a GitHub Actions Windows runner, `record` caught up within a second after bursts of 20,000 events in 3.6 to 5.5 seconds. A short-lived file can be gone by then, so a `create_file` with `entry` `gone` is normal.
 
 | `event` | Meaning |
 |---|---|
@@ -183,7 +222,7 @@ A session without a `stop` line ended without warning, such as in a crash or a p
 | `reason` | Meaning |
 |---|---|
 | `overflow` | The system dropped events because they came faster than `record` read them. Any change around `time` may be missing. On macOS, `path` names the folder whose events are missing |
-| `unwatched` | `record` could not watch the folder in `path`, so its events are missing from `time` on. `message` says why, such as the system's limit on watched folders. On Linux, `record` tries again for every folder created later. A folder that was removed before `record` could watch it gets no gap. Its `create_folder` and `remove_folder` lines show that it was there |
+| `unwatched` | `record` could not watch or list the folder in `path`, so its events may be missing from `time` on. `message` says why, such as the system's limit on watched folders. On Linux, `record` tries again for every folder created later. A folder that was removed before `record` could watch it gets no gap. Its `create_folder` and `remove_folder` lines show that it was there |
 | `error` | The system reported an error that names no folder. `message` says what it was |
 
 ### Storage
@@ -253,10 +292,15 @@ macOS reports events through FSEvents, one stream for the whole folder.
 
 Windows reports events through `ReadDirectoryChangesW`, one watch for the whole folder.
 
-- A created or removed entry comes as `create` or `remove`, without saying whether it was a file or a folder. Use `entry` to tell, while the path still exists.
+- A created entry comes as `create_file` or `create_folder` when the path still exists as `record` receives the event, and as `create` when it is already gone. A removed entry comes as `remove`, without saying whether it was a file or a folder.
 - A change to the contents, the size, the times or the attributes comes as `modify`.
+- A create, a remove or a rename inside a folder nearly always brings a `modify` line for that folder too. In a test of `record` 1.0.31 on Windows 11, 159,832 of 272,348 `modify` lines named a folder. A change directly in the project folder brought no `modify` line for `.`.
 - A rename comes as `rename_from` and then `rename_to`, without a `tracker`.
-- There is no `close_write` and no `found`.
-- When too many events come at once, Windows drops them all and notify does not report it. **`record` cannot write a gap for these on Windows**, so a recording from Windows can miss events without a trace, most likely during large installs or copies.
-- When Windows reports an error for the folder, notify stops watching it without telling `record`, which then goes on writing `alive` lines.
-- On an SMB share, Windows reports the changes made by every computer that uses the share.
+- A rename that changes only the case of a name, such as `renamed.csv` to `Renamed.CSV`, comes as a `remove` of the old name with `entry` `file`, and then `rename_from` and `rename_to`. The file was not removed. NTFS ignores case, so the old name still led to the file when `record` read `entry`. The test did not establish why Windows reports the `remove`. Two paths that differ only in case name the same file on Windows.
+- There is no `close_write` and no `found`. A folder moved into the project folder comes as one `create_folder` line, and the files in it get no lines. In the test, a moved-in folder that held six files gave a `create_folder` line and a `modify` line for its subfolder, and no line for any of the files. On Linux, `record` lists such a folder and writes `found` lines, as [Linux](#linux) describes. A folder copied in is different, because each file is created inside the project folder. In the test, each file of a copied folder got a `create_file` line.
+- `record` records no change behind a junction, the Windows link to a folder. It records neither changes in the folder that the junction leads to nor files written through the junction's path inside the project folder. In the test, writes of both kinds left no line. The [marker listing](#markers) does not follow a junction either, because it follows no link.
+- Windows holds the events of the folder in a buffer of 64 KB until `record` takes them. `record` takes them on a thread that does nothing else. On a GitHub Actions Windows runner, it recorded every one of 5000 files that eight threads wrote and renamed in about 5 seconds, some 20,000 events. A faster burst can still fill the buffer. Windows then drops every event in it, and `record` writes an `overflow` gap without a `path`.
+- When the console window of `record` closes, the user signs out or Windows shuts down or restarts, `record` writes a `stop` line with the reason `stopped`, as Linux and macOS do on the termination signal they send. Windows waits only a few seconds for it.
+- When Windows reports an error for the folder, it stops watching it. `record` then writes a `stop` line with the reason `failed`, prints the error and exits with code 1.
+- While `record` runs, Windows refuses to rename the project folder with "Access is denied". `record` keeps its recording open inside the folder, and Windows renames no folder that holds an open file. A rename of the project folder therefore never gives `folder_gone` on Windows. `Remove-Item -Recurse` reported that it deleted the project folder, but `record` was still running 20 seconds later. Once `record` ended, the folder and the recording in it were gone. `record` looks for the project folder once a minute, so the test did not show whether `record` stops with `folder_gone` after a delete.
+- On an SMB share, Windows reported the changes made on this computer and some of the changes made on the server. In the test, the share came from a Samba server. Windows reported a file and a folder that the server created at the top of the share. It missed a file that the server created inside that new folder. The test did not establish why, and it did not cover changes made by a third computer.

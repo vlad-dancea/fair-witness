@@ -276,7 +276,7 @@ mod linux {
             rustix::fs::major(rdev),
             rustix::fs::minor(rdev)
         );
-        let Ok(sysfs) = fs::canonicalize(block) else {
+        let Ok(sysfs) = crate::canonicalize(block) else {
             return false;
         };
         let on_bus = sysfs.components().any(|component| {

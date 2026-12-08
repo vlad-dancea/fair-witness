@@ -12,6 +12,12 @@
   timezone: 'Europe/Vienna',
   schedule: ['* 0-8 * * 1'],
 
+  // The ruleset requires up-to-date branches, so the default would rebase every open pull request
+  // after every merge and rerun CI on each one. Rebase only on conflict or via the PR checkbox.
+  rebaseWhen: 'conflicted',
+  // Keep updates to open pull requests inside the weekly window too.
+  updateNotScheduled: false,
+
   // A release is proposed only once it is three days old. A compromised or broken release
   // is usually found and pulled within that time.
   minimumReleaseAge: '3 days',
@@ -52,10 +58,8 @@
       groupName: null,
     },
     {
-      // dist generates release.yml, and `dist plan` fails when the file differs from what it
-      // would generate. Its actions and the dist version change only through
-      // dist-workspace.toml and `dist generate`, which Renovate cannot run.
-      matchFileNames: ['.github/workflows/release.yml'],
+      // cargo-dist is pinned in both mise.toml and dist-workspace.toml, so update both together by hand.
+      matchDepNames: ['aqua:axodotdev/cargo-dist'],
       enabled: false,
     },
   ],

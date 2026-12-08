@@ -11,11 +11,13 @@ workspace = true
 
 [dependencies]
 anyhow = "1.0.104"
+# Shows a Windows path on a drive without `\\?\` where that names the same file.
+dunce = "1.0.5"
 genai = "0.7.0"
 ignore = "0.4.33"
 jiff = { version = "0.2.37", features = ["serde"] }
-notify = "8.2.0"
-notify-debouncer-full = "0.7.0"
+notify = "9.0.0"
+notify-debouncer-full = "0.8.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "form", "rustls"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"

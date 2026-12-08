@@ -12,7 +12,7 @@ use super::harness::*;
 #[test]
 fn prints_the_events_of_a_folder_that_was_never_set_up() {
     let parent = tempfile::tempdir().unwrap();
-    let parent = parent.path().canonicalize().unwrap();
+    let parent = fair_witness_core::canonicalize(parent.path()).unwrap();
     // The current folder is set up, and `..` must not lead back to it.
     let current = parent.join("current");
     Project::new(current.clone()).create().unwrap();

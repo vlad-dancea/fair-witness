@@ -33,7 +33,7 @@ Each line on stdout is one event, the same as in the events log in `.fair-witnes
 | `verdict` | `set`, `step`, `verdict` | A step decided the set. `step` names it, and is `model` in a log from before there were other steps. `verdict` has `contradicts`, `explanation` and, when the step names one, the `dmp_field` that a contradiction clashes with |
 | `review_failed` | `set`, `error`, `attempt`, `retry_in_ms` | A review failed. `attempt` counts the failed attempts at the set from 1. [How a set ends](#how-a-set-ends) explains `retry_in_ms` |
 | `settled` | `set`, `by` | The verdict on the newer set `by` covers all that was left of this failed set |
-| `watch_errors` | `set`, `errors` | Watching failed for some folders, or the system dropped events, so changes may go unseen. [Troubleshooting](troubleshooting.md) lists the causes. Watching goes on. The changes that `run` finds by looking through the folder again come in the next set. `set` is the number of the set before them, or 0 before the first set |
+| `watch_errors` | `set`, `errors` | Watching failed for some folders, or the system dropped events, so changes may go unseen. [Troubleshooting](troubleshooting.md) lists the causes. Watching goes on, unless the system stopped watching the project folder itself. Then a `watch_stopped` event comes after this one, or without it. The changes that `run` finds by looking through the folder again come in the next set. `set` is the number of the set before them, or 0 before the first set |
 | `watch_stopped` | `error` | Watching ended, as [Stopping and exit codes](#stopping-and-exit-codes) describes. `run` stops after this event |
 | `log_stopped` | `error` | The events log could not be written. It holds no events from then on |
 | `state_problem` | `error` | The saved state of the folder could not be read or written. `error` says what that costs. Watching goes on |
@@ -128,11 +128,11 @@ A `dmp_status` event comes when the version, the line that names the DMP, or the
 
 ## Stopping and exit codes
 
-`--headless` stops and exits with 0 when stdin closes, on `Ctrl+C` or on SIGTERM, even while it is still starting. It exits with 1 instead when nothing reads stdout and it cannot write out the events it has within 2 seconds. While it runs, at most 1,000 events wait to be written. When stdout is not read fast enough to catch up for 30 seconds, `run` stops and exits with 1 as well. [Exit codes](commands.md#exit-codes) lists the other cases.
+`--headless` stops and exits with 0 when stdin closes, on `Ctrl+C` or on SIGTERM, even while it is still starting. On Windows, it also stops when its console window closes, the user signs out or Windows shuts down. It exits with 1 instead when nothing reads stdout and it cannot write out the events it has within 2 seconds. While it runs, at most 1,000 events wait to be written. When stdout is not read fast enough to catch up for 30 seconds, `run` stops and exits with 1 as well. [Exit codes](commands.md#exit-codes) lists the other cases.
 
 `--headless` never asks you to log in to DAMAP. When the saved login has expired as `run` starts, `run` falls back to the saved copy of the DMP, or fails if there is none. When the login expires later, the reviews go on as [When the DMP changes](how-reviews-work.md#when-the-dmp-changes) describes.
 
-When `run` stops, it drops the failed sets that still wait. In a folder that is set up, their changes come back at the next start. `run` also stops when the project folder or a folder above it is moved, deleted or replaced. It stops too when it cannot watch the folder again after the system dropped events. In both cases it prints a `watch_stopped` event with the same error that stderr shows.
+When `run` stops, it drops the failed sets that still wait. In a folder that is set up, their changes come back at the next start. `run` also stops when the project folder or a folder above it is moved, deleted or replaced. It stops too when it cannot watch the folder again after the system dropped events, and when the system stops reporting file events in the project folder. Windows does that when it cannot read the changes in the folder, such as when the network drive the folder is on disconnects. Before `run` stops for the system, it waits two debounces for the changes the system reported before. A change in a folder that `run` can no longer read may go unseen or show as a deletion. When `run` finds the folder gone before the system says why, it stops as for a deleted folder. In each case it prints a `watch_stopped` event with the same error that stderr shows.
 
 ## Replaying a git history
 
@@ -162,7 +162,7 @@ A set holds what one commit changed, so it can differ from the sets that `run` w
 - Git finds renames, and counts a file as renamed when at least half of its content matches. Git looks for renames with changed content only in a commit that deletes and creates fewer than about 1,000 files each. A larger commit shows those renames as deletions and creations. It still shows renames of unchanged files as renames.
 - A set names files and never folders. A live set can name a new folder, such as `data`, but a replayed set names the files in it.
 - A commit gets no set, and no number, when none of its changes names a path that `replay` keeps. That holds for an empty commit and for a commit that only changes ignored files, such as `.venv/`. Sets are numbered from 1 in order.
-- `replay` ignores what [`run` ignores by default](configuration.md#what-is-ignored), including `.fair-witness/` and folders tagged as caches, and reads no `.fair-witness/ignore` from the repository. A rename into or out of what is ignored is a creation or a deletion, as in a live set. The files of the commit decide what it creates or changes, and the files of the commit before decide what it deletes, so a commit that deletes a cache reports no deletions.
+- `replay` ignores what [`run` ignores by default](configuration.md#what-is-ignored), including `.fair-witness/`, folders tagged as caches and Python virtual environments, and reads no `.fair-witness/ignore` from the repository. A rename into or out of what is ignored is a creation or a deletion, as in a live set. The files of the commit decide what it creates or changes, and the files of the commit before decide what it deletes, so a commit that deletes a cache or a virtual environment reports no deletions.
 - A submodule is not a file of the folder, so no set names it, also when its commit changes. A file that becomes a submodule is a deletion, and a submodule that becomes a file is a creation.
 - A symlink and a binary file are files like any other.
 - Git LFS files appear as the pointer files that git stores, since `replay` reads no LFS setup.
@@ -174,7 +174,7 @@ With a DMP and a model, a set that fails its review is tried again in place, aft
 
 ### Stopping and exit codes
 
-`replay` ends by itself after the last commit's set is decided, with exit code 0. A closed stdin does not stop it, so a script can run it with `</dev/null`. `Ctrl+C` or SIGTERM stops it once the git command in progress ends, with exit code 0. `replay` removes the clone before it exits.
+`replay` ends by itself after the last commit's set is decided, with exit code 0. A closed stdin does not stop it, so a script can run it with `</dev/null`. `Ctrl+C` or SIGTERM stops it once the git command in progress ends, with exit code 0. On Windows, so do closing its console window, signing out and shutting down. `replay` removes the clone before it exits.
 
 It exits with 2 before it prints an event when it cannot start. Examples are a repository that cannot be cloned, a revision git does not know, a DMP file that cannot be read, a model the API refuses, or `--dmp-file` without a model. It exits with 1 after a `watch_stopped` event, which `replay` prints when git cannot check out or read a commit, and when nothing reads its events, as for `run`. It also exits with 1, and prints no event, when a bug in `replay` stops it before the last commit, so that a script never takes the events it got for a whole history.
 
