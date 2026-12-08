@@ -1,211 +1,237 @@
-# Continuous integration and releases for fair-witness.
+# Continuous integration and release dispatch for fair-witness.
 #
-# Runs the `check` task developers run before pushing: rustfmt, clippy with every warning as an
-# error, the tests and the scenarios. mise installs the Rust toolchain pinned in mise.toml, so CI
-# builds with exactly the toolchain used locally. On main, a passing check publishes the next
-# release.
+# `scope` runs on `ubuntu-slim` to check commits and banned names, classify changed paths on pull
+# requests, and confirm exact-tree provenance on pushes to `main`. `lint` gates the heavier Linux
+# test/scenario run and the macOS/Windows `record` matrix so compile, format, or lint failures
+# never boot expensive runners. `check` keeps the single required status name from
+# `.github/rulesets/main.json` and reconciles every job against `scope`. On `main`, a passing
+# `check` runs `publish` to decide, tag, and dispatch `release.yml` on `main`.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # Only the newest commit of a pull request matters, so a new push cancels the run before it.
-# Runs on main finish, so that every commit on main is released.
+# Runs on main finish, so every push to main is considered for release.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Least privilege: jobs only read the repository, unless they ask for more.
+# Least privilege: jobs only read the repository unless they ask for more.
 permissions:
   contents: read
 
+env:
+  # Panic locations stay intact via Rust's caller tracking while target/ and caches shrink by >50%.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  INSTA_UPDATE: "no"
+  # Keep mise run from downloading tools that a job intentionally skipped with install_args/install: false.
+  MISE_AUTO_INSTALL: "false"
+
 jobs:
-  check:
-    runs-on: ubuntu-26.04
-    # A hung build fails after 20 minutes instead of GitHub's 6-hour default.
-    timeout-minutes: 20
-    steps:
-      # Actions are pinned to a full commit SHA: a tag can be moved to different code, a
-      # commit cannot. The trailing comment names the release.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # No later step pushes, so the token is not left behind in .git/config.
-          persist-credentials: false
-          # check:commits compares the branch with origin/main, which needs the history.
-          fetch-depth: 0
-
-      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
-
-      # Caches the dependencies' build output between runs. Releases are built by
-      # release.yml, which does not use this cache.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - run: mise run check
-
-  # Researchers also run `fair-witness record` on macOS and Windows, whose file event interfaces
-  # differ from Linux's, so its tests run there too. `check` runs every test, on Linux only. On
-  # each system, the job also runs the steps in docs/recording.md that start `record` at login.
-  record:
-    strategy:
-      # A failure on one system says nothing about the others.
-      fail-fast: false
-      matrix:
-        os: [ubuntu-26.04, macos-26, windows-2025]
-    runs-on: ${{ matrix.os }}
-    # Longer than `check`, since a build without the cache is slower on Windows and macOS.
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
-        with:
-          # The tests and clippy need only Rust, not dist.
-          install_args: rust
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - run: mise run test:record
-
-      # Also after failed tests, since clippy says something else.
-      - if: ${{ !cancelled() }}
-        run: mise run lint
-
-      - if: ${{ !cancelled() }}
-        run: mise run check:autostart
-
-  # Decides whether main differs from the latest release in what gets built: the sources, the
-  # dependencies or how dist builds them. Changes to this file, the README, mise.toml or the
-  # scenario runner in crates/fair-witness-scenarios alone are checked but not released, because
-  # the binaries would be the same. dist builds only the fair-witness package (precise-builds in
-  # dist-workspace.toml), which does not depend on the runner. Cargo.lock is shared, and a
-  # dependency change for the runner can move a crate the binary also uses, so a change to
-  # Cargo.lock still releases.
-  #
-  # The latest release is the newest tag whose release is published or still building. Comparing
-  # with it rather than the previous push also releases code from a push whose run was cancelled
-  # while pending or whose check failed. Counting a release that is still building means a push
-  # that reverts it is released after it, and skipping a tag whose release failed means its code
-  # goes out with the next push.
-  changes:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-26.04
+  scope:
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read # see whether a tag's release is still building
+      actions: read # verify prior PR runs, receipts, and main cache presence
+      pull-requests: read # map a squash commit on main back to its merged PR
     outputs:
-      release: ${{ steps.paths.outputs.release }}
+      lint: ${{ steps.scope.outputs.lint }}
+      linux: ${{ steps.scope.outputs.linux }}
+      record: ${{ steps.scope.outputs.record }}
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+      tree: ${{ steps.scope.outputs.tree }}
+      base: ${{ steps.scope.outputs.base }}
+      head: ${{ steps.scope.outputs.head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # check:commits compares with origin/main; scope inspects parent commits.
           fetch-depth: 0
 
-      - id: paths
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          install: false
+          cache: false
+
+      - run: mise run check:commits
+      - run: mise run check:names
+
+      - id: scope
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          base=
-          for tag in $(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname); do
-            if ! run=$(gh run list --workflow release.yml --branch "$tag" --limit 1 --json status --jq '.[0].status // ""'); then
-              echo "::warning::could not read the release run for $tag, releasing anyway"
-              echo "release=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            if [ -n "$run" ] && [ "$run" != completed ]; then
-              base=$tag
-              break
-            fi
-            # Asked only after the run is seen completed: a run publishes its release before it
-            # completes, so a release that finished in between is not mistaken for a failed one.
-            if found=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .tag_name 2>&1); then
-              base=$tag
-              break
-            fi
-            # Only a confirmed 404 means no release. An outage or rate limit must not skip the tag.
-            if ! grep -q "HTTP 404" <<<"$found"; then
-              echo "::warning::could not read the release for $tag ($found), releasing anyway"
-              echo "release=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "$tag was not released, comparing with an older tag."
-          done
-          if [ -z "$base" ]; then
-            echo "::warning::no published or building release found, releasing anyway"
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # A release tag points at a commit that only bumps the version, on top of the main
-          # commit the release was built from.
-          if git diff --quiet "$base^" "$GITHUB_SHA" -- 'crates' ':(exclude)crates/fair-witness-scenarios' 'Cargo.toml' 'Cargo.lock' 'dist-workspace.toml' '.github/workflows/release.yml'; then
-            echo "Nothing that goes into the release changed since $base, so there is no new release."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-          else
-            status=$?
-            # A diff error releases, as every push did before.
-            if [ "$status" -ne 1 ]; then echo "::warning::git diff failed with $status, releasing anyway"; fi
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          fi
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: mise run ci:scope
 
-  # Picks the next version (the version in crates/fair-witness/Cargo.toml, or the patch after
-  # the latest tag if that is already released), commits the bump on a detached release commit,
-  # tags it and starts release.yml on that tag. main itself is never written to.
-  publish:
-    needs: [check, changes]
-    if: needs.changes.outputs.release == 'true'
+  lint:
+    needs: [scope]
+    if: needs.scope.outputs.lint == 'true'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: needs.scope.outputs.docs_only == 'true'
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          install_args: rust
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+      - if: needs.scope.outputs.docs_only == 'true'
+        run: mise run check:docs
+
+      - if: needs.scope.outputs.docs_only != 'true'
+        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+      - if: needs.scope.outputs.docs_only != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-lint
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - if: needs.scope.outputs.docs_only != 'true'
+        run: mise run ci:lint
+
+  linux:
+    needs: [scope, lint]
+    if: needs.scope.outputs.linux == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          install_args: rust
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-linux
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # One unified build followed by tests, all 33 scenarios, and Linux systemd autostart in parallel.
+      - env:
+          FAIR_WITNESS_BIN: target/debug/fair-witness
+        run: mise run ci:linux
+
+  # Researchers also run `fair-witness record` on macOS and Windows, whose file event interfaces
+  # and login managers differ from Linux's. Runs only after Linux lint passes and only when files
+  # that can affect native code, dependencies, or autostart docs changed.
+  record:
+    needs: [scope, lint]
+    if: needs.scope.outputs.record == 'true'
+    strategy:
+      # A failure on one system says nothing about the other.
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          install_args: rust
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-record-${{ matrix.os }}
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - env:
+          FAIR_WITNESS_BIN: ${{ runner.os == 'Windows' && 'target\debug\fair-witness.exe' || 'target/debug/fair-witness' }}
+        run: mise run ci:record
+
+  # Required status check in `.github/rulesets/main.json`. Always runs so skipped upstream jobs
+  # never silently satisfy branch protection unless `scope` explicitly planned to skip them.
+  check:
+    needs: [scope, lint, linux, record]
+    if: ${{ always() }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            mise.toml
+            scripts/ci-result.sh
+
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          install: false
+          cache: false
+
+      - env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          RECORD_RESULT: ${{ needs.record.result }}
+          WANT_LINT: ${{ needs.scope.outputs.lint }}
+          WANT_LINUX: ${{ needs.scope.outputs.linux }}
+          WANT_RECORD: ${{ needs.scope.outputs.record }}
+          WANT_DOCS_ONLY: ${{ needs.scope.outputs.docs_only }}
+          SCOPE_TREE: ${{ needs.scope.outputs.tree }}
+          SCOPE_BASE: ${{ needs.scope.outputs.base }}
+          SCOPE_HEAD: ${{ needs.scope.outputs.head }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RECEIPT_PATH: ${{ runner.temp }}/receipt.json
+        run: mise run ci:result
+
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-receipt-${{ needs.scope.outputs.tree }}
+          path: ${{ runner.temp }}/receipt.json
+          retention-days: 14
+          overwrite: true
+
+  # On main, compares with the latest published or building release, tags a detached bump commit
+  # when release inputs changed, and dispatches release.yml on main for shared dependency caches.
+  publish:
+    needs: [check]
+    # Include a status check function so GitHub does not propagate skips from lint/linux/record
+    # through check when main reuses a proven pull request result.
+    if: ${{ !cancelled() && needs.check.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: write # push the release tag
-      actions: write # start release.yml
+      actions: write # read active release runs and dispatch release.yml
     steps:
-      # Keeps the token in .git/config, because this job pushes the tag.
+      # Keeps the token in .git/config because this job pushes the tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Pick the next version
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-          manifest=crates/fair-witness/Cargo.toml
-          current=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -1)
-          latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
-          latest=${latest#v}
-          if [ -z "$latest" ] || [ "$(printf '%s\n%s\n' "$latest" "$current" | sort -V | tail -1)" != "$latest" ]; then
-            next=$current
-          else
-            IFS=. read -r major minor patch <<<"${latest%%-*}"
-            next="$major.$minor.$((patch + 1))"
-          fi
-          echo "Releasing $next (Cargo.toml: $current, latest tag: ${latest:-none})"
-          echo "version=$next" >> "$GITHUB_OUTPUT"
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          install: false
+          cache: false
 
-      - name: Tag a release commit
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # The core puts its own version in the User-Agent of its requests.
-          for crate in fair-witness fair-witness-core; do
-            sed -i "0,/^version = \".*\"$/s//version = \"$VERSION\"/" "crates/$crate/Cargo.toml"
-            # Keep Cargo.lock in step with the new version.
-            sed -i "/^name = \"$crate\"$/{n;s/^version = \".*\"$/version = \"$VERSION\"/}" Cargo.lock
-          done
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --allow-empty -am "Release v$VERSION"
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
-
-      - name: Start the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: gh workflow run release.yml --ref "v$VERSION" -f tag="v$VERSION"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run release:dispatch

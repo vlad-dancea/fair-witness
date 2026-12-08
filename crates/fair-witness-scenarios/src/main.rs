@@ -34,8 +34,10 @@ use output::{Debounces, Finished, Output, Results, Status};
 use run::{API_KEY, Mode, Model, Settings};
 
 /// Each run holds an inotify instance, and Linux allows a user 128 by default, which editors and
-/// other tools use too.
-const MOST_JOBS: usize = 8;
+/// other tools use too. Fake-model runs spend nearly all their time sleeping, so 12 run at once
+/// without saturating CPUs or the inotify limit.
+const FAKE_JOBS: usize = 12;
+const MOST_REAL_JOBS: usize = 8;
 /// A real model's verdicts vary, so each scenario runs this often with each by default.
 const REPEATS: usize = 5;
 /// TU Wien's AI gateway, which `fair-witness setup` offers first too.
@@ -71,7 +73,8 @@ struct Args {
     #[arg(
         long,
         value_name = "N",
-        help = "How many scenarios run at once [default: the number of CPUs, at most 8]"
+        help = "How many scenarios run at once [default: 12 with the fake model, or the number of \
+                CPUs at most 8 with --model]"
     )]
     jobs: Option<NonZeroUsize>,
     #[arg(
@@ -185,12 +188,16 @@ fn run() -> Result<bool> {
             .iter()
             .any(|refused| refused.model == model.name() && refused.effort == model.effort())
     });
-    let jobs = schedule::plan(&scenarios, &models, repeats);
+    let mut jobs = schedule::plan(&scenarios, &models, repeats);
+    if mode == Mode::Fake {
+        schedule::realistic_first(&mut jobs);
+    }
     let at_once = args.jobs.map_or_else(
-        || {
-            thread::available_parallelism()
+        || match mode {
+            Mode::Fake => FAKE_JOBS,
+            Mode::Real => thread::available_parallelism()
                 .map_or(1, usize::from)
-                .min(MOST_JOBS)
+                .min(MOST_REAL_JOBS),
         },
         usize::from,
     );

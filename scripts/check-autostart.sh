@@ -59,9 +59,19 @@ check_the_recording() {
   fi
 }
 
-cargo build --locked -p fair-witness
+if [ -n "${FAIR_WITNESS_BIN:-}" ]; then
+  if [ ! -x "$FAIR_WITNESS_BIN" ]; then
+    echo "error: FAIR_WITNESS_BIN does not point to an executable binary: $FAIR_WITNESS_BIN" >&2
+    exit 1
+  fi
+  built="$FAIR_WITNESS_BIN"
+else
+  # Build the workspace binaries so Cargo shares the same feature graph as `cargo test`.
+  cargo build --locked --workspace --bins
+  built="${CARGO_TARGET_DIR:-target}/debug/fair-witness"
+fi
 mkdir -p "$(dirname "$fair_witness")" "$phd"
-cp "${CARGO_TARGET_DIR:-target}/debug/fair-witness" "$fair_witness"
+cp "$built" "$fair_witness"
 
 case "$(uname -s)" in
   Linux)

@@ -17,8 +17,7 @@ person behind it needs one approval more, because
 `require_extra_approval_for_unattributed_changes` is on. With no approvals required, that
 setting has no effect.
 
-`check` is the only required check. dist's `plan` job runs on every pull request too, but it is
-not required. The `publish` job pushes `v*` tags, which this branch ruleset does not cover.
+`check` is the only required check. It reconciles the `scope`, `lint`, `linux`, and `record` (macOS and Windows) jobs against the files each pull request changes, so failures on macOS and Windows also block merges. `release.yml` runs only on dispatch, not on pull requests. The `publish` job pushes `v*` tags, which this branch ruleset does not cover.
 
 Some settings sit outside the ruleset, in the repository settings: merge commits and rebase
 merges are off, the default squash title is the pull request title, the "Update branch" button
