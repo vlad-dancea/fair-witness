@@ -16,9 +16,9 @@ use crate::dmp::DmpVersion;
 use crate::model::ModelChoice;
 
 pub use agent::{ChoiceCheck, ModelReviewer, spoken};
-pub use file_types::{CLEARED_KINDS, FileTypes, Kind};
+pub use file_types::{FileTypes, Kind};
 pub use jev::{
-    Answer, Cut, Decision, ExtKind, FileReview, Fired, Jev, JevFiles, JevFilesDetails, JevSet,
+    Answer, Cut, Decision, FileReview, Fired, Jev, JevFiles, JevFilesDetails, JevSet,
     JevSetDetails, Probability, Read, Rule, Unasked, Via,
 };
 pub use prompt::first_message;

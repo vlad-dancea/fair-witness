@@ -2,51 +2,19 @@
 //! file against it. The rules read only the options Jev chose, never their probabilities, so
 //! they fire the same at every threshold.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::review::{file_types, formats};
+use crate::review::file_types::Kind;
+use crate::review::formats;
 
-/// The kind of file that a file's last extension makes it in the pre-filter by file type, which
-/// `CLEARED_KINDS` lists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExtKind {
-    Code,
-    Notes,
-    Figure,
-}
-
-impl ExtKind {
-    fn kind(self) -> FileKind {
-        match self {
-            ExtKind::Code => FileKind::Code,
-            ExtKind::Notes => FileKind::Notes,
-            ExtKind::Figure => FileKind::Figure,
-        }
-    }
-}
-
-/// The kind of file at `path` by its last extension, if it is one of `CLEARED_KINDS`.
-pub(super) fn ext_kind(path: &Path) -> Option<ExtKind> {
-    match file_types::kind(path)? {
-        "analysis code" => Some(ExtKind::Code),
-        "notes" => Some(ExtKind::Notes),
-        "figures" => Some(ExtKind::Figure),
-        _ => None,
-    }
-}
-
-/// The options of the question `kind`, in the order Jev gets them.
+/// The options of the question `kind`, where code, notes and figure are the kinds that
+/// `file-types` clears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FileKind {
     Data,
     Other,
-    Notes,
-    Code,
-    Figure,
+    Cleared(Kind),
 }
 
 /// A rule of `jev-files` that keeps a set from being cleared.
@@ -181,7 +149,7 @@ fn list<'a>(value: &'a Value, field: &str) -> impl Iterator<Item = &'a Value> {
 
 /// What the rules know about a file Jev answered about.
 pub(super) struct FileFacts<'a> {
-    pub(super) ext_kind: Option<ExtKind>,
+    pub(super) ext_kind: Option<Kind>,
     /// The file's last extension, in lower case.
     pub(super) extension: Option<&'a str>,
     pub(super) media_types: &'a [String],
@@ -245,12 +213,12 @@ pub(super) fn rules(file: &FileFacts, chosen: &Chosen, plan: &Plan) -> Vec<Fired
         None => true,
         Some(FileKind::Data) => file.ext_kind.is_none(),
         Some(FileKind::Other) => false,
-        Some(kind) => file.ext_kind.map(ExtKind::kind) == Some(kind),
+        Some(FileKind::Cleared(kind)) => file.ext_kind == Some(kind),
     };
     if !agrees {
         fired.push(Fired::new(Rule::FileType, None));
     }
-    if file.ext_kind == Some(ExtKind::Notes) {
+    if file.ext_kind == Some(Kind::Notes) {
         let via = match (chosen.terms == Some(true), declares_terms(file.content)) {
             (true, true) => Some(Via::Both),
             (true, false) => Some(Via::Jev),
@@ -378,7 +346,10 @@ fn declares_terms(content: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use crate::review::file_types;
     use crate::review::jev::fixtures::pilot_readme;
 
     const ONE: &str = r#"{"dmp": {
@@ -448,13 +419,13 @@ mod tests {
             (
                 "analysis/clean.py",
                 "import pandas",
-                kind(FileKind::Code),
+                kind(FileKind::Cleared(Kind::Code)),
                 &one,
             ),
             (
                 "figures/ph.png",
                 "binary file",
-                kind(FileKind::Figure),
+                kind(FileKind::Cleared(Kind::Figure)),
                 &one,
             ),
             (
@@ -466,14 +437,14 @@ mod tests {
             (
                 "notes/plan.txt",
                 "Visit site 2.",
-                kind(FileKind::Notes),
+                kind(FileKind::Cleared(Kind::Notes)),
                 &one,
             ),
             ("raw/a.csv", "id\n1\n", kind(FileKind::Other), &one),
             (
                 "notes/README.md",
                 "Run clean.py first.",
-                kind(FileKind::Notes),
+                kind(FileKind::Cleared(Kind::Notes)),
                 &one,
             ),
             (
@@ -481,7 +452,7 @@ mod tests {
                 readme,
                 Chosen {
                     terms: Some(false),
-                    ..kind(FileKind::Notes)
+                    ..kind(FileKind::Cleared(Kind::Notes))
                 },
                 &one,
             ),
@@ -490,7 +461,7 @@ mod tests {
                 "Anyone may reuse the tables.",
                 Chosen {
                     terms: Some(true),
-                    ..kind(FileKind::Notes)
+                    ..kind(FileKind::Cleared(Kind::Notes))
                 },
                 &one,
             ),
@@ -499,14 +470,14 @@ mod tests {
                 "Licensed under\n  CC0.",
                 Chosen {
                     terms: Some(true),
-                    ..kind(FileKind::Notes)
+                    ..kind(FileKind::Cleared(Kind::Notes))
                 },
                 &one,
             ),
             (
                 "notes/a.md",
                 "Open the uncc0 folder. The unlicensed copies are gone.",
-                kind(FileKind::Notes),
+                kind(FileKind::Cleared(Kind::Notes)),
                 &one,
             ),
             ("raw/a.csv", "id\n1\n", data(true), &one),
@@ -550,7 +521,7 @@ mod tests {
                 let binary = content.starts_with("binary file");
                 let media_types = formats::media_types(extension.as_deref(), binary);
                 let file = FileFacts {
-                    ext_kind: ext_kind(path),
+                    ext_kind: file_types::kind(path),
                     extension: extension.as_deref(),
                     media_types: &media_types,
                     content,

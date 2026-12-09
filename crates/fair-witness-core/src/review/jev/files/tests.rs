@@ -259,14 +259,14 @@ async fn asks_about_each_file_with_the_questions_its_extension_needs() {
         files,
         [
             (
-                Some(ExtKind::Code),
+                Some(Kind::Code),
                 Read::Text,
                 types(&["text/plain"]),
                 None,
                 true
             ),
             (
-                Some(ExtKind::Notes),
+                Some(Kind::Notes),
                 Read::Text,
                 types(&["text/plain"]),
                 None,

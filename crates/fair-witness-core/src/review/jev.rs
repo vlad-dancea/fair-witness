@@ -17,7 +17,7 @@ mod fit;
 mod fixtures;
 mod set;
 
-pub use files::{ExtKind, FileReview, Fired, JevFiles, JevFilesDetails, Read, Rule, Unasked, Via};
+pub use files::{FileReview, Fired, JevFiles, JevFilesDetails, Read, Rule, Unasked, Via};
 pub use fit::Cut;
 pub use set::{JevSet, JevSetDetails};
 
