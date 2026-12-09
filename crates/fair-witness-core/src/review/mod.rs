@@ -1,5 +1,6 @@
 mod agent;
 mod file_types;
+mod formats;
 mod jev;
 mod prompt;
 mod provider;
@@ -15,8 +16,11 @@ use crate::dmp::DmpVersion;
 use crate::model::ModelChoice;
 
 pub use agent::{ChoiceCheck, ModelReviewer, spoken};
-pub use file_types::{CLEARED_KINDS, FileTypes, Kind};
-pub use jev::{Answer, Decision, Jev, JevSet, JevSetDetails, Probability};
+pub use file_types::{FileTypes, Kind};
+pub use jev::{
+    Answer, Cut, Decision, FileReview, Fired, Jev, JevFiles, JevFilesDetails, JevSet,
+    JevSetDetails, Probability, Read, Rule, Unasked, Via,
+};
 pub use prompt::first_message;
 pub use provider::{Api, list_models};
 pub use reviewer::{Input, Refused, ReviewFuture, Reviewer};

@@ -132,7 +132,7 @@ impl Tools {
             }
             "read_file" => {
                 let PathArgs { path } = arguments(args)?;
-                read_file(&path, self.find(&path)?.entry)
+                read_file(&path, self.find(&path)?.entry).map(|contents| contents.text)
             }
             _ => Err(format!("unknown tool `{name}`")),
         }
@@ -140,6 +140,10 @@ impl Tools {
 
     /// What `read_file` gives the model for the changed file at `path`.
     pub(super) fn read(&self, path: &Path) -> Result<String, String> {
+        self.contents(path).map(|contents| contents.text)
+    }
+
+    pub(super) fn contents(&self, path: &Path) -> Result<Contents, String> {
         // As the model writes it, since the walk reads a backslash as an escape.
         let path = escape::path(path);
         read_file(&path, self.find(&path)?.entry)
@@ -222,7 +226,15 @@ fn page(lines: &[String], offset: usize, tool: &str, empty: &str) -> Result<Stri
     Ok(text)
 }
 
-fn read_file(path: &str, entry: Entry) -> Result<String, String> {
+/// A file as `read_file` gives it.
+pub(super) struct Contents {
+    pub(super) text: String,
+    /// Whether `text` gives the size and first bytes of a binary file instead of its start.
+    pub(super) binary: bool,
+    pub(super) size: u64,
+}
+
+fn read_file(path: &str, entry: Entry) -> Result<Contents, String> {
     let file = match entry {
         Entry::File(file) => file,
         Entry::Folder(_) => return Err(format!("{path} is a folder")),
@@ -242,16 +254,24 @@ fn read_file(path: &str, entry: Entry) -> Result<String, String> {
         for byte in head.iter().take(16) {
             let _ = write!(magic, "{byte:02x} ");
         }
-        return Ok(format!(
-            "binary file, {size} bytes; starts with: {}",
-            magic.trim_end()
-        ));
+        return Ok(Contents {
+            text: format!(
+                "binary file, {size} bytes; starts with: {}",
+                magic.trim_end()
+            ),
+            binary: true,
+            size,
+        });
     }
     let mut text = String::from_utf8_lossy(&head).into_owned();
     if size > MAX_READ {
         let _ = write!(text, "\n[truncated: showing {MAX_READ} of {size} bytes]");
     }
-    Ok(text)
+    Ok(Contents {
+        text,
+        binary: false,
+        size,
+    })
 }
 
 #[cfg(test)]
@@ -573,7 +593,7 @@ mod tests {
         symlink(".fair-witness", root.join("data")).unwrap();
 
         assert_eq!(
-            read_file("data/a.csv", file.entry).unwrap(),
+            read_file("data/a.csv", file.entry).unwrap().text,
             "id,name\n1,x\n"
         );
         let link_size = outside.path().join("secret.txt").as_os_str().len();

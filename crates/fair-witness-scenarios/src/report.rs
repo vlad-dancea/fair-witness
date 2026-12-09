@@ -3,7 +3,7 @@ use std::mem;
 
 use fair_witness_core::escape;
 use fair_witness_core::model::Effort;
-use fair_witness_core::review::{StepResult, Trace, Verdict};
+use fair_witness_core::review::{StepDetails, StepResult, Trace, Verdict};
 use fair_witness_core::session::{Event, Record};
 use fair_witness_core::watcher::Change;
 use jiff::Timestamp;
@@ -76,12 +76,26 @@ pub(crate) struct SetOutcome {
     pub problems: Vec<String>,
     /// What each pre-filter in shadow mode made of the set in the first attempt, by its name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub shadow: BTreeMap<String, StepResult>,
+    pub shadow: BTreeMap<String, Shadowed>,
     #[serde(skip)]
     reviewing: Option<Timestamp>,
     /// The tool calls that failed, with why.
     #[serde(skip)]
     failed_calls: Vec<String>,
+}
+
+/// What a pre-filter in shadow mode made of a set.
+#[derive(Debug, Serialize)]
+pub(crate) struct Shadowed {
+    #[serde(flatten)]
+    pub outcome: StepResult,
+    /// Whether it passed the set on because a request to Jev did not fit.
+    #[serde(skip_serializing_if = "is_false")]
+    pub too_large: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// A review of a change set that failed before a later attempt or a newer set's verdict.
@@ -183,13 +197,15 @@ impl SetOutcome {
                 step,
                 shadow: true,
                 outcome,
+                details,
                 ..
             } => {
                 // The first attempt is at the whole set, and a deciding pre-filter would have
                 // ended the review there.
-                self.shadow
-                    .entry(step.clone())
-                    .or_insert_with(|| outcome.clone());
+                self.shadow.entry(step.clone()).or_insert_with(|| Shadowed {
+                    outcome: outcome.clone(),
+                    too_large: details.as_ref().is_some_and(StepDetails::too_large),
+                });
             }
             Event::Verdict { verdict, .. } => {
                 self.verdict = Some(verdict.clone());

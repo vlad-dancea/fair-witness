@@ -207,12 +207,23 @@ pub fn failure(status: &'static str, message: &str) -> Reply {
 /// then.
 pub fn fake_model(replies: Vec<impl Into<Reply>>) -> (String, thread::JoinHandle<Vec<Request>>) {
     let replies: Vec<Reply> = replies.into_iter().map(Into::into).collect();
+    let count = replies.len();
+    let mut replies = replies.into_iter();
+    fake_model_by(count, move |_| replies.next().unwrap())
+}
+
+/// Answers like `fake_model`, to `count` requests, each with the reply that `reply` gives for its
+/// body, for requests that arrive in no fixed order.
+pub fn fake_model_by(
+    count: usize,
+    mut reply: impl FnMut(&Value) -> Reply + Send + 'static,
+) -> (String, thread::JoinHandle<Vec<Request>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let server = thread::spawn(move || {
         let mut requests = Vec::new();
         let mut unanswered = Vec::new();
-        for reply in replies {
+        for _ in 0..count {
             let (stream, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(stream);
             let mut head = String::new();
@@ -238,6 +249,7 @@ pub fn fake_model(replies: Vec<impl Into<Reply>>) -> (String, thread::JoinHandle
                 serde_json::from_slice(&body)
                     .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into_owned()))
             };
+            let reply = reply(&body);
             requests.push((head, body));
 
             if reply.silent {

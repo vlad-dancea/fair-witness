@@ -1,41 +1,41 @@
 use std::fs;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use super::{Input, Step, StepFuture, StepOutcome, StepRun, Verdict};
 use crate::escape;
 use crate::watcher::Change;
 
-/// A kind of file that a DMP does not cover, and the extensions that make a file one of them.
-pub struct Kind {
-    pub name: &'static str,
-    pub extensions: &'static [&'static str],
+/// A kind of file that a DMP does not cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Code,
+    Notes,
+    Figure,
 }
 
-/// The kinds of file that the pre-filter by file type takes to be outside any DMP, which is a
-/// research choice of Study 2 of the thesis and not a rule of fair-witness. They follow the change
-/// sets that the feasibility run found outside the DMP. Extensions count without regard to case.
-/// A folder name never counts, since folders differ from project to project.
+/// The kinds of file that the pre-filter by file type takes to be outside any DMP, with the
+/// extensions that make a file one of them, which is a research choice of Study 2 of the thesis
+/// and not a rule of fair-witness. They follow the change sets that the feasibility run found
+/// outside the DMP. Extensions count without regard to case. A folder name never counts, since
+/// folders differ from project to project.
 ///
 /// Some extensions are left out on purpose, because research data comes in them too: `txt`,
 /// `csv`, `json` and `sql` for exports and dumps, `docx` and `odt` for transcripts and consent
 /// forms, `pdf` for papers and forms, `jpg` and `tif` for photos and microscopy, `ts` for video
 /// in an MPEG transport stream, and `js` for the X archive that data donation studies collect.
-pub const CLEARED_KINDS: &[Kind] = &[
-    Kind {
-        name: "analysis code",
-        extensions: &[
+const CLEARED_KINDS: &[(Kind, &[&str])] = &[
+    (
+        Kind::Code,
+        &[
             "py", "ipynb", "r", "rmd", "qmd", "jl", "m", "do", "sas", "sps", "stan", "sh", "ps1",
             "c", "h", "cpp", "hpp", "rs", "go", "java", "f90", "pl", "rb",
         ],
-    },
-    Kind {
-        name: "notes",
-        extensions: &["md", "rst", "org", "tex", "bib"],
-    },
-    Kind {
-        name: "figures",
-        extensions: &["png", "svg", "eps"],
-    },
+    ),
+    (Kind::Notes, &["md", "rst", "org", "tex", "bib"]),
+    (Kind::Figure, &["png", "svg", "eps"]),
 ];
 
 /// The pre-filter by file type. It clears a change set, with a verdict that it does not contradict
@@ -105,7 +105,7 @@ fn uncleared(root: &Path, change: &Change) -> Option<String> {
 
 /// Whether `path` is a folder whose files the watcher could list, so that they come as changes
 /// of their own.
-fn readable_folder(path: &Path) -> bool {
+pub(super) fn readable_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) && fs::read_dir(path).is_ok()
 }
 
@@ -116,18 +116,18 @@ fn not_cleared(path: &Path) -> String {
     )
 }
 
-fn extension(path: &Path) -> Option<String> {
+pub(super) fn extension(path: &Path) -> Option<String> {
     path.extension()
         .map(|extension| extension.to_string_lossy().to_lowercase())
 }
 
-/// The name of the cleared kind that `path` is of, if any.
-fn kind(path: &Path) -> Option<&'static str> {
+/// The cleared kind that `path` is of by its last extension, if any.
+pub(super) fn kind(path: &Path) -> Option<Kind> {
     let extension = extension(path)?;
     CLEARED_KINDS
         .iter()
-        .find(|kind| kind.extensions.contains(&extension.as_str()))
-        .map(|kind| kind.name)
+        .find(|(_, extensions)| extensions.contains(&extension.as_str()))
+        .map(|(kind, _)| *kind)
 }
 
 #[cfg(test)]

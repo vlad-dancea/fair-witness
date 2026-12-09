@@ -292,6 +292,7 @@ fn witness_command(
     if let Some(url) = &settings.jev_url {
         command
             .arg("--shadow=jev-set")
+            .arg("--shadow=jev-files")
             .arg(format!("--jev-url={}", url.as_str()));
     }
     command.arg(format!(
@@ -795,6 +796,7 @@ mod tests {
                 "--skip-model-check",
                 "--shadow=file-types",
                 "--shadow=jev-set",
+                "--shadow=jev-files",
                 "--jev-url=http://localhost:8412/api/v1",
                 "--debounce-ms=500"
             ]
