@@ -82,23 +82,20 @@ mod tests {
         let gz = media_types(Some("gz"), true);
         let dat = media_types(Some("dat"), false);
         let bin = media_types(None, true);
-        let found = |entry: &str, extension: Option<&str>, types: &[String]| {
-            matches(entry, extension, types)
-        };
 
         assert_eq!(
             [
-                found("text/csv", Some("csv"), &csv),
-                found(" Text/CSV; charset=utf-8", Some("csv"), &csv),
-                found(".CSV", Some("csv"), &csv),
-                found("csv", Some("csv"), &csv),
-                found("application/json", Some("csv"), &csv),
+                matches("text/csv", Some("csv"), &csv),
+                matches(" Text/CSV; charset=utf-8", Some("csv"), &csv),
+                matches(".CSV", Some("csv"), &csv),
+                matches("csv", Some("csv"), &csv),
+                matches("application/json", Some("csv"), &csv),
                 // Only the last extension counts, so `data.csv.gz` is a gzip file.
-                found("application/gzip", Some("gz"), &gz),
-                found("text/csv", Some("gz"), &gz),
-                found("text/plain", Some("dat"), &dat),
-                found("application/octet-stream", None, &bin),
-                found("text/plain", None, &bin),
+                matches("application/gzip", Some("gz"), &gz),
+                matches("text/csv", Some("gz"), &gz),
+                matches("text/plain", Some("dat"), &dat),
+                matches("application/octet-stream", None, &bin),
+                matches("text/plain", None, &bin),
             ],
             [
                 true, true, true, true, false, true, false, true, true, false

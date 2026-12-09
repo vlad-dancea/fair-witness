@@ -2,6 +2,8 @@
 //! file against it. The rules read only the options Jev chose, never their probabilities, so
 //! they fire the same at every threshold.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -38,6 +40,21 @@ pub enum Rule {
     Identifiers,
     /// The files of a dataset add up to more than its largest distribution.
     Size,
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Rule::FileType => "file-type",
+            Rule::Unread => "unread",
+            Rule::DeclaredTerms => "declared-terms",
+            Rule::NoDataset => "no-dataset",
+            Rule::GuardedDataset => "guarded-dataset",
+            Rule::Format => "format",
+            Rule::Identifiers => "identifiers",
+            Rule::Size => "size",
+        })
+    }
 }
 
 /// What found that a notes file states terms of access or reuse.
@@ -152,7 +169,8 @@ pub(super) struct FileFacts<'a> {
     pub(super) ext_kind: Option<Kind>,
     /// The file's last extension, in lower case.
     pub(super) extension: Option<&'a str>,
-    pub(super) media_types: &'a [String],
+    /// The file's media types.
+    pub(super) formats: &'a [String],
     /// The content that Jev got.
     pub(super) content: &'a str,
 }
@@ -206,7 +224,6 @@ const ACCESS_WORDS: [&str; 19] = [
     "closed access",
 ];
 
-/// The rules that fire on a file that Jev answered about.
 pub(super) fn rules(file: &FileFacts, chosen: &Chosen, plan: &Plan) -> Vec<Fired> {
     let mut fired = Vec::new();
     let agrees = match chosen.kind {
@@ -290,12 +307,11 @@ fn guarded(dataset: &Dataset) -> Option<&'static str> {
 }
 
 impl Dataset {
-    /// Whether a format of any of its distributions names the file's type.
     pub(super) fn matches(&self, file: &FileFacts) -> bool {
         self.distributions
             .iter()
             .flat_map(|distribution| &distribution.formats)
-            .any(|entry| formats::matches(entry, file.extension, file.media_types))
+            .any(|entry| formats::matches(entry, file.extension, file.formats))
     }
 }
 
@@ -523,7 +539,7 @@ mod tests {
                 let file = FileFacts {
                     ext_kind: file_types::kind(path),
                     extension: extension.as_deref(),
-                    media_types: &media_types,
+                    formats: &media_types,
                     content,
                 };
                 (path.to_str().unwrap(), rules(&file, chosen, plan))

@@ -143,8 +143,6 @@ impl Tools {
         self.contents(path).map(|contents| contents.text)
     }
 
-    /// What `read_file` gives the model for the changed file at `path`, with whether the file is
-    /// binary and its size.
     pub(super) fn contents(&self, path: &Path) -> Result<Contents, String> {
         // As the model writes it, since the walk reads a backslash as an escape.
         let path = escape::path(path);

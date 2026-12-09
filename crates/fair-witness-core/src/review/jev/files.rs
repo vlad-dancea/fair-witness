@@ -233,7 +233,7 @@ impl JevFiles {
             let facts = FileFacts {
                 ext_kind: file.ext_kind,
                 extension: extension.as_deref(),
-                media_types: &file.formats,
+                formats: &file.formats,
                 content: &ask.content,
             };
             file.fired = rules::rules(&facts, &chosen, &plan);
@@ -729,19 +729,12 @@ fn weakest(details: &JevFilesDetails) -> Result<Option<(Probability, String)>, S
     let path = |file: &FileReview| escape::path(file.change.path());
     for file in &details.files {
         if let Some(fired) = file.fired.first() {
-            return Err(format!(
-                "the rule {} fires on {}",
-                rule_name(fired.rule),
-                path(file)
-            ));
+            return Err(format!("the rule {} fires on {}", fired.rule, path(file)));
         }
     }
     if let Some(fired) = details.fired.first() {
         let field = fired.dmp_field.as_deref().unwrap_or("the plan");
-        return Err(format!(
-            "the rule {} fires on {field}",
-            rule_name(fired.rule)
-        ));
+        return Err(format!("the rule {} fires on {field}", fired.rule));
     }
     for file in &details.files {
         let why = match file.unasked {
@@ -771,13 +764,6 @@ fn weakest(details: &JevFilesDetails) -> Result<Option<(Probability, String)>, S
             format!("Jev answers `{id}` about {}", path(file)),
         )
     }))
-}
-
-fn rule_name(rule: Rule) -> String {
-    serde_json::to_value(rule)
-        .ok()
-        .and_then(|name| name.as_str().map(str::to_string))
-        .unwrap_or_default()
 }
 
 /// Adds the numbers in `more` to those in `measures`, as whole numbers where both are.
