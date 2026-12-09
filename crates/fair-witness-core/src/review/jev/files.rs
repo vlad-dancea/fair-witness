@@ -151,7 +151,17 @@ impl JevFiles {
         let changes = input.changes.to_vec();
         let reading = tokio::task::spawn_blocking(move || prepare(&root, filter, &dmp, &changes));
         let Ok(prepared) = tokio::time::timeout_at(deadline, reading).await else {
-            details.files = input.changes.iter().map(not_read_in_time).collect();
+            details.files = input
+                .changes
+                .iter()
+                .map(|change| match change {
+                    Change::Deleted(_) => FileReview::deleted(change),
+                    _ => FileReview {
+                        unasked: Some(Unasked::Deadline),
+                        ..FileReview::new(change, Read::Late)
+                    },
+                })
+                .collect();
             return Ok(outcome(details));
         };
         let Prepared { plan, files, asks } = prepared??;
@@ -278,6 +288,14 @@ impl FileReview {
             fired: Vec::new(),
         }
     }
+
+    /// A deleted path, which may have been a folder of data.
+    fn deleted(change: &Change) -> Self {
+        Self {
+            fired: vec![Fired::new(Rule::FileType, None)],
+            ..Self::new(change, Read::Deleted)
+        }
+    }
 }
 
 fn is_zero(retries: &u32) -> bool {
@@ -294,6 +312,8 @@ pub enum Read {
     Folder,
     /// The path was gone by the time of the review.
     Gone,
+    /// Reading the changes ran past the step's deadline.
+    Late,
     /// Why `read_file` gave nothing.
     Failed(String),
 }
@@ -307,7 +327,7 @@ pub enum Unasked {
     TooLarge { bytes: usize },
     /// The plan has more datasets than a choice has options.
     TooManyDatasets,
-    /// No answer came before the step's deadline.
+    /// No answer came before the step's deadline, or reading the changes ran past it.
     Deadline,
 }
 
@@ -369,10 +389,7 @@ fn prepare(root: &Path, filter: Filter, dmp: &str, changes: &[Change]) -> Result
         let path = change.path();
         let full = root.join(path);
         if let Change::Deleted(_) = change {
-            files.push(review(
-                Read::Deleted,
-                vec![Fired::new(Rule::FileType, None)],
-            ));
+            files.push(FileReview::deleted(change));
             continue;
         }
         if gone.contains(path) {
@@ -701,17 +718,6 @@ fn rule_name(rule: Rule) -> String {
         .ok()
         .and_then(|name| name.as_str().map(str::to_string))
         .unwrap_or_default()
-}
-
-/// A change for which reading ran past the deadline.
-fn not_read_in_time(change: &Change) -> FileReview {
-    FileReview {
-        unasked: Some(Unasked::Deadline),
-        ..FileReview::new(
-            change,
-            Read::Failed("reading ran past the deadline".to_string()),
-        )
-    }
 }
 
 /// Adds the numbers in `more` to those in `measures`, as whole numbers where both are.

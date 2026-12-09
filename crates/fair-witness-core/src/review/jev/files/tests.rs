@@ -565,6 +565,39 @@ async fn gives_up_on_answers_that_do_not_come_in_time() {
 }
 
 #[tokio::test]
+async fn fires_on_a_deletion_also_when_reading_runs_past_the_deadline() {
+    let root = project(&[("raw/a.csv", "id\n")]);
+    let changes = [
+        Change::Deleted("old.csv".into()),
+        Change::Created("raw/a.csv".into()),
+    ];
+    // A plan that takes longer to read than no time at all.
+    let dmp = json!({ "dmp": { "description": "x".repeat(5_000_000) } });
+    let (url, server) = fake_model(Vec::<Reply>::new());
+    let step = JevFiles {
+        deadline: Duration::ZERO,
+        ..jev_files(&url)
+    };
+
+    let (outcome, _, details) = run(&step, root.path(), &dmp.to_string(), &changes).await;
+
+    assert!(server.join().unwrap().is_empty());
+    let files: Vec<(Read, Vec<Fired>, Option<Unasked>)> = details
+        .files
+        .into_iter()
+        .map(|file| (file.read, file.fired, file.unasked))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (Read::Deleted, vec![fired(Rule::FileType, None)], None),
+            (Read::Late, vec![], Some(Unasked::Deadline)),
+        ]
+    );
+    assert_eq!(outcome, undecided("the rule file-type fires on old.csv"));
+}
+
+#[tokio::test]
 async fn fails_on_an_answer_it_cannot_use_and_keeps_what_came_before() {
     let root = project(&[
         ("raw/a.csv", "time,moisture\n1,0.31\n"),
