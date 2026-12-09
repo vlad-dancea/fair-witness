@@ -25,7 +25,7 @@ Three options change how the scenarios run:
 
 - `--repeats <N>` runs each scenario N times, such as to catch a change set that splits only sometimes.
 - `--jobs <N>` sets how many scenarios run at once. The default is 12 with the fake model and the number of CPUs, at most 8, with `--model`. Each scenario holds an inotify instance, and Linux allows a user 128 by default.
-- `--jev-url <URL>` also asks Jev in shadow mode whether each set contradicts the DMP, at OpenRouter's System One API or a proxy in front of it. Each request costs money, so the maintainer decides when a run asks Jev. The table of [pre-filters in shadow mode](#pre-filters-in-shadow-mode) counts the sets Jev would clear.
+- `--jev-url <URL>` also asks Jev in shadow mode whether each set contradicts the DMP, and about each changed file, at OpenRouter's System One API or a proxy in front of it. Each request costs money, so the maintainer decides when a run asks Jev. The table of [pre-filters in shadow mode](#pre-filters-in-shadow-mode) counts the sets Jev would clear.
 
 ## Add a scenario
 
@@ -266,23 +266,25 @@ The `status` in `results.json` is one of these:
 
 A set's last outcome is what counts, so a set that failed and then got a verdict counts as a verdict. In `results.json`, each set has its `attempts`. `earlier_attempts` lists the attempts that failed before the last one, with their errors, tokens and milliseconds.
 
-`shadow` holds what each pre-filter in shadow mode made of the set in its first attempt, which is at the whole set and where a deciding pre-filter would have ended the review, by the pre-filter's name, as the `outcome` of a [`step` event](../docs/scripting.md#steps):
+`shadow` holds what each pre-filter in shadow mode made of the set in its first attempt, which is at the whole set and where a deciding pre-filter would have ended the review, by the pre-filter's name, as the `outcome` of a [`step` event](../docs/scripting.md#steps). `too_large` is `true` when the pre-filter passed the set on because a request to Jev did not fit:
 
 ```json
 "shadow": {
-  "file-types": { "undecided": { "finding": "raw/site-01.csv is not analysis code, notes, a figure or a folder" } }
+  "file-types": { "undecided": { "finding": "raw/site-01.csv is not analysis code, notes, a figure or a folder" } },
+  "jev-set": { "undecided": { "finding": "the request would hold 40210 bytes, more than the 32000 that Jev reads in its default mode" }, "too_large": true }
 }
 ```
 
 ### Pre-filters in shadow mode
 
-Every run gets the hidden `--shadow=file-types` option of `fair-witness run`. So fair-witness also runs the pre-filter by file type on each set, and logs what it would decide without changing the review. With `--jev-url`, every run also gets `--shadow=jev-set`, which asks Jev about each set. After the other tables, with the fake model and with real ones, the runner prints a table with one row for each model, effort and pre-filter:
+Every run gets the hidden `--shadow=file-types` option of `fair-witness run`. So fair-witness also runs the pre-filter by file type on each set, and logs what it would decide without changing the review. With `--jev-url`, every run also gets `--shadow=jev-set`, which asks Jev about each set, and `--shadow=jev-files`, which asks Jev about each changed file. After the other tables, with the fake model and with real ones, the runner prints a table with one row for each model, effort and pre-filter:
 
 | Column | Meaning |
 |---|---|
 | `sets` | The change sets that the pre-filter ran on. |
 | `cleared` | Sets that the pre-filter would decide do not contradict the DMP, so the model would not review them. |
 | `misses` | Cleared sets that the scenario expects to contradict the DMP. |
+| `too large` | Sets that the pre-filter passed on because a request to Jev would not fit into 32,000 bytes. |
 
 ### Accuracy tables
 
