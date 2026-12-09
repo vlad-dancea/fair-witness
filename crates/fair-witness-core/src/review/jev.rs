@@ -40,8 +40,17 @@ pub struct Jev {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Question {
     Noul {
-        instructions: &'static str,
+        instructions: String,
         criteria: Criteria,
+    },
+    /// Which of the options fits, each with a description. Jev leans toward the first option.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the jev-files step asks it, which comes next")
+    )]
+    Choice {
+        instructions: String,
+        criteria: Options,
     },
 }
 
@@ -52,6 +61,15 @@ struct Criteria {
     yes: &'static str,
     #[serde(rename = "false")]
     no: &'static str,
+}
+
+/// The options of a choice, by name, each with when it fits, which Jev gets in this order.
+struct Options(Vec<(String, String)>);
+
+impl Serialize for Options {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(name, criterion)| (name, criterion)))
+    }
 }
 
 type Questions = BTreeMap<&'static str, Question>;
@@ -92,14 +110,36 @@ pub struct Decision {
 }
 
 /// Jev's answer to one question.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Answer {
     /// The probability that the answer to a yes or no question is yes.
     Noul {
         noul: Probability,
     },
+    /// The option Jev chose, and the probability it gives each option.
+    Choice {
+        choice: String,
+        confidence: Probability,
+        probabilities: BTreeMap<String, Probability>,
+    },
     Refusal,
+}
+
+impl Answer {
+    /// The probability of the answer Jev gave: of yes or of no, whichever is larger, or of the
+    /// option it chose. A refusal, or a choice without a probability for itself, has none.
+    pub fn chosen(&self) -> Option<Probability> {
+        match self {
+            Answer::Noul { noul } => Some(Probability(noul.0.max(1.0 - noul.0))),
+            Answer::Choice {
+                choice,
+                probabilities,
+                ..
+            } => probabilities.get(choice).copied(),
+            Answer::Refusal => None,
+        }
+    }
 }
 
 /// A number from 0 to 1.
@@ -275,4 +315,56 @@ fn body(state: &Value, questions: &Questions) -> Result<Vec<u8>> {
         provider: ROUTING,
     };
     Ok(serde_json::to_vec(&request)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn sends_a_choice_with_its_options_in_order() {
+        let questions = Questions::from([(
+            "kind",
+            Question::Choice {
+                instructions: "Which kind of file is this?".to_string(),
+                criteria: Options(vec![
+                    ("data".to_string(), "Research data.".to_string()),
+                    ("other".to_string(), "Anything else.".to_string()),
+                    ("code".to_string(), "Source code.".to_string()),
+                ]),
+            },
+        )]);
+
+        let body = body(&json!({ "file": "a.csv" }), &questions).unwrap();
+
+        assert_eq!(
+            String::from_utf8(body).unwrap(),
+            r#"{"model":"typesafe/jev-1.14","state":{"file":"a.csv"},"questions":{"kind":{"type":"choice","instructions":"Which kind of file is this?","criteria":{"data":"Research data.","other":"Anything else.","code":"Source code."}}},"provider":{"only":["typesafe/zdr"],"zdr":true}}"#
+        );
+    }
+
+    #[test]
+    fn gives_the_probability_of_the_option_jev_chose() {
+        let answers: Vec<Answer> = serde_json::from_value(json!([
+            { "type": "noul", "noul": 0.25 },
+            { "type": "noul", "noul": 0.875 },
+            {
+                "type": "choice",
+                "choice": "other",
+                "confidence": 0.4,
+                "probabilities": { "data": 0.3, "other": 0.7 }
+            },
+            { "type": "refusal" }
+        ]))
+        .unwrap();
+
+        let chosen: Vec<Option<f64>> = answers
+            .iter()
+            .map(|answer| answer.chosen().map(f64::from))
+            .collect();
+
+        assert_eq!(chosen, [Some(0.75), Some(0.875), Some(0.7), None]);
+    }
 }

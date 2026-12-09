@@ -72,7 +72,7 @@ impl JevSet {
         details.retries = retries;
         let answered = answered?;
         *measures = answered.measures();
-        let answer = answered.decision.answers.get(QUESTION).copied();
+        let answer = answered.decision.answers.get(QUESTION).cloned();
         details.decision = Some(answered.decision);
         let no = match answer {
             Some(Answer::Noul { noul }) => 1.0 - f64::from(noul),
@@ -80,6 +80,9 @@ impl JevSet {
                 return Ok(StepOutcome::Undecided {
                     finding: Some("Jev refused to answer".to_string()),
                 });
+            }
+            Some(Answer::Choice { .. }) => {
+                bail!("Jev's answer to the question `{QUESTION}` is not a yes or no")
             }
             None => bail!("Jev's answer has no answer to the question `{QUESTION}`"),
         };
@@ -144,7 +147,7 @@ fn request(root: &Path, filter: Filter, dmp: &str, changes: &[Change]) -> Result
     let questions = BTreeMap::from([(
         QUESTION,
         Question::Noul {
-            instructions: INSTRUCTIONS,
+            instructions: INSTRUCTIONS.to_string(),
             criteria: CRITERIA,
         },
     )]);
