@@ -389,6 +389,7 @@ mod tests {
             details: Some(StepDetails::JevSet(Box::new(JevSetDetails {
                 threshold: 0.9,
                 request_bytes: 2154,
+                cut: Vec::new(),
                 retries: 1,
                 decision: Some(decision),
             }))),

@@ -11,8 +11,10 @@ use tokio::time::Instant;
 use super::Measures;
 use crate::net::{self, InTheClear, SecretUrl, WebUrl, retry_after};
 
+mod fit;
 mod set;
 
+pub use fit::Cut;
 pub use set::{JevSet, JevSetDetails};
 
 const MODEL: &str = "typesafe/jev-1.14";

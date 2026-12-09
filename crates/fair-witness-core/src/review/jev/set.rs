@@ -5,7 +5,8 @@ use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Answer, Criteria, Decision, Jev, MAX_REQUEST_BYTES, Question, body};
+use super::fit::{Cut, Fitted, fit};
+use super::{Answer, Criteria, Decision, Jev, MAX_REQUEST_BYTES, Question};
 use crate::escape;
 use crate::review::step::StepDetails;
 use crate::review::tools::Tools;
@@ -56,7 +57,10 @@ impl JevSet {
         let built =
             tokio::task::spawn_blocking(move || request(&root, filter, &dmp, &changes)).await??;
         let body = match built {
-            Built::Fits(body) => body,
+            Built::Fits { body, cut } => {
+                details.cut = cut;
+                body
+            }
             Built::TooLarge(bytes) => {
                 details.request_bytes = bytes;
                 return Ok(StepOutcome::Undecided {
@@ -107,8 +111,12 @@ impl JevSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JevSetDetails {
     pub threshold: f64,
-    /// The bytes of the request, or of the request as far as it was built when it grew too large.
+    /// The bytes of the request, or of the request with every file's text empty when that is
+    /// already too large.
     pub request_bytes: usize,
+    /// The files whose text was cut to fit the request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cut: Vec<Cut>,
     pub retries: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
@@ -125,6 +133,7 @@ impl Step for JevSet {
             let mut details = JevSetDetails {
                 threshold: Self::THRESHOLD,
                 request_bytes: 0,
+                cut: Vec::new(),
                 retries: 0,
                 decision: None,
             };
@@ -139,10 +148,12 @@ impl Step for JevSet {
 }
 
 enum Built {
-    Fits(Vec<u8>),
+    Fits { body: Vec<u8>, cut: Vec<Cut> },
     TooLarge(usize),
 }
 
+/// The request about `changes`, with each changed file that the model may read, each file's text
+/// cut to an even share of the bytes that the rest of the request leaves.
 fn request(root: &Path, filter: Filter, dmp: &str, changes: &[Change]) -> Result<Built> {
     let questions = BTreeMap::from([(
         QUESTION,
@@ -156,26 +167,49 @@ fn request(root: &Path, filter: Filter, dmp: &str, changes: &[Change]) -> Result
         .iter()
         .map(|change| prompt::line(change, &gone))
         .collect();
-    let mut state = json!({ "dmp": plan(dmp), "changes": lines, "files": {} });
-    let mut built = body(&state, &questions)?;
-    if built.len() > MAX_REQUEST_BYTES {
-        return Ok(Built::TooLarge(built.len()));
-    }
     let tools = Tools::new(root, filter, Vec::new())?;
+    let mut paths: Vec<String> = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
     let readable = changes
         .iter()
         .filter(|change| change.kind() != Kind::Deleted && !gone.contains(change.path()));
     for change in readable {
-        let Ok(text) = tools.read(change.path()) else {
+        let path = escape::path(change.path());
+        if paths.contains(&path) {
             continue;
-        };
-        state["files"][escape::path(change.path())] = Value::String(text);
-        built = body(&state, &questions)?;
-        if built.len() > MAX_REQUEST_BYTES {
-            return Ok(Built::TooLarge(built.len()));
+        }
+        if let Ok(text) = tools.read(change.path()) {
+            paths.push(path);
+            texts.push(text);
         }
     }
-    Ok(Built::Fits(built))
+    let dmp = plan(dmp);
+    let fitted = fit(&texts, &questions, |texts| {
+        let files: serde_json::Map<String, Value> = paths
+            .iter()
+            .zip(texts)
+            .map(|(path, text)| (path.clone(), Value::String(text.to_string())))
+            .collect();
+        json!({ "dmp": dmp, "changes": lines, "files": files })
+    })?;
+    Ok(match fitted {
+        Fitted::TooLarge(bytes) => Built::TooLarge(bytes),
+        Fitted::Fits { body, sent } => {
+            let cut = paths
+                .into_iter()
+                .zip(&texts)
+                .zip(sent)
+                .filter_map(|((path, text), sent)| {
+                    sent.map(|sent| Cut {
+                        path,
+                        sent,
+                        read: text.len(),
+                    })
+                })
+                .collect();
+            Built::Fits { body, cut }
+        }
+    })
 }
 
 /// The fields of a DMP that Jev does not get: the contact and contributors name people, and the
@@ -274,6 +308,7 @@ mod tests {
         JevSetDetails {
             threshold: 0.9,
             request_bytes,
+            cut: Vec::new(),
             retries,
             decision,
         }
@@ -446,36 +481,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn passes_on_a_set_too_large_for_jev_without_asking_or_reading_further() {
+    async fn passes_on_a_set_too_large_for_jev_without_asking() {
         let many: Vec<String> = (0..3000).map(|i| format!("raw/{i:04}.csv")).collect();
-        let many_files: Vec<(&str, &str)> =
-            many.iter().map(|path| (path.as_str(), "id\n")).collect();
-        let full = "x".repeat(16 * 1024);
-        let large = [("a.txt", full.as_str()), ("b.txt", &full), ("c.txt", &full)];
-        let mut ran = Vec::new();
-        let mut bodies = Vec::new();
-        for (files, read) in [(many_files.as_slice(), 0), (&large[..], 2)] {
-            let root = project(files);
-            let changes: Vec<Change> = files
-                .iter()
-                .map(|(path, _)| Change::Created(path.into()))
-                .collect();
-            let lines: Vec<String> = files
-                .iter()
-                .map(|(path, _)| format!("created: {path}"))
-                .collect();
-            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-            bodies.push(
-                serde_json::to_vec(&expected(&lines, &files[..read]))
-                    .unwrap()
-                    .len(),
-            );
-            let (url, server) = fake_model(Vec::<Reply>::new());
-            ran.push(run(&url, None, root.path(), &changes).await);
-            assert!(server.join().unwrap().is_empty());
-        }
+        let files: Vec<(&str, &str)> = many.iter().map(|path| (path.as_str(), "id\n")).collect();
+        let root = project(&files);
+        let changes: Vec<Change> = many
+            .iter()
+            .map(|path| Change::Created(path.into()))
+            .collect();
+        let lines: Vec<String> = many.iter().map(|path| format!("created: {path}")).collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let empty: Vec<(&str, &str)> = many.iter().map(|path| (path.as_str(), "")).collect();
+        let bytes = serde_json::to_vec(&expected(&lines, &empty)).unwrap().len();
+        let (url, server) = fake_model(Vec::<Reply>::new());
 
-        let too_large = |bytes: usize| {
+        let ran = run(&url, None, root.path(), &changes).await;
+
+        assert!(server.join().unwrap().is_empty());
+        assert_eq!(
+            ran,
             (
                 Ok(StepOutcome::Undecided {
                     finding: Some(format!(
@@ -486,8 +510,97 @@ mod tests {
                 Measures::new(),
                 details(bytes, 0, None),
             )
-        };
-        assert_eq!(ran, [too_large(bodies[0]), too_large(bodies[1])]);
+        );
+    }
+
+    #[tokio::test]
+    async fn splits_the_request_evenly_among_files_too_large_to_send_whole() {
+        let full = "x".repeat(16 * 1024);
+        // Each `"` takes two bytes in the request, so these 16 KiB do not fit whole.
+        let quotes = "\"".repeat(16 * 1024);
+        let small = "id\n1\n";
+        let sets = [
+            vec![("a.txt", full.as_str()), ("b.txt", &full)],
+            vec![("a.txt", small), ("b.txt", &quotes)],
+            vec![("a.txt", &full), ("b.txt", &full), ("c.txt", &full)],
+        ];
+        let line =
+            |sent: usize| format!("\n[cut to fit Jev's request: showing {sent} of 16384 bytes]");
+        // In the request, where `\n` takes two bytes. A cut to five digits shows as many as 16384.
+        let line_bytes = line(10_000).len() + 1;
+        let mut shares = Vec::new();
+        for files in &sets {
+            let root = project(files);
+            let changes: Vec<Change> = files
+                .iter()
+                .map(|(path, _)| Change::Created(path.into()))
+                .collect();
+            let lines: Vec<String> = files
+                .iter()
+                .map(|(path, _)| format!("created: {path}"))
+                .collect();
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let empty: Vec<(&str, &str)> = files.iter().map(|(path, _)| (*path, "")).collect();
+            let room = 32_000 - serde_json::to_vec(&expected(&lines, &empty)).unwrap().len();
+            let (url, server) = fake_model(vec![noul(0.03)]);
+
+            let (_, _, details) = run(&url, None, root.path(), &changes).await;
+
+            let requests = server.join().unwrap();
+            assert!(sent_bytes(&requests[0]) <= 32_000);
+            let texts: Vec<(&str, String)> = files
+                .iter()
+                .map(
+                    |(path, text)| match details.cut.iter().find(|cut| cut.path == *path) {
+                        Some(cut) => (*path, format!("{}{}", &text[..cut.sent], line(cut.sent))),
+                        None => (*path, text.to_string()),
+                    },
+                )
+                .collect();
+            let texts: Vec<(&str, &str)> = texts
+                .iter()
+                .map(|(path, text)| (*path, text.as_str()))
+                .collect();
+            assert_eq!(requests[0].1, expected(&lines, &texts));
+            assert!(details.cut.iter().all(|cut| cut.read == 16 * 1024));
+            let mut given: Vec<(String, usize)> = details
+                .cut
+                .iter()
+                .map(|cut| {
+                    let text = files.iter().find(|(path, _)| *path == cut.path).unwrap().1;
+                    let sent = serde_json::to_string(&text[..cut.sent]).unwrap().len() - 2;
+                    (cut.path.clone(), sent + line_bytes)
+                })
+                .collect();
+            if files.iter().any(|(_, text)| *text == small) {
+                given.push(("a.txt (whole)".to_string(), 7));
+            }
+            shares.push((room, given));
+        }
+
+        let (room, two) = &shares[0];
+        assert_eq!(
+            two.iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>(),
+            ["a.txt", "b.txt"]
+        );
+        assert!(two[0].1.abs_diff(two[1].1) <= 1, "{two:?}");
+        assert_eq!(two[0].1 + two[1].1, *room, "{two:?}");
+        // The small file goes whole, with its two `\n` in seven bytes, and the large one gets the
+        // rest, short of half a `"`.
+        let (room, small_and_large) = &shares[1];
+        assert_eq!(small_and_large[0].0, "b.txt");
+        assert!(room - 7 - small_and_large[0].1 <= 1, "{small_and_large:?}");
+        assert_eq!(small_and_large[1], ("a.txt (whole)".to_string(), 7));
+        let (room, three) = &shares[2];
+        assert_eq!(three.len(), 3);
+        let sizes: Vec<usize> = three.iter().map(|(_, given)| *given).collect();
+        assert!(
+            sizes.iter().max().unwrap() - sizes.iter().min().unwrap() <= 1,
+            "{sizes:?}"
+        );
+        assert!(sizes.iter().sum::<usize>() + 2 >= *room, "{sizes:?}");
     }
 
     #[tokio::test]
