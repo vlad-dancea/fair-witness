@@ -78,7 +78,7 @@ pub enum Rule {
 pub enum Via {
     /// Jev's answer to `terms`.
     Jev,
-    /// A word or phrase in `TERMS`.
+    /// A word or phrase in `ACCESS_WORDS`.
     Text,
     Both,
 }
@@ -216,10 +216,14 @@ impl Chosen {
 
 /// Words and phrases that state terms of access or reuse. A notes file that holds one of them,
 /// as a whole word, never clears, whatever Jev answers to `terms`.
-const TERMS: [&str; 15] = [
+const ACCESS_WORDS: [&str; 19] = [
     "licence",
+    "licenced",
     "license",
     "licensed",
+    "licenses",
+    "licensing",
+    "creative commons",
     "cc by",
     "cc-by",
     "cc0",
@@ -356,7 +360,7 @@ pub(super) fn size(assigned: &[(usize, u64)], plan: &Plan) -> Vec<Fired> {
     fired
 }
 
-/// Whether `content` holds one of `TERMS` as whole words, without regard to case and spacing.
+/// Whether `content` holds one of `ACCESS_WORDS` as whole words, without regard to case and spacing.
 fn declares_terms(content: &str) -> bool {
     let content = content
         .split_whitespace()
@@ -364,7 +368,7 @@ fn declares_terms(content: &str) -> bool {
         .join(" ")
         .to_lowercase();
     let word_edge = |c: Option<char>| !c.is_some_and(char::is_alphanumeric);
-    TERMS.iter().any(|term| {
+    ACCESS_WORDS.iter().any(|term| {
         content.match_indices(term).any(|(at, _)| {
             word_edge(content[..at].chars().next_back())
                 && word_edge(content[at + term.len()..].chars().next())
@@ -501,7 +505,7 @@ mod tests {
             ),
             (
                 "notes/a.md",
-                "Open the uncc0 folder. Two licenses were bought.",
+                "Open the uncc0 folder. The unlicensed copies are gone.",
                 kind(FileKind::Notes),
                 &one,
             ),
@@ -601,6 +605,20 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn finds_terms_in_each_way_a_readme_may_name_a_licence() {
+        let texts = [
+            "Shared under Creative Commons Attribution 4.0.",
+            "Both licenses apply.",
+            "Licensing: ask the PI.",
+            "Licenced to the lab.",
+        ];
+
+        let found = texts.map(declares_terms);
+
+        assert_eq!(found, [true; 4]);
     }
 
     #[test]
