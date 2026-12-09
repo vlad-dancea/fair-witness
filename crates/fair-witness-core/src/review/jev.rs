@@ -11,9 +11,11 @@ use tokio::time::Instant;
 use super::Measures;
 use crate::net::{self, InTheClear, SecretUrl, WebUrl, retry_after};
 
+mod files;
 mod fit;
 mod set;
 
+pub use files::{ExtKind, Fired, Rule, Via};
 pub use fit::Cut;
 pub use set::{JevSet, JevSetDetails};
 

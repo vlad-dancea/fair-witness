@@ -105,7 +105,7 @@ fn uncleared(root: &Path, change: &Change) -> Option<String> {
 
 /// Whether `path` is a folder whose files the watcher could list, so that they come as changes
 /// of their own.
-fn readable_folder(path: &Path) -> bool {
+pub(super) fn readable_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) && fs::read_dir(path).is_ok()
 }
 
@@ -116,13 +116,13 @@ fn not_cleared(path: &Path) -> String {
     )
 }
 
-fn extension(path: &Path) -> Option<String> {
+pub(super) fn extension(path: &Path) -> Option<String> {
     path.extension()
         .map(|extension| extension.to_string_lossy().to_lowercase())
 }
 
 /// The name of the cleared kind that `path` is of, if any.
-fn kind(path: &Path) -> Option<&'static str> {
+pub(super) fn kind(path: &Path) -> Option<&'static str> {
     let extension = extension(path)?;
     CLEARED_KINDS
         .iter()
