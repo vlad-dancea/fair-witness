@@ -262,11 +262,13 @@ mod tests {
             since_last_run: false,
         };
         let run = JevSet::new(jev).run(&input).await;
-        let details = run.details.map(|StepDetails::JevSet(details)| *details);
+        let Some(StepDetails::JevSet(details)) = run.details else {
+            panic!("jev-set gave no details of its own");
+        };
         (
             run.outcome.map_err(|e| format!("{e:#}")),
             run.measures,
-            details.unwrap(),
+            *details,
         )
     }
 

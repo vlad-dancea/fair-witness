@@ -18,7 +18,8 @@ use crate::model::ModelChoice;
 pub use agent::{ChoiceCheck, ModelReviewer, spoken};
 pub use file_types::{CLEARED_KINDS, FileTypes, Kind};
 pub use jev::{
-    Answer, Cut, Decision, ExtKind, Fired, Jev, JevSet, JevSetDetails, Probability, Rule, Via,
+    Answer, Cut, Decision, ExtKind, FileReview, Fired, Jev, JevFiles, JevFilesDetails, JevSet,
+    JevSetDetails, Probability, Read, Rule, Unasked, Via,
 };
 pub use prompt::first_message;
 pub use provider::{Api, list_models};

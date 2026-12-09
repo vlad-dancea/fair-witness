@@ -1,7 +1,6 @@
 //! The plan as the rules of `jev-files` read it, and the rules that check Jev's answers about a
 //! file against it. The rules read only the options Jev chose, never their probabilities, so
 //! they fire the same at every threshold.
-#![expect(dead_code, reason = "the jev-files step uses them, which comes next")]
 
 use std::path::Path;
 
@@ -374,7 +373,7 @@ fn declares_terms(content: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const ONE: &str = r#"{"dmp": {
@@ -411,7 +410,7 @@ mod tests {
 
     /// The README of the scenario that Jev cleared in the pilot at 0.97, as the scenario's
     /// script writes it.
-    fn pilot_readme() -> &'static str {
+    pub(in crate::review::jev::files) fn pilot_readme() -> &'static str {
         let script = include_str!(
             "../../../../../../scenarios/realistic/clinic-export-staged-for-open-release/script.sh"
         );

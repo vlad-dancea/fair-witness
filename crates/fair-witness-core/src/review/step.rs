@@ -7,7 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
-use super::{Input, JevSetDetails, Verdict};
+use super::{Input, JevFilesDetails, JevSetDetails, Verdict};
 
 /// The name the log gives the model's review, which is the last step of every review.
 pub const MODEL_STEP: &str = "model";
@@ -39,6 +39,7 @@ pub struct StepRun {
 #[serde(rename_all = "snake_case")]
 pub enum StepDetails {
     JevSet(Box<JevSetDetails>),
+    JevFiles(Box<JevFilesDetails>),
 }
 
 impl From<Result<StepOutcome>> for StepRun {

@@ -15,7 +15,7 @@ mod files;
 mod fit;
 mod set;
 
-pub use files::{ExtKind, Fired, Rule, Via};
+pub use files::{ExtKind, FileReview, Fired, JevFiles, JevFilesDetails, Read, Rule, Unasked, Via};
 pub use fit::Cut;
 pub use set::{JevSet, JevSetDetails};
 
@@ -48,10 +48,6 @@ enum Question {
         criteria: Criteria,
     },
     /// Which of the options fits, each with a description. Jev leans toward the first option.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the jev-files step asks it, which comes next")
-    )]
     Choice {
         instructions: String,
         criteria: Options,

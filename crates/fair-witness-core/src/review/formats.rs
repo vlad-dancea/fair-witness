@@ -1,9 +1,5 @@
 //! The media types that a file's extension stands for, to compare a file with the formats that a
 //! DMP plans for a dataset.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the jev-files step uses them, which comes next")
-)]
 
 /// The media types of each extension, which a DMP's `distribution[].format` may name. An
 /// extension can stand for more than one, as `.wav` does.
