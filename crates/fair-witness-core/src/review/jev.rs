@@ -61,7 +61,23 @@ struct Request<'a> {
     model: &'static str,
     state: &'a Value,
     questions: &'a Questions,
+    provider: Routing,
 }
+
+/// Which endpoint of OpenRouter may answer. Each request holds the project's files, so only
+/// TypeSafe's endpoint with zero data retention may, whatever the account's settings allow.
+/// OpenRouter's other endpoint for Jev may keep requests.
+#[derive(Serialize)]
+struct Routing {
+    only: [&'static str; 1],
+    /// Makes OpenRouter refuse the request should the endpoint in `only` start keeping data.
+    zdr: bool,
+}
+
+const ROUTING: Routing = Routing {
+    only: ["typesafe/zdr"],
+    zdr: true,
+};
 
 /// Jev's answer to a request, as the log keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -256,6 +272,7 @@ fn body(state: &Value, questions: &Questions) -> Result<Vec<u8>> {
         model: MODEL,
         state,
         questions,
+        provider: ROUTING,
     };
     Ok(serde_json::to_vec(&request)?)
 }
