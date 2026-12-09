@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,9 +13,7 @@ use tokio::time::Instant;
 
 use self::rules::{Chosen, FileFacts, FileKind, Plan};
 use super::fit::{Cut, Fitted, fit};
-use super::{
-    Answer, Criteria, Decision, Jev, Options, Probability, Question, Questions, too_large,
-};
+use super::{Answer, Criteria, Decision, Jev, Options, Probability, Question, too_large};
 use crate::escape;
 use crate::review::file_types::Kind;
 use crate::review::step::StepDetails;
@@ -122,6 +121,36 @@ const IDENTIFIES_CRITERIA: Criteria = Criteria {
         people.",
 };
 
+/// The questions Jev may get about a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Id {
+    Belongs,
+    Dataset,
+    Identifies,
+    Kind,
+    Terms,
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Id::Belongs => "belongs",
+            Id::Dataset => "dataset",
+            Id::Identifies => "identifies",
+            Id::Kind => "kind",
+            Id::Terms => "terms",
+        })
+    }
+}
+
+impl Serialize for Id {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+type Questions = super::Questions<Id>;
+
 /// Jev's questions about each changed file on its own, whose answers code checks against the
 /// DMP.
 pub struct JevFiles {
@@ -192,7 +221,11 @@ impl JevFiles {
             file.retries = retries;
             let answered = answered?;
             add(measures, answered.measures());
-            let chosen = chosen(&answered.decision, &ask.questions);
+            let chosen = chosen(
+                &answered.decision,
+                ask.questions.keys().copied(),
+                &details.datasets,
+            );
             file.decision = Some(answered.decision);
             let chosen = chosen?;
             let path = file.change.path();
@@ -532,7 +565,7 @@ fn questions(ext_kind: Option<Kind>, names: &[String], text: bool) -> Questions 
     let about_plan = |question: &str| format!("{PLAN} {FILE} {question}");
     let mut questions = Questions::new();
     questions.insert(
-        "kind",
+        Id::Kind,
         Question::Choice {
             instructions: if candidate {
                 about_plan(KIND)
@@ -549,7 +582,7 @@ fn questions(ext_kind: Option<Kind>, names: &[String], text: bool) -> Questions 
     );
     if ext_kind == Some(Kind::Notes) {
         questions.insert(
-            "terms",
+            Id::Terms,
             Question::Noul {
                 instructions: about_file(TERMS),
                 criteria: TERMS_CRITERIA,
@@ -561,7 +594,7 @@ fn questions(ext_kind: Option<Kind>, names: &[String], text: bool) -> Questions 
     }
     if !names.is_empty() {
         questions.insert(
-            "belongs",
+            Id::Belongs,
             Question::Noul {
                 instructions: about_plan(BELONGS),
                 criteria: BELONGS_CRITERIA,
@@ -579,7 +612,7 @@ fn questions(ext_kind: Option<Kind>, names: &[String], text: bool) -> Questions 
             })
             .collect();
         questions.insert(
-            "dataset",
+            Id::Dataset,
             Question::Choice {
                 instructions: about_plan(DATASET),
                 criteria: Options(options),
@@ -588,7 +621,7 @@ fn questions(ext_kind: Option<Kind>, names: &[String], text: bool) -> Questions 
     }
     if text {
         questions.insert(
-            "identifies",
+            Id::Identifies,
             Question::Noul {
                 instructions: about_plan(IDENTIFIES),
                 criteria: IDENTIFIES_CRITERIA,
@@ -598,43 +631,64 @@ fn questions(ext_kind: Option<Kind>, names: &[String], text: bool) -> Questions 
     questions
 }
 
-/// The options Jev chose in `decision` about `questions`. An answer missing, of another type than
-/// its question or with an option that is not one of the question's fails.
-fn chosen(decision: &Decision, questions: &Questions) -> Result<Chosen> {
+/// The options Jev chose in `decision` about the questions `asked`, where `datasets` are the
+/// options of `dataset`. An answer missing, of another type than its question or with an option
+/// that is not one of the question's fails.
+fn chosen(
+    decision: &Decision,
+    asked: impl Iterator<Item = Id>,
+    datasets: &[String],
+) -> Result<Chosen> {
     let mut chosen = Chosen::default();
-    for (&id, question) in questions {
-        let Some(answer) = decision.answers.get(id) else {
+    for id in asked {
+        let Some(answer) = decision.answers.get(&id.to_string()) else {
             bail!("Jev's answer has no answer to the question `{id}`");
         };
-        match (question, answer) {
-            (_, Answer::Refusal) => {}
-            (Question::Noul { .. }, Answer::Noul { noul }) => {
-                let yes = Some(f64::from(*noul) >= 0.5);
-                match id {
-                    "terms" => chosen.terms = yes,
-                    "belongs" => chosen.belongs = yes,
-                    _ => chosen.identifies = yes,
-                }
+        let kinds = KINDS.iter().map(|(_, name, _)| *name);
+        match id {
+            Id::Kind => chosen.kind = option(id, answer, kinds)?.map(|at| KINDS[at].0),
+            Id::Dataset => {
+                chosen.dataset = option(id, answer, datasets.iter().map(String::as_str))?
             }
-            (Question::Choice { criteria, .. }, Answer::Choice { choice, .. }) => {
-                let Some(at) = criteria.0.iter().position(|(name, _)| name == choice) else {
-                    bail!(
-                        "Jev chose `{choice}` for the question `{id}`, which is not among its \
-                         options"
-                    );
-                };
-                if answer.chosen().is_none() {
-                    bail!("Jev's answer to the question `{id}` gives `{choice}` no probability");
-                }
-                match id {
-                    "kind" => chosen.kind = Some(KINDS[at].0),
-                    _ => chosen.dataset = Some(at),
-                }
-            }
-            _ => bail!("Jev's answer to the question `{id}` is of another type than the question"),
+            Id::Terms => chosen.terms = yes(id, answer)?,
+            Id::Belongs => chosen.belongs = yes(id, answer)?,
+            Id::Identifies => chosen.identifies = yes(id, answer)?,
         }
     }
     Ok(chosen)
+}
+
+/// Whether Jev answered yes, or `None` when it refused.
+fn yes(id: Id, answer: &Answer) -> Result<Option<bool>> {
+    match answer {
+        Answer::Noul { noul } => Ok(Some(f64::from(*noul) >= 0.5)),
+        Answer::Refusal => Ok(None),
+        Answer::Choice { .. } => Err(other_type(id)),
+    }
+}
+
+/// The index among `options` of the option Jev chose, or `None` when it refused.
+fn option<'a>(
+    id: Id,
+    answer: &Answer,
+    mut options: impl Iterator<Item = &'a str>,
+) -> Result<Option<usize>> {
+    let choice = match answer {
+        Answer::Choice { choice, .. } => choice,
+        Answer::Refusal => return Ok(None),
+        Answer::Noul { .. } => return Err(other_type(id)),
+    };
+    let Some(at) = options.position(|name| name == choice) else {
+        bail!("Jev chose `{choice}` for the question `{id}`, which is not among its options");
+    };
+    if answer.chosen().is_none() {
+        bail!("Jev's answer to the question `{id}` gives `{choice}` no probability");
+    }
+    Ok(Some(at))
+}
+
+fn other_type(id: Id) -> anyhow::Error {
+    anyhow::anyhow!("Jev's answer to the question `{id}` is of another type than the question")
 }
 
 /// The highest threshold at which the set clears, if any does: no file unasked, no refusal, no

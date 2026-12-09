@@ -28,9 +28,9 @@ pub(super) enum Fitted {
 /// The request whose state `state` builds from `texts`, each cut to an even share of the bytes
 /// that the rest of the request leaves, but never below its `least`. `state` has to put each text
 /// into one JSON string, so that the text costs the request what its escaped form adds.
-pub(super) fn fit(
+pub(super) fn fit<Id: Serialize>(
     texts: &[String],
-    questions: &Questions,
+    questions: &Questions<Id>,
     state: impl Fn(&[&str]) -> Value,
 ) -> Result<Fitted> {
     let fixed = body(&state(&vec![""; texts.len()]), questions)?.len();

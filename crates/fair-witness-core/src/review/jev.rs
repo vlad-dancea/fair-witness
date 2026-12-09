@@ -74,13 +74,14 @@ impl Serialize for Options {
     }
 }
 
-type Questions = BTreeMap<&'static str, Question>;
+/// The questions of a request, by the names Jev answers them under.
+type Questions<Id = &'static str> = BTreeMap<Id, Question>;
 
 #[derive(Serialize)]
-struct Request<'a> {
+struct Request<'a, Id> {
     model: &'static str,
     state: &'a Value,
-    questions: &'a Questions,
+    questions: &'a Questions<Id>,
     provider: Routing,
 }
 
@@ -318,7 +319,7 @@ fn too_large(bytes: usize) -> String {
     )
 }
 
-fn body(state: &Value, questions: &Questions) -> Result<Vec<u8>> {
+fn body<Id: Serialize>(state: &Value, questions: &Questions<Id>) -> Result<Vec<u8>> {
     let request = Request {
         model: MODEL,
         state,
