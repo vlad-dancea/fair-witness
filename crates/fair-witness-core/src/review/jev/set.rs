@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::Path;
 
 use anyhow::{Result, bail};
@@ -185,21 +186,18 @@ fn request(root: &Path, filter: Filter, dmp: &str, changes: &[Change]) -> Result
         return Ok(Built::TooLarge(bytes));
     }
     let tools = Tools::new(root, filter, Vec::new())?;
-    let mut paths: Vec<String> = Vec::new();
-    let mut texts: Vec<String> = Vec::new();
+    let mut files = BTreeMap::new();
     let readable = changes
         .iter()
         .filter(|change| change.kind() != Kind::Deleted && !gone.contains(change.path()));
     for change in readable {
-        let path = escape::path(change.path());
-        if paths.contains(&path) {
-            continue;
-        }
-        if let Ok(text) = tools.read(change.path()) {
-            paths.push(path);
-            texts.push(text);
+        if let Entry::Vacant(file) = files.entry(escape::path(change.path()))
+            && let Ok(text) = tools.read(change.path())
+        {
+            file.insert(text);
         }
     }
+    let (paths, texts): (Vec<String>, Vec<String>) = files.into_iter().unzip();
     let fitted = fit(&texts, &questions, |texts| state(&paths, texts))?;
     Ok(match fitted {
         Fitted::TooLarge(bytes) => Built::TooLarge(bytes),
