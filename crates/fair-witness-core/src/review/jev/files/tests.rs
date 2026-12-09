@@ -571,7 +571,7 @@ async fn fires_on_a_deletion_also_when_reading_runs_past_the_deadline() {
         Change::Deleted("old.csv".into()),
         Change::Created("raw/a.csv".into()),
     ];
-    // A plan that takes longer to read than no time at all.
+    // A plan of 5 MB, which takes longer to read than a deadline of zero.
     let dmp = json!({ "dmp": { "description": "x".repeat(5_000_000) } });
     let (url, server) = fake_model(Vec::<Reply>::new());
     let step = JevFiles {

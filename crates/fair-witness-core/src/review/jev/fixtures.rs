@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 
 use crate::testing::Reply;
 
-/// A project folder with `files`, each a path and its contents.
 pub(super) fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     for (path, contents) in files {
@@ -17,7 +16,6 @@ pub(super) fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     root
 }
 
-/// Jev's reply with `answers`, by question.
 pub(super) fn decided(answers: Value) -> Reply {
     json!({
         "id": "gen-dec-1",

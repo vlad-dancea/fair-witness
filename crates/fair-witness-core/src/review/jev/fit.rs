@@ -97,13 +97,13 @@ fn least(text: &str) -> usize {
 }
 
 /// `text` cut to take at most `share` bytes in a request, with a line that says so, and the
-/// bytes of `text` it keeps, or `None` when `text` fits whole. A share of at least `least(text)`
-/// keeps the first character.
+/// bytes of `text` it keeps, or `None` when `text` fits whole. `share` has to be at least
+/// `least(text)`, so that the cut keeps the first character.
 fn cut(text: &str, share: usize) -> Option<(String, usize)> {
     if escaped_len(text) <= share {
         return None;
     }
-    let room = share.saturating_sub(longest_marker(text));
+    let room = share - longest_marker(text);
     let mut used = 0;
     let mut sent = 0;
     for (at, c) in text.char_indices() {

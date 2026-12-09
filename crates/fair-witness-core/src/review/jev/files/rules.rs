@@ -344,7 +344,8 @@ pub(super) fn size(assigned: &[(usize, u64)], plan: &Plan) -> Vec<Fired> {
     fired
 }
 
-/// Whether `content` holds one of `ACCESS_WORDS` as whole words, without regard to case and spacing.
+/// Whether `content` holds one of `ACCESS_WORDS` as whole words, without regard to case and
+/// spacing.
 fn declares_terms(content: &str) -> bool {
     let content = content
         .split_whitespace()
