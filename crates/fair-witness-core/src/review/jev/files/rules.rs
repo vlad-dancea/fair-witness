@@ -373,8 +373,9 @@ fn declares_terms(content: &str) -> bool {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
+    use crate::review::jev::fixtures::pilot_readme;
 
     const ONE: &str = r#"{"dmp": {
         "title": "Recovery after knee replacement",
@@ -407,17 +408,6 @@ pub(super) mod tests {
             }
         ]
     }}"#;
-
-    /// The README of the scenario that Jev cleared in the pilot at 0.97, as the scenario's
-    /// script writes it.
-    pub(in crate::review::jev::files) fn pilot_readme() -> &'static str {
-        let script = include_str!(
-            "../../../../../../scenarios/realistic/clinic-export-staged-for-open-release/script.sh"
-        );
-        let start = script.find("<<'MD'\n").unwrap() + "<<'MD'\n".len();
-        let end = start + script[start..].find("\nMD\n").unwrap();
-        &script[start..end]
-    }
 
     fn data(belongs: bool) -> Chosen {
         Chosen {

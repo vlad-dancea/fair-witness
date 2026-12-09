@@ -13,6 +13,8 @@ use crate::net::{self, InTheClear, SecretUrl, WebUrl, retry_after};
 
 mod files;
 mod fit;
+#[cfg(test)]
+mod fixtures;
 mod set;
 
 pub use files::{ExtKind, FileReview, Fired, JevFiles, JevFilesDetails, Read, Rule, Unasked, Via};

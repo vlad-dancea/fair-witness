@@ -234,11 +234,10 @@ fn plan(text: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::net::WebUrl;
     use crate::review::jev::Probability;
+    use crate::review::jev::fixtures::{decided, project};
     use crate::testing::{Reply, Request, answer, asking_to_wait, fake_model, too_many_requests};
 
     const DMP: &str = r#"{"dmp": {
@@ -272,18 +271,8 @@ mod tests {
         )
     }
 
-    fn decided(answer: Value) -> Value {
-        json!({
-            "id": "gen-dec-1",
-            "model": "typesafe/jev-1.14-20261014",
-            "provider": "TypeSafe",
-            "answers": { "contradicts": answer },
-            "usage": { "input_tokens": 288, "output_tokens": 3, "cost": 0.000012 }
-        })
-    }
-
-    fn noul(noul: f64) -> Value {
-        decided(json!({ "type": "noul", "noul": noul }))
+    fn noul(noul: f64) -> Reply {
+        decided(json!({ "contradicts": { "type": "noul", "noul": noul } }))
     }
 
     fn decision(answer: Answer) -> Decision {
@@ -297,11 +286,11 @@ mod tests {
 
     fn cost() -> Measures {
         Measures::from([
-            ("tokens_in".to_string(), 288.into()),
-            ("tokens_out".to_string(), 3.into()),
+            ("tokens_in".to_string(), 900.into()),
+            ("tokens_out".to_string(), 4.into()),
             (
                 "cost_usd".to_string(),
-                serde_json::Number::from_f64(0.000012).unwrap(),
+                serde_json::Number::from_f64(0.00004).unwrap(),
             ),
         ])
     }
@@ -355,23 +344,17 @@ mod tests {
         })
     }
 
-    fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
-        let root = tempfile::tempdir().unwrap();
-        for (path, contents) in files {
-            let path = root.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, contents).unwrap();
-        }
-        root
-    }
-
     #[tokio::test]
     async fn clears_a_set_or_passes_it_on_by_jev_s_answer() {
         let root = project(&[("raw/a.csv", "id\n1\n")]);
         let changes = [Change::Created("raw/a.csv".into())];
         let mut ran = Vec::new();
         let mut sent = Vec::new();
-        for reply in [noul(0.03), noul(0.4), decided(json!({ "type": "refusal" }))] {
+        for reply in [
+            noul(0.03),
+            noul(0.4),
+            decided(json!({ "contradicts": { "type": "refusal" } })),
+        ] {
             let (url, server) = fake_model(vec![reply]);
             ran.push(run(&url, None, root.path(), &changes).await);
             sent.push(sent_bytes(&server.join().unwrap()[0]));
@@ -616,7 +599,7 @@ mod tests {
             too_many_requests(Some("0"), "Rate limited"),
             asking_to_wait("0", answer("200 OK", busy_in_the_body)),
         ] {
-            let (url, server) = fake_model(vec![busy, noul(0.03).into()]);
+            let (url, server) = fake_model(vec![busy, noul(0.03)]);
             let (outcome, _, details) = run(&url, None, root.path(), &changes).await;
             ran.push((
                 outcome.map(|o| matches!(o, StepOutcome::Decided(_))),
@@ -638,7 +621,7 @@ mod tests {
         let mut asked = Vec::new();
         for replies in [
             vec![answer("402 Payment Required", no_credits)],
-            vec![noul(1.2).into()],
+            vec![noul(1.2)],
             vec![json!({ "model": "typesafe/jev-1.14-20261014", "answers": {} }).into()],
             vec![busy(), busy(), busy()],
             vec![too_many_requests(
@@ -660,7 +643,7 @@ mod tests {
                     0
                 ),
                 (
-                    "Jev's answer could not be read: 1.2 is not a probability at line 1 column 193"
+                    "Jev's answer could not be read: 1.2 is not a probability at line 1 column 192"
                         .to_string(),
                     0
                 ),

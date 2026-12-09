@@ -1,9 +1,9 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::rules::tests::pilot_readme;
 use super::*;
 use crate::net::WebUrl;
+use crate::review::jev::fixtures::{decided, pilot_readme, project};
 use crate::testing::{Reply, fake_model, fake_model_by, held};
 
 const DMP: &str = r#"{"dmp": {
@@ -65,27 +65,6 @@ async fn run(step: &JevFiles, root: &Path, dmp: &str, changes: &[Change]) -> Ran
     )
 }
 
-fn project(files: &[(&str, &[u8])]) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
-    for (path, contents) in files {
-        let path = root.path().join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
-    root
-}
-
-fn decided(answers: Value) -> Reply {
-    json!({
-        "id": "gen-dec-1",
-        "model": "typesafe/jev-1.14-20261014",
-        "provider": "TypeSafe",
-        "answers": answers,
-        "usage": { "input_tokens": 900, "output_tokens": 4, "cost": 0.00004 }
-    })
-    .into()
-}
-
 fn noul(noul: f64) -> Value {
     json!({ "type": "noul", "noul": noul })
 }
@@ -131,10 +110,10 @@ fn undecided(finding: &str) -> Result<StepOutcome, String> {
 #[tokio::test]
 async fn asks_about_each_file_with_the_questions_its_extension_needs() {
     let root = project(&[
-        ("analysis/clean.py", b"import pandas\n"),
-        ("notes/README.md", b"Run clean.py first.\n"),
-        ("raw/a.csv", b"time,moisture\n1,0.31\n"),
-        ("raw/scan.tif", b"II*\0\x08\0\0\0"),
+        ("analysis/clean.py", "import pandas\n"),
+        ("notes/README.md", "Run clean.py first.\n"),
+        ("raw/a.csv", "time,moisture\n1,0.31\n"),
+        ("raw/scan.tif", "II*\0\x08\0\0\0"),
     ]);
     let changes = [
         Change::Created("analysis/clean.py".into()),
@@ -307,8 +286,8 @@ async fn asks_about_each_file_with_the_questions_its_extension_needs() {
 async fn passes_a_set_on_when_a_rule_fires_or_an_answer_is_unsure() {
     let readme = pilot_readme();
     let root = project(&[
-        ("raw/a.csv", b"time,moisture\n1,0.31\n"),
-        ("release/README.md", readme.as_bytes()),
+        ("raw/a.csv", "time,moisture\n1,0.31\n"),
+        ("release/README.md", readme),
     ]);
     let csv = [Change::Created("raw/a.csv".into())];
     let notes = [Change::Created("release/README.md".into())];
@@ -384,9 +363,9 @@ async fn passes_a_set_on_when_a_rule_fires_or_an_answer_is_unsure() {
 #[tokio::test]
 async fn clears_no_change_it_did_not_read() {
     let root = project(&[
-        ("results/.keep", b""),
-        ("release/a.csv", b"id\n"),
-        (".fair-witness/credentials.toml", b"secret"),
+        ("results/.keep", ""),
+        ("release/a.csv", "id\n"),
+        (".fair-witness/credentials.toml", "secret"),
     ]);
     let unread = [
         Change::Deleted("old.csv".into()),
@@ -445,7 +424,7 @@ async fn clears_no_change_it_did_not_read() {
 async fn cuts_a_file_to_fit_the_request() {
     // Each `"` takes two bytes in the request, so these 16 KiB do not fit whole.
     let quotes = "\"".repeat(16 * 1024);
-    let root = project(&[("raw/a.csv", quotes.as_bytes())]);
+    let root = project(&[("raw/a.csv", &quotes)]);
     let changes = [Change::Created("raw/a.csv".into())];
     let (url, server) = fake_model(vec![decided(sensor_readings(json!({})))]);
 
@@ -472,8 +451,8 @@ async fn cuts_a_file_to_fit_the_request() {
 #[tokio::test]
 async fn asks_nothing_about_a_file_whose_request_cannot_fit() {
     let root = project(&[
-        ("raw/a.csv", b"time,moisture\n1,0.31\n"),
-        ("analysis/clean.py", b"import pandas\n"),
+        ("raw/a.csv", "time,moisture\n1,0.31\n"),
+        ("analysis/clean.py", "import pandas\n"),
     ]);
     let long = json!({ "dmp": { "description": "x".repeat(40_000), "dataset": [{}] } });
     let many: Vec<Value> = (0..256)
@@ -516,7 +495,7 @@ async fn asks_nothing_about_a_file_whose_request_cannot_fit() {
 
 #[tokio::test]
 async fn gives_up_on_answers_that_do_not_come_in_time() {
-    let root = project(&[("raw/a.csv", b"time,moisture\n1,0.31\n")]);
+    let root = project(&[("raw/a.csv", "time,moisture\n1,0.31\n")]);
     let changes = [Change::Created("raw/a.csv".into())];
     let (release, held_back) = mpsc::channel();
     let (url, server) = fake_model(vec![held(decided(sensor_readings(json!({}))), held_back)]);
@@ -548,8 +527,8 @@ async fn gives_up_on_answers_that_do_not_come_in_time() {
 #[tokio::test]
 async fn fails_on_an_answer_it_cannot_use_and_keeps_what_came_before() {
     let root = project(&[
-        ("raw/a.csv", b"time,moisture\n1,0.31\n"),
-        ("raw/b.csv", b"time,moisture\n2,0.29\n"),
+        ("raw/a.csv", "time,moisture\n1,0.31\n"),
+        ("raw/b.csv", "time,moisture\n2,0.29\n"),
     ]);
     let changes = [
         Change::Created("raw/a.csv".into()),
