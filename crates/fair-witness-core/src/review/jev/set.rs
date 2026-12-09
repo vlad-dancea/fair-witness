@@ -528,7 +528,8 @@ mod tests {
         ];
         let line =
             |sent: usize| format!("\n[cut to fit Jev's request: showing {sent} of 16384 bytes]");
-        // In the request, where `\n` takes two bytes. A cut to five digits shows as many as 16384.
+        // The bytes of the line in the request, where `\n` takes two. Each file here keeps a
+        // five-digit number of bytes.
         let line_bytes = line(10_000).len() + 1;
         let mut shares = Vec::new();
         for files in &sets {
