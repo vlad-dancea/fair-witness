@@ -310,7 +310,8 @@ mod tests {
                     "instructions": INSTRUCTIONS,
                     "criteria": { "true": CRITERIA.yes, "false": CRITERIA.no }
                 }
-            }
+            },
+            "provider": { "only": ["typesafe/zdr"], "zdr": true }
         })
     }
 
