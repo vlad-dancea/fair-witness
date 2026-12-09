@@ -7,8 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
-use super::jev::MAX_REQUEST_BYTES;
-use super::{Input, JevFilesDetails, JevSetDetails, Unasked, Verdict};
+use super::{Input, JevFilesDetails, JevSetDetails, Verdict};
 
 /// The name the log gives the model's review, which is the last step of every review.
 pub const MODEL_STEP: &str = "model";
@@ -47,11 +46,8 @@ impl StepDetails {
     /// Whether the step passed the set on, or would have, because a request to Jev did not fit.
     pub fn too_large(&self) -> bool {
         match self {
-            StepDetails::JevSet(details) => details.request_bytes > MAX_REQUEST_BYTES,
-            StepDetails::JevFiles(details) => details
-                .files
-                .iter()
-                .any(|file| matches!(file.unasked, Some(Unasked::TooLarge { .. }))),
+            StepDetails::JevSet(details) => details.too_large(),
+            StepDetails::JevFiles(details) => details.too_large(),
         }
     }
 }

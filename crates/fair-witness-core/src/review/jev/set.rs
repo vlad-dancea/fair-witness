@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::fit::{Cut, Fitted, fit};
-use super::{Answer, Criteria, Decision, Jev, MAX_REQUEST_BYTES, Question};
+use super::{Answer, Criteria, Decision, Jev, MAX_REQUEST_BYTES, Question, too_large};
 use crate::escape;
 use crate::review::step::StepDetails;
 use crate::review::tools::Tools;
@@ -64,11 +64,7 @@ impl JevSet {
             Built::TooLarge(bytes) => {
                 details.request_bytes = bytes;
                 return Ok(StepOutcome::Undecided {
-                    finding: Some(format!(
-                        "the request would hold at least {bytes} bytes with only the start \
-                         of each file, more than the {MAX_REQUEST_BYTES} that Jev reads in its \
-                         default mode"
-                    )),
+                    finding: Some(format!("the request {}", too_large(bytes))),
                 });
             }
         };
@@ -122,6 +118,12 @@ pub struct JevSetDetails {
     pub retries: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
+}
+
+impl JevSetDetails {
+    pub(crate) fn too_large(&self) -> bool {
+        self.request_bytes > MAX_REQUEST_BYTES
+    }
 }
 
 impl Step for JevSet {

@@ -24,7 +24,7 @@ pub use set::{JevSet, JevSetDetails};
 const MODEL: &str = "typesafe/jev-1.14";
 /// A request with more text runs in TypeSafe's long-context mode, which is slower and less
 /// accurate.
-pub(super) const MAX_REQUEST_BYTES: usize = 32_000;
+const MAX_REQUEST_BYTES: usize = 32_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `decide` keeps asking, well within the 60 s that a step may take, after which no
 /// retry starts.
@@ -307,6 +307,15 @@ impl Jev {
         let answered = serde_json::from_str(&text).context("Jev's answer could not be read")?;
         Ok(Ok(answered))
     }
+}
+
+/// What a finding says of a request that would hold at least `bytes` with only the start of each
+/// file.
+fn too_large(bytes: usize) -> String {
+    format!(
+        "would hold at least {bytes} bytes with only the start of each file, more than the \
+         {MAX_REQUEST_BYTES} that Jev reads in its default mode"
+    )
 }
 
 fn body(state: &Value, questions: &Questions) -> Result<Vec<u8>> {

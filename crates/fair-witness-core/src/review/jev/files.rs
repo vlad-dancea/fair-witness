@@ -12,7 +12,9 @@ use tokio::time::Instant;
 
 use self::rules::{Chosen, FileFacts, FileKind, Plan, ext_kind};
 use super::fit::{Cut, Fitted, fit};
-use super::{Answer, Criteria, Decision, Jev, Options, Probability, Question, Questions};
+use super::{
+    Answer, Criteria, Decision, Jev, Options, Probability, Question, Questions, too_large,
+};
 use crate::escape;
 use crate::review::step::StepDetails;
 use crate::review::tools::Tools;
@@ -239,6 +241,14 @@ pub struct JevFilesDetails {
     /// answer, or 1 when no file was asked. `None` when no threshold clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clears_up_to: Option<Probability>,
+}
+
+impl JevFilesDetails {
+    pub(crate) fn too_large(&self) -> bool {
+        self.files
+            .iter()
+            .any(|file| matches!(file.unasked, Some(Unasked::TooLarge { .. })))
+    }
 }
 
 /// What the step made of one change.
@@ -680,10 +690,7 @@ fn finding(details: &JevFilesDetails) -> String {
     }
     for file in &details.files {
         let why = match file.unasked {
-            Some(Unasked::TooLarge { bytes }) => format!(
-                "its request would hold at least {bytes} bytes with only the start of each \
-                 file, more than the 32000 that Jev reads in its default mode"
-            ),
+            Some(Unasked::TooLarge { bytes }) => format!("its request {}", too_large(bytes)),
             Some(Unasked::TooManyDatasets) => {
                 format!("the plan has more than the {MAX_OPTIONS} datasets a choice can offer")
             }
