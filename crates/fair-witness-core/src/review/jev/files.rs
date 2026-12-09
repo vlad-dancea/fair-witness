@@ -6,14 +6,14 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Number, Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use self::rules::{Chosen, FileFacts, FileKind, Plan};
 use super::fit::{Cut, Fitted, fit};
-use super::{Answer, Criteria, Decision, Jev, Options, Probability, Question, too_large};
+use super::{Answer, Criteria, Decision, Jev, Options, Probability, Question, Usage, too_large};
 use crate::escape;
 use crate::review::file_types::Kind;
 use crate::review::step::StepDetails;
@@ -212,6 +212,7 @@ impl JevFiles {
             });
         }
         let mut requests: u64 = 0;
+        let mut used = Usage::default();
         while let Ok(Some(joined)) = tokio::time::timeout_at(deadline, asking.join_next()).await {
             let (at, (answered, retries)) = joined?;
             let ask = &asks[at];
@@ -220,7 +221,10 @@ impl JevFiles {
             measures.insert("requests".to_string(), requests.into());
             file.retries = retries;
             let answered = answered?;
-            add(measures, answered.measures());
+            if let Some(usage) = &answered.usage {
+                used.add(usage);
+                measures.extend(used.measures());
+            }
             let chosen = chosen(
                 &answered.decision,
                 ask.questions.keys().copied(),
@@ -764,24 +768,6 @@ fn weakest(details: &JevFilesDetails) -> Result<Option<(Probability, String)>, S
             format!("Jev answers `{id}` about {}", path(file)),
         )
     }))
-}
-
-/// Adds the numbers in `more` to those in `measures`, as whole numbers where both are.
-fn add(measures: &mut Measures, more: Measures) {
-    for (name, number) in more {
-        let sum = match measures.get(&name) {
-            None => Some(number),
-            Some(had) => match (had.as_u64(), number.as_u64()) {
-                (Some(had), Some(more)) => Some(Number::from(had + more)),
-                _ => Number::from_f64(
-                    had.as_f64().unwrap_or_default() + number.as_f64().unwrap_or_default(),
-                ),
-            },
-        };
-        if let Some(sum) = sum {
-            measures.insert(name, sum);
-        }
-    }
 }
 
 #[cfg(test)]

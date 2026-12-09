@@ -73,7 +73,9 @@ impl JevSet {
         let (answered, retries) = self.jev.decide(body).await;
         details.retries = retries;
         let answered = answered?;
-        *measures = answered.measures();
+        if let Some(usage) = &answered.usage {
+            *measures = usage.measures();
+        }
         let answer = answered.decision.answers.get(QUESTION).cloned();
         details.decision = Some(answered.decision);
         let no = match answer {

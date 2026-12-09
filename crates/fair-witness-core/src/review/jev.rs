@@ -176,7 +176,7 @@ struct Answered {
     usage: Option<Usage>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Usage {
     input_tokens: u64,
     output_tokens: u64,
@@ -184,16 +184,22 @@ struct Usage {
     cost: Option<f64>,
 }
 
-impl Answered {
-    fn measures(&self) -> Measures {
-        let Some(usage) = &self.usage else {
-            return Measures::new();
+impl Usage {
+    fn add(&mut self, more: &Usage) {
+        self.input_tokens += more.input_tokens;
+        self.output_tokens += more.output_tokens;
+        self.cost = match (self.cost, more.cost) {
+            (Some(cost), Some(more)) => Some(cost + more),
+            (cost, more) => cost.or(more),
         };
+    }
+
+    fn measures(&self) -> Measures {
         let mut measures = Measures::from([
-            ("tokens_in".to_string(), usage.input_tokens.into()),
-            ("tokens_out".to_string(), usage.output_tokens.into()),
+            ("tokens_in".to_string(), self.input_tokens.into()),
+            ("tokens_out".to_string(), self.output_tokens.into()),
         ]);
-        if let Some(cost) = usage.cost.and_then(Number::from_f64) {
+        if let Some(cost) = self.cost.and_then(Number::from_f64) {
             measures.insert("cost_usd".to_string(), cost);
         }
         measures
