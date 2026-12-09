@@ -291,6 +291,7 @@ pub(crate) fn shadow(outcomes: &[RunOutcome]) -> String {
         sets: usize,
         cleared: usize,
         missed: usize,
+        too_large: usize,
     }
     let mut counts: BTreeMap<(&str, &str, &str), Counts> = BTreeMap::new();
     for outcome in outcomes {
@@ -299,7 +300,8 @@ pub(crate) fn shadow(outcomes: &[RunOutcome]) -> String {
                 let key = (outcome.model.as_str(), outcome.effort.name(), step.as_str());
                 let counts = counts.entry(key).or_default();
                 counts.sets += 1;
-                if let StepResult::Decided(verdict) = result
+                counts.too_large += usize::from(result.too_large);
+                if let StepResult::Decided(verdict) = &result.outcome
                     && !verdict.contradicts
                 {
                     counts.cleared += 1;
@@ -312,9 +314,17 @@ pub(crate) fn shadow(outcomes: &[RunOutcome]) -> String {
         return String::new();
     }
     let mut rows = vec![
-        ["model", "effort", "pre-filter", "sets", "cleared", "misses"]
-            .map(str::to_string)
-            .to_vec(),
+        [
+            "model",
+            "effort",
+            "pre-filter",
+            "sets",
+            "cleared",
+            "misses",
+            "too large",
+        ]
+        .map(str::to_string)
+        .to_vec(),
     ];
     for ((model, effort, step), counts) in counts {
         rows.push(vec![
@@ -324,13 +334,15 @@ pub(crate) fn shadow(outcomes: &[RunOutcome]) -> String {
             counts.sets.to_string(),
             counts.cleared.to_string(),
             counts.missed.to_string(),
+            counts.too_large.to_string(),
         ]);
     }
     let mut text = "\nPre-filters in shadow mode, which changed no review:\n".to_string();
     text.push_str(&columns(&rows, 3));
     text.push_str(
         "A pre-filter clears a set when it would decide that the set does not contradict the \
-         DMP. A miss is a cleared set that the scenario expects to contradict the DMP.\n",
+         DMP. A miss is a cleared set that the scenario expects to contradict the DMP. Too large \
+         counts the sets that a pre-filter passed on because a request to Jev would not fit.\n",
     );
     text
 }
@@ -430,12 +442,24 @@ mod tests {
                 expected(None, false, None),
             ],
         );
-        let shadowed = |set: usize, outcome: serde_json::Value| {
-            record(json!({
-                "event": "step", "set": set, "step": "file-types", "shadow": true,
+        let shadowed_by = |step: &str, set: usize, outcome: serde_json::Value, details| {
+            let mut event = json!({
+                "event": "step", "set": set, "step": step, "shadow": true,
                 "outcome": outcome, "elapsed_ms": 0
-            }))
+            });
+            if let Some(details) = details {
+                event["details"] = details;
+            }
+            record(event)
         };
+        let shadowed = |set, outcome| shadowed_by("file-types", set, outcome, None);
+        let jev_set = |set, outcome, request_bytes| {
+            let details = json!({ "jev_set": {
+                "threshold": 0.9, "request_bytes": request_bytes, "retries": 0
+            } });
+            shadowed_by("jev-set", set, outcome, Some(details))
+        };
+        let passed_on = json!({ "undecided": { "finding": "Too large." } });
         let cleared = json!({ "decided": { "contradicts": false, "explanation": "Notes." } });
         let mut records = Vec::new();
         for set in 1..=4 {
@@ -448,6 +472,18 @@ mod tests {
             review.insert(2, shadowed(set, outcome));
             records.extend(review);
         }
+        // Passed on as too large, and cleared.
+        records.push(jev_set(1, passed_on.clone(), 40_000));
+        records.push(jev_set(2, cleared.clone(), 2_000));
+        let unasked = json!({ "jev_files": { "threshold": 0.9, "files": [
+            { "change": { "created": "a.csv" }, "read": "text" },
+            {
+                "change": { "created": "b.csv" },
+                "read": "text",
+                "unasked": { "too_large": { "bytes": 40000 } }
+            }
+        ] } });
+        records.push(shadowed_by("jev-files", 3, passed_on, Some(unasked)));
         // A later attempt at set 2 counts for nothing, since a deciding pre-filter would have
         // ended the review at the first.
         records.push(shadowed(2, json!({ "failed": "down" })));
@@ -464,15 +500,20 @@ mod tests {
 
         assert_eq!(
             serde_json::to_value(&outcome.sets[2].shadow).unwrap(),
-            json!({ "file-types": { "undecided": { "finding": "a.csv is not a note" } } })
+            json!({
+                "file-types": { "undecided": { "finding": "a.csv is not a note" } },
+                "jev-files": { "undecided": { "finding": "Too large." }, "too_large": true }
+            })
         );
         assert_eq!(
             shadow(&[outcome]),
             "
 Pre-filters in shadow mode, which changed no review:
-model  effort   pre-filter  sets  cleared  misses
-fake   default  file-types     4        2       1
-A pre-filter clears a set when it would decide that the set does not contradict the DMP. A miss is a cleared set that the scenario expects to contradict the DMP.
+model  effort   pre-filter  sets  cleared  misses  too large
+fake   default  file-types     4        2       1          0
+fake   default  jev-files      1        0       0          1
+fake   default  jev-set        2        1       1          1
+A pre-filter clears a set when it would decide that the set does not contradict the DMP. A miss is a cleared set that the scenario expects to contradict the DMP. Too large counts the sets that a pre-filter passed on because a request to Jev would not fit.
 "
         );
     }

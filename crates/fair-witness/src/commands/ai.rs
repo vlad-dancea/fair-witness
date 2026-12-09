@@ -9,7 +9,7 @@ use fair_witness_core::model::{Effort, ModelChoice};
 use fair_witness_core::net::{InTheClear, WebUrl, api_key_unencrypted};
 use fair_witness_core::project::{AiConfig, ApiKey};
 use fair_witness_core::review::{
-    Api, ChoiceCheck, FileTypes, Jev, JevSet, ModelReviewer, PreFilter, Step,
+    Api, ChoiceCheck, FileTypes, Jev, JevFiles, JevSet, ModelReviewer, PreFilter, Step,
 };
 use fair_witness_core::session::RETRY_WAITS;
 
@@ -80,7 +80,7 @@ pub(super) struct AiArgs {
         env = "FAIR_WITNESS_JEV_URL",
         value_name = "URL",
         help = "Base URL of OpenRouter's System One API, or of a proxy in front of it, for \
-                --shadow jev-set"
+                --shadow jev-set and --shadow jev-files"
     )]
     pub(super) jev_url: Option<String>,
     #[arg(
@@ -98,6 +98,7 @@ pub(super) struct AiArgs {
 pub(super) enum Shadowed {
     FileTypes,
     JevSet,
+    JevFiles,
 }
 
 impl AiArgs {
@@ -109,6 +110,7 @@ impl AiArgs {
                 let step: Arc<dyn Step> = match shadowed {
                     Shadowed::FileTypes => Arc::new(FileTypes),
                     Shadowed::JevSet => Arc::new(JevSet::new(self.jev()?)),
+                    Shadowed::JevFiles => Arc::new(JevFiles::new(self.jev()?)),
                 };
                 Ok(PreFilter::Shadow(step))
             })
@@ -118,8 +120,8 @@ impl AiArgs {
     fn jev(&self) -> Result<Jev> {
         let Some(url) = &self.jev_url else {
             bail!(
-                "--shadow jev-set needs --jev-url, the base URL of OpenRouter's System One API, \
-                 such as https://openrouter.ai/api/v1"
+                "--shadow jev-set and --shadow jev-files need --jev-url, the base URL of \
+                 OpenRouter's System One API, such as https://openrouter.ai/api/v1"
             );
         };
         Jev::new(WebUrl::parse(url)?, self.jev_api_key.clone())
@@ -297,14 +299,14 @@ mod tests {
     #[test]
     fn asks_for_jev_s_address_with_the_jev_step() {
         let args = AiArgs {
-            shadow: vec![Shadowed::FileTypes, Shadowed::JevSet],
+            shadow: vec![Shadowed::FileTypes, Shadowed::JevFiles],
             ..args(None, None)
         };
 
         assert_eq!(
             args.pre_filters().err().unwrap().to_string(),
-            "--shadow jev-set needs --jev-url, the base URL of OpenRouter's System One API, such \
-             as https://openrouter.ai/api/v1"
+            "--shadow jev-set and --shadow jev-files need --jev-url, the base URL of \
+             OpenRouter's System One API, such as https://openrouter.ai/api/v1"
         );
     }
 

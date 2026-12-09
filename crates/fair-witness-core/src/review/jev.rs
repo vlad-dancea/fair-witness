@@ -22,7 +22,7 @@ pub use set::{JevSet, JevSetDetails};
 const MODEL: &str = "typesafe/jev-1.14";
 /// A request with more text runs in TypeSafe's long-context mode, which is slower and less
 /// accurate.
-const MAX_REQUEST_BYTES: usize = 32_000;
+pub(super) const MAX_REQUEST_BYTES: usize = 32_000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long `decide` keeps asking, well within the 60 s that a step may take, after which no
 /// retry starts.
