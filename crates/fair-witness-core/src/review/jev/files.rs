@@ -194,7 +194,7 @@ impl JevFiles {
                     },
                 })
                 .collect();
-            return Ok(outcome(details));
+            return Ok(conclude(details));
         };
         let Prepared { plan, files, asks } = prepared??;
         details.datasets = names(&plan);
@@ -252,8 +252,7 @@ impl JevFiles {
             .filter_map(|file| Some((file.dataset?, file.size?)))
             .collect();
         details.fired = rules::size(&assigned, &plan);
-        details.clears_up_to = clears_up_to(details);
-        Ok(outcome(details))
+        Ok(conclude(details))
     }
 }
 
@@ -691,57 +690,58 @@ fn other_type(id: Id) -> anyhow::Error {
     anyhow::anyhow!("Jev's answer to the question `{id}` is of another type than the question")
 }
 
-/// The highest threshold at which the set clears, if any does: no file unasked, no refusal, no
-/// rule fired, and then the lowest probability of any answer.
-fn clears_up_to(details: &JevFilesDetails) -> Option<Probability> {
-    if !details.fired.is_empty() {
-        return None;
-    }
-    let mut lowest = Probability(1.0);
-    for file in &details.files {
-        if file.unasked.is_some() || !file.fired.is_empty() {
-            return None;
-        }
-        for answer in file.decision.iter().flat_map(|d| d.answers.values()) {
-            let probability = answer.chosen()?;
-            if probability < lowest {
-                lowest = probability;
-            }
-        }
-    }
-    Some(lowest)
-}
-
-fn outcome(details: &JevFilesDetails) -> StepOutcome {
+/// Sets `details.clears_up_to` and gives the step's outcome.
+fn conclude(details: &mut JevFilesDetails) -> StepOutcome {
     let threshold = JevFiles::THRESHOLD;
-    if let Some(lowest) = details.clears_up_to.map(f64::from)
-        && lowest >= threshold
-    {
-        return StepOutcome::Decided(Verdict {
-            contradicts: false,
-            dmp_field: None,
-            explanation: format!(
-                "No rule fires, and Jev gives each of its answers about the files a probability of \
-                 at least {lowest:.3}, at least {threshold}."
-            ),
-        });
-    }
+    let weakest = weakest(details);
+    details.clears_up_to = weakest.as_ref().ok().map(|weakest| {
+        weakest
+            .as_ref()
+            .map_or(Probability(1.0), |(lowest, _)| *lowest)
+    });
+    let finding = match weakest {
+        Err(blocker) => blocker,
+        Ok(Some((lowest, answer))) if f64::from(lowest) < threshold => format!(
+            "{answer} with a probability of {:.3}, below {threshold}",
+            f64::from(lowest)
+        ),
+        Ok(weakest) => {
+            let lowest = weakest.map_or(1.0, |(lowest, _)| f64::from(lowest));
+            return StepOutcome::Decided(Verdict {
+                contradicts: false,
+                dmp_field: None,
+                explanation: format!(
+                    "No rule fires, and Jev gives each of its answers about the files a \
+                     probability of at least {lowest:.3}, at least {threshold}."
+                ),
+            });
+        }
+    };
     StepOutcome::Undecided {
-        finding: Some(finding(details)),
+        finding: Some(finding),
     }
 }
 
-/// Why `details` keeps the set from being cleared.
-fn finding(details: &JevFilesDetails) -> String {
+/// Jev's answer with the lowest probability, and which question about which file it answers, or
+/// `None` when Jev answered nothing. When no threshold clears the set, why not instead: the first
+/// rule that fired, file not asked or refusal.
+fn weakest(details: &JevFilesDetails) -> Result<Option<(Probability, String)>, String> {
     let path = |file: &FileReview| escape::path(file.change.path());
     for file in &details.files {
         if let Some(fired) = file.fired.first() {
-            return format!("the rule {} fires on {}", rule_name(fired.rule), path(file));
+            return Err(format!(
+                "the rule {} fires on {}",
+                rule_name(fired.rule),
+                path(file)
+            ));
         }
     }
     if let Some(fired) = details.fired.first() {
         let field = fired.dmp_field.as_deref().unwrap_or("the plan");
-        return format!("the rule {} fires on {field}", rule_name(fired.rule));
+        return Err(format!(
+            "the rule {} fires on {field}",
+            rule_name(fired.rule)
+        ));
     }
     for file in &details.files {
         let why = match file.unasked {
@@ -752,27 +752,25 @@ fn finding(details: &JevFilesDetails) -> String {
             Some(Unasked::Deadline) => "no answer came in time".to_string(),
             None => continue,
         };
-        return format!("Jev was not asked about {}: {why}", path(file));
+        return Err(format!("Jev was not asked about {}: {why}", path(file)));
     }
-    let mut lowest: Option<(f64, &str, &FileReview)> = None;
+    let mut weakest: Option<(Probability, &str, &FileReview)> = None;
     for file in &details.files {
         for (id, answer) in file.decision.iter().flat_map(|d| &d.answers) {
-            let Some(probability) = answer.chosen().map(f64::from) else {
-                return format!("Jev refused to answer `{id}` about {}", path(file));
+            let Some(probability) = answer.chosen() else {
+                return Err(format!("Jev refused to answer `{id}` about {}", path(file)));
             };
-            if lowest.is_none_or(|(least, ..)| probability < least) {
-                lowest = Some((probability, id, file));
+            if weakest.is_none_or(|(lowest, ..)| probability < lowest) {
+                weakest = Some((probability, id, file));
             }
         }
     }
-    match lowest {
-        Some((probability, id, file)) => format!(
-            "Jev answers `{id}` about {} with a probability of {probability:.3}, below {}",
-            path(file),
-            JevFiles::THRESHOLD
-        ),
-        None => "Jev was asked about no file".to_string(),
-    }
+    Ok(weakest.map(|(probability, id, file)| {
+        (
+            probability,
+            format!("Jev answers `{id}` about {}", path(file)),
+        )
+    }))
 }
 
 fn rule_name(rule: Rule) -> String {
