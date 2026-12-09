@@ -482,14 +482,54 @@ async fn asks_nothing_about_a_file_whose_request_cannot_fit() {
     assert_eq!(
         long_outcome,
         undecided(&format!(
-            "Jev was not asked about raw/a.csv: its request would hold {bytes} bytes without its \
-             content, more than the 32000 that Jev reads in its default mode"
+            "Jev was not asked about raw/a.csv: its request would hold at least {bytes} bytes \
+             with only the start of each file, more than the 32000 that Jev reads in its default \
+             mode"
         ))
     );
     assert_eq!(long_details.clears_up_to, None);
     assert_eq!(
         many_details.files[0].unasked,
         Some(Unasked::TooManyDatasets)
+    );
+}
+
+#[tokio::test]
+async fn asks_nothing_about_a_file_whose_request_would_not_hold_its_start() {
+    let content = "time,moisture,1,0.31";
+    let root = project(&[("raw/a.csv", content)]);
+    let changes = [Change::Created("raw/a.csv".into())];
+    let (url, server) = fake_model(vec![decided(sensor_readings(json!({})))]);
+    let (_, _, sent_whole) = run(&jev_files(&url), root.path(), DMP, &changes).await;
+    server.join().unwrap();
+    let without_content = sent_whole.files[0].request_bytes.unwrap() - content.len();
+    // A description that leaves 10 bytes, too few for the file whole or cut with its line.
+    let mut dmp: Value = serde_json::from_str(DMP).unwrap();
+    let padding = "x".repeat(32_000 - 10 - without_content);
+    let description = format!("{}{padding}", dmp["dmp"]["description"].as_str().unwrap());
+    dmp["dmp"]["description"] = description.into();
+    let (url, server) = fake_model(Vec::<Reply>::new());
+
+    let (outcome, _, details) =
+        run(&jev_files(&url), root.path(), &dmp.to_string(), &changes).await;
+
+    assert!(server.join().unwrap().is_empty());
+    let file = &details.files[0];
+    assert_eq!(
+        (&file.unasked, &file.cut, file.request_bytes, &outcome),
+        (
+            &Some(Unasked::TooLarge {
+                bytes: 32_000 - 10 + content.len()
+            }),
+            &None,
+            None,
+            &undecided(&format!(
+                "Jev was not asked about raw/a.csv: its request would hold at least {} bytes \
+                 with only the start of each file, more than the 32000 that Jev reads in its \
+                 default mode",
+                32_000 - 10 + content.len()
+            )),
+        )
     );
 }
 

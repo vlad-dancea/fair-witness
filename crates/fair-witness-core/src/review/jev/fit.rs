@@ -14,8 +14,8 @@ pub struct Cut {
     pub read: usize,
 }
 
-/// A request whose texts fit `MAX_REQUEST_BYTES`, or the bytes of the request with every text
-/// empty when even that does not fit.
+/// A request whose texts fit `MAX_REQUEST_BYTES`, or the bytes of the request with each text cut
+/// to its `least` when even that does not fit.
 pub(super) enum Fitted {
     /// The body, and for each text that had to be cut, how many of its bytes went out.
     Fits {
@@ -26,22 +26,29 @@ pub(super) enum Fitted {
 }
 
 /// The request whose state `state` builds from `texts`, each cut to an even share of the bytes
-/// that the rest of the request leaves. `state` has to put each text into one JSON string, so
-/// that the text costs the request what its escaped form adds.
+/// that the rest of the request leaves, but never below its `least`. `state` has to put each text
+/// into one JSON string, so that the text costs the request what its escaped form adds.
 pub(super) fn fit(
     texts: &[String],
     questions: &Questions,
     state: impl Fn(&[&str]) -> Value,
 ) -> Result<Fitted> {
     let fixed = body(&state(&vec![""; texts.len()]), questions)?.len();
-    let Some(room) = MAX_REQUEST_BYTES.checked_sub(fixed) else {
-        return Ok(Fitted::TooLarge(fixed));
+    let least: Vec<usize> = texts.iter().map(|text| least(text)).collect();
+    let smallest = fixed + least.iter().sum::<usize>();
+    let Some(spare) = MAX_REQUEST_BYTES.checked_sub(smallest) else {
+        return Ok(Fitted::TooLarge(smallest));
     };
-    let costs: Vec<usize> = texts.iter().map(|text| escaped_len(text)).collect();
+    let extra: Vec<usize> = texts
+        .iter()
+        .zip(&least)
+        .map(|(text, least)| escaped_len(text) - least)
+        .collect();
     let cut: Vec<Option<(String, usize)>> = texts
         .iter()
-        .zip(shares(&costs, room))
-        .map(|(text, share)| cut(text, share))
+        .zip(&least)
+        .zip(shares(&extra, spare))
+        .map(|((text, least), share)| cut(text, least + share))
         .collect();
     let sent_texts: Vec<&str> = texts
         .iter()
@@ -79,17 +86,24 @@ fn shares(costs: &[usize], room: usize) -> Vec<usize> {
     shares
 }
 
+/// The fewest bytes that `text` may take in a request: all of it, or its first character and the
+/// line of a cut.
+fn least(text: &str) -> usize {
+    let first = text
+        .chars()
+        .next()
+        .map_or(0, |c| escaped_len(c.encode_utf8(&mut [0; 4])));
+    escaped_len(text).min(longest_marker(text) + first)
+}
+
 /// `text` cut to take at most `share` bytes in a request, with a line that says so, and the
-/// bytes of `text` it keeps, or `None` when `text` fits whole. With a share too small for the
-/// line, nothing of the text is left.
+/// bytes of `text` it keeps, or `None` when `text` fits whole. A share of at least `least(text)`
+/// keeps the first character.
 fn cut(text: &str, share: usize) -> Option<(String, usize)> {
     if escaped_len(text) <= share {
         return None;
     }
-    // The line is longest when it shows every byte.
-    let Some(room) = share.checked_sub(escaped_len(&marker(text.len(), text.len()))) else {
-        return Some((String::new(), 0));
-    };
+    let room = share.saturating_sub(longest_marker(text));
     let mut used = 0;
     let mut sent = 0;
     for (at, c) in text.char_indices() {
@@ -107,6 +121,11 @@ fn cut(text: &str, share: usize) -> Option<(String, usize)> {
 
 fn marker(sent: usize, read: usize) -> String {
     format!("\n[cut to fit Jev's request: showing {sent} of {read} bytes]")
+}
+
+/// The bytes of the line of a cut of `text` at its longest, which is when it shows every byte.
+fn longest_marker(text: &str) -> usize {
+    escaped_len(&marker(text.len(), text.len()))
 }
 
 /// The bytes `text` takes in a JSON string, without the quotes, as serde_json escapes it.
@@ -159,7 +178,7 @@ mod tests {
             cut("short", 5),
             cut(&accents, line(200, 200) + 5),
             cut(&escapes, line(103, 103) + 10),
-            cut(&accents, line(200, 200) - 1),
+            cut(&accents, least(&accents)),
         ];
 
         assert_eq!(
@@ -174,7 +193,10 @@ mod tests {
                     "\"\\\u{1}\n[cut to fit Jev's request: showing 3 of 103 bytes]".to_string(),
                     3
                 )),
-                Some((String::new(), 0)),
+                Some((
+                    "é\n[cut to fit Jev's request: showing 2 of 200 bytes]".to_string(),
+                    2
+                )),
             ]
         );
     }

@@ -271,7 +271,7 @@ A set's last outcome is what counts, so a set that failed and then got a verdict
 ```json
 "shadow": {
   "file-types": { "undecided": { "finding": "raw/site-01.csv is not analysis code, notes, a figure or a folder" } },
-  "jev-set": { "undecided": { "finding": "the request would hold 40210 bytes, more than the 32000 that Jev reads in its default mode" }, "too_large": true }
+  "jev-set": { "undecided": { "finding": "the request would hold at least 40210 bytes with only the start of each file, more than the 32000 that Jev reads in its default mode" }, "too_large": true }
 }
 ```
 

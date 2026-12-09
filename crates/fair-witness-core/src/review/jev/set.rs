@@ -65,8 +65,9 @@ impl JevSet {
                 details.request_bytes = bytes;
                 return Ok(StepOutcome::Undecided {
                     finding: Some(format!(
-                        "the request would hold {bytes} bytes, more than the \
-                         {MAX_REQUEST_BYTES} that Jev reads in its default mode"
+                        "the request would hold at least {bytes} bytes with only the start \
+                         of each file, more than the {MAX_REQUEST_BYTES} that Jev reads in its \
+                         default mode"
                     )),
                 });
             }
@@ -111,8 +112,8 @@ impl JevSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JevSetDetails {
     pub threshold: f64,
-    /// The bytes of the request, or of the request with every file's text empty when that is
-    /// already too large.
+    /// The bytes of the request, or, when it would not hold the start of each file, of the
+    /// request with each file cut to its first character and the line of the cut.
     pub request_bytes: usize,
     /// The files whose text was cut to fit the request.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -476,8 +477,8 @@ mod tests {
             .collect();
         let lines: Vec<String> = many.iter().map(|path| format!("created: {path}")).collect();
         let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let empty: Vec<(&str, &str)> = many.iter().map(|path| (path.as_str(), "")).collect();
-        let bytes = serde_json::to_vec(&expected(&lines, &empty)).unwrap().len();
+        // Each file is shorter than the line of a cut, so its start is all of it.
+        let bytes = serde_json::to_vec(&expected(&lines, &files)).unwrap().len();
         let (url, server) = fake_model(Vec::<Reply>::new());
 
         let ran = run(&url, None, root.path(), &changes).await;
@@ -488,8 +489,46 @@ mod tests {
             (
                 Ok(StepOutcome::Undecided {
                     finding: Some(format!(
-                        "the request would hold {bytes} bytes, more than the 32000 that Jev \
-                         reads in its default mode"
+                        "the request would hold at least {bytes} bytes with only the start of \
+                         each file, more than the 32000 that Jev reads in its default mode"
+                    )),
+                }),
+                Measures::new(),
+                details(bytes, 0, None),
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn passes_on_a_set_whose_request_would_not_hold_the_start_of_each_file() {
+        let csv = "name,email\nAda Lovelace,ada@example.org\n".repeat(11)[..410].to_string();
+        let many: Vec<String> = (0..400).map(|i| format!("raw/{i:03}.csv")).collect();
+        let files: Vec<(&str, &str)> = many.iter().map(|path| (path.as_str(), &*csv)).collect();
+        let root = project(&files);
+        let changes: Vec<Change> = many
+            .iter()
+            .map(|path| Change::Created(path.into()))
+            .collect();
+        let lines: Vec<String> = many.iter().map(|path| format!("created: {path}")).collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        // Each file cut to its first character and the line that says so.
+        let start = "n\n[cut to fit Jev's request: showing 410 of 410 bytes]";
+        let starts: Vec<(&str, &str)> = many.iter().map(|path| (path.as_str(), start)).collect();
+        let bytes = serde_json::to_vec(&expected(&lines, &starts))
+            .unwrap()
+            .len();
+        let (url, server) = fake_model(Vec::<Reply>::new());
+
+        let ran = run(&url, None, root.path(), &changes).await;
+
+        assert!(server.join().unwrap().is_empty());
+        assert_eq!(
+            ran,
+            (
+                Ok(StepOutcome::Undecided {
+                    finding: Some(format!(
+                        "the request would hold at least {bytes} bytes with only the start of \
+                         each file, more than the 32000 that Jev reads in its default mode"
                     )),
                 }),
                 Measures::new(),

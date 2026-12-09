@@ -302,7 +302,8 @@ pub enum Read {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unasked {
-    /// The request holds more than 32,000 bytes with the file's content left empty.
+    /// The request holds more than 32,000 bytes with the file cut to its first character and
+    /// the line of the cut.
     TooLarge { bytes: usize },
     /// The plan has more datasets than a choice has options.
     TooManyDatasets,
@@ -663,8 +664,8 @@ fn finding(details: &JevFilesDetails) -> String {
     for file in &details.files {
         let why = match file.unasked {
             Some(Unasked::TooLarge { bytes }) => format!(
-                "its request would hold {bytes} bytes without its content, more than the 32000 \
-                 that Jev reads in its default mode"
+                "its request would hold at least {bytes} bytes with only the start of each \
+                 file, more than the 32000 that Jev reads in its default mode"
             ),
             Some(Unasked::TooManyDatasets) => {
                 format!("the plan has more than the {MAX_OPTIONS} datasets a choice can offer")
