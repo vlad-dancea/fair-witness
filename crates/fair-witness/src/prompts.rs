@@ -2,6 +2,15 @@ use anyhow::Result;
 use dialoguer::{Confirm, Input, Password};
 use fair_witness_core::damap::{Notices, Prompts};
 
+/// Writes the login's notices to stderr, keeping stdout for events.
+pub(crate) struct StderrNotices;
+
+impl Notices for StderrNotices {
+    fn notice(&self, message: &str) {
+        eprintln!("{message}");
+    }
+}
+
 /// Asks for what the login needs on the terminal.
 pub(crate) struct TerminalPrompts;
 

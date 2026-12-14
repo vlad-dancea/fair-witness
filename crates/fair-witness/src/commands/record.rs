@@ -10,7 +10,7 @@ use fair_witness_core::shown;
 
 use super::Failure;
 use super::run::find_project;
-use crate::headless;
+use crate::signals;
 
 const MB: u64 = 1024 * 1024;
 /// How long `record stop` waits for the recorder to exit. Watching a large new folder holds the
@@ -86,7 +86,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
 }
 
 async fn record(project: &Project, recording: Recording, max_size: u64) -> Result<(), Failure> {
-    let signalled = headless::signalled().map_err(Failure::NotStarted)?;
+    let signalled = signals::signalled().map_err(Failure::NotStarted)?;
     tokio::pin!(signalled);
     let events = recording.events();
     let Running { stopper, ended } = Recorder::new(recording.clone(), env!("CARGO_PKG_VERSION"))

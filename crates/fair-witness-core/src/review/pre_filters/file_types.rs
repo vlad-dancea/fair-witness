@@ -10,7 +10,7 @@ use crate::watcher::Change;
 /// A kind of file that a DMP does not cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Kind {
+pub enum ClearedKind {
     Code,
     Notes,
     Figure,
@@ -26,16 +26,16 @@ pub enum Kind {
 /// `csv`, `json` and `sql` for exports and dumps, `docx` and `odt` for transcripts and consent
 /// forms, `pdf` for papers and forms, `jpg` and `tif` for photos and microscopy, `ts` for video
 /// in an MPEG transport stream, and `js` for the X archive that data donation studies collect.
-const CLEARED_KINDS: &[(Kind, &[&str])] = &[
+const CLEARED_KINDS: &[(ClearedKind, &[&str])] = &[
     (
-        Kind::Code,
+        ClearedKind::Code,
         &[
             "py", "ipynb", "r", "rmd", "qmd", "jl", "m", "do", "sas", "sps", "stan", "sh", "ps1",
             "c", "h", "cpp", "hpp", "rs", "go", "java", "f90", "pl", "rb",
         ],
     ),
-    (Kind::Notes, &["md", "rst", "org", "tex", "bib"]),
-    (Kind::Figure, &["png", "svg", "eps"]),
+    (ClearedKind::Notes, &["md", "rst", "org", "tex", "bib"]),
+    (ClearedKind::Figure, &["png", "svg", "eps"]),
 ];
 
 /// The pre-filter by file type. It clears a change set, with a verdict that it does not contradict
@@ -122,7 +122,7 @@ pub(super) fn extension(path: &Path) -> Option<String> {
 }
 
 /// The cleared kind that `path` is of by its last extension, if any.
-pub(super) fn kind(path: &Path) -> Option<Kind> {
+pub(super) fn kind(path: &Path) -> Option<ClearedKind> {
     let extension = extension(path)?;
     CLEARED_KINDS
         .iter()

@@ -6,33 +6,30 @@ use anyhow::Result;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-use crate::dmp::{Dmp, DmpSource};
 use crate::project::{self, Project};
-use crate::review::{PreFilter, Reviewer};
 use crate::state::{FolderState, StateKeeper};
 use crate::watcher::{self, Change, FolderWatcher, WatchError};
 
 mod event;
+mod failed_sets;
 #[cfg(test)]
 mod fixtures;
 mod replay;
-mod retry;
 mod review_loop;
-mod reviews;
 
 use event::Events;
 pub use event::{Event, Record};
+use failed_sets::PendingSet;
+pub use failed_sets::RETRY_WAITS;
 pub use replay::{Range, Replay, Replaying};
-pub use retry::RETRY_WAITS;
-use retry::Undecided;
-use review_loop::{ReviewLoop, move_past_unreviewed};
-use reviews::Reviews;
+pub use review_loop::ReviewOptions;
+use review_loop::move_past_unreviewed;
 
 /// Watches a project folder and, given a DMP, reviews each change set against it.
 pub struct Session {
     project: Project,
     debounce: Duration,
-    reviews: Reviews,
+    reviews: Option<ReviewOptions>,
     another_model: Arc<Notify>,
     log: Option<PathBuf>,
     state: Option<Arc<StateKeeper>>,
@@ -44,7 +41,7 @@ impl Session {
         Self {
             project,
             debounce: watcher::DEBOUNCE,
-            reviews: Reviews::new(),
+            reviews: None,
             another_model: Arc::default(),
             log: None,
             state: None,
@@ -56,35 +53,10 @@ impl Session {
         Self { debounce, ..self }
     }
 
-    /// Reviews each change set against `dmp` with `reviewer`.
-    pub fn reviewing(self, dmp: Dmp, reviewer: Arc<dyn Reviewer>) -> Self {
+    /// Reviews each change set as `options` says.
+    pub fn reviewing(self, options: ReviewOptions) -> Self {
         Self {
-            reviews: self.reviews.reviewing(dmp, reviewer),
-            ..self
-        }
-    }
-
-    /// Runs `pre_filters` on each change set it reviews, as `PreFilter` says.
-    pub fn pre_filters(self, pre_filters: Vec<PreFilter>) -> Self {
-        Self {
-            reviews: self.reviews.pre_filters(pre_filters),
-            ..self
-        }
-    }
-
-    /// Asks `source` for the DMP before each review, and goes on with the one it has when that
-    /// fails.
-    pub fn following(self, source: Arc<dyn DmpSource>) -> Self {
-        Self {
-            reviews: self.reviews.following(source),
-            ..self
-        }
-    }
-
-    /// Waits `waits` before the further attempts at a failed set instead of `RETRY_WAITS`.
-    pub fn retry_waits(self, waits: Vec<Duration>) -> Self {
-        Self {
-            reviews: self.reviews.retry_waits(waits),
+            reviews: Some(options),
             ..self
         }
     }
@@ -140,13 +112,15 @@ impl Session {
         let (sender, received) = mpsc::unbounded_channel();
         let events = Arc::new(Events::new(sender, log));
         let (queue, queued) = mpsc::unbounded_channel();
-        let review_loop = options
-            .into_loop(project.root().to_path_buf(), filter.clone(), events.clone())
-            .map(|review_loop| ReviewLoop {
-                state: state.clone(),
+        let review_loop = options.map(|options| {
+            options.into_loop(
+                project.root().to_path_buf(),
+                filter.clone(),
+                events.clone(),
+                state.clone(),
                 another_model,
-                ..review_loop
-            });
+            )
+        });
         let reviews = tokio::spawn({
             let events = events.clone();
             let state = state.clone();
@@ -206,7 +180,7 @@ async fn watch(
     mut watcher: FolderWatcher,
     kept: Option<(Arc<StateKeeper>, FolderState)>,
     events: &Events,
-    queue: &UnboundedSender<(usize, Undecided)>,
+    queue: &UnboundedSender<(usize, PendingSet)>,
 ) -> Option<String> {
     let mut set = 0;
     if let Some((state, first_look)) = kept {
@@ -253,7 +227,7 @@ async fn watch(
 /// take it.
 fn report_set(
     events: &Events,
-    queue: &UnboundedSender<(usize, Undecided)>,
+    queue: &UnboundedSender<(usize, PendingSet)>,
     set: usize,
     changes: Vec<Change>,
     since_last_run: bool,
@@ -265,7 +239,7 @@ fn report_set(
         commit: None,
     });
     queue
-        .send((set, Undecided::new(changes, since_last_run)))
+        .send((set, PendingSet::new(changes, since_last_run)))
         .is_ok()
 }
 

@@ -4,9 +4,9 @@ use std::time::Duration;
 use anyhow::Result;
 use crossterm::event::{self as terminal, EventStream, KeyCode, KeyEvent, KeyModifiers};
 use fair_witness_core::model::ModelChoice;
-use fair_witness_core::review::spoken;
 use fair_witness_core::session::{Event, Record};
 use fair_witness_core::shown;
+use fair_witness_core::spoken;
 use futures::StreamExt;
 use jiff::tz::TimeZone;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -20,7 +20,7 @@ use super::changes_pane::ChangesPane;
 use super::debug_pane::DebugPane;
 use super::model_panel::{ModelPanel, PanelOutcome};
 use crate::commands::Reviewing;
-use crate::model_settings::ModelSettings;
+use crate::tui::model_settings::ModelSettings;
 
 /// How often the screen redraws when nothing happens, so that the spinner turns and the model
 /// list shows once it loads.

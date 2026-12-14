@@ -1,12 +1,8 @@
 mod commands;
 mod diagnostics;
 mod headless;
-mod model_settings;
-mod notifications;
 mod prompts;
-#[cfg(windows)]
-mod session_end;
-mod setup;
+mod signals;
 mod tui;
 
 fn main() {

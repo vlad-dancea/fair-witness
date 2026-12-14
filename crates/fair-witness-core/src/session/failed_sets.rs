@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::event::{Event, Events};
+use crate::millis;
 use crate::review::Refused;
 use crate::watcher::Change;
 
@@ -20,7 +21,7 @@ pub const RETRY_WAITS: [Duration; 5] = [
 ];
 
 /// A change set on its way to a verdict.
-pub(super) struct Undecided {
+pub(super) struct PendingSet {
     /// What is left of it, without what a newer set's verdict covered.
     pub(super) changes: Vec<Change>,
     pub(super) since_last_run: bool,
@@ -31,7 +32,7 @@ pub(super) struct Undecided {
     due: Option<Instant>,
 }
 
-impl Undecided {
+impl PendingSet {
     pub(super) fn new(changes: Vec<Change>, since_last_run: bool) -> Self {
         Self {
             changes,
@@ -54,26 +55,26 @@ impl Retries {
         Self { waits }
     }
 
-    /// Counts a review of `undecided` that failed with `error`, and gives the event that says so
+    /// Counts a review of `pending` that failed with `error`, and gives the event that says so
     /// and how long to wait before the next attempt, if there is one. A refusal gets no timed
     /// attempts, since it would only come back.
     pub(super) fn after_failure(
         &self,
         set: usize,
-        undecided: &mut Undecided,
+        pending: &mut PendingSet,
         error: &anyhow::Error,
     ) -> (Event, Option<Duration>) {
-        undecided.failures += 1;
+        pending.failures += 1;
         let wait = match error.downcast_ref::<Refused>() {
             Some(_) => None,
-            None => self.waits.get(undecided.waited).copied(),
+            None => self.waits.get(pending.waited).copied(),
         };
-        undecided.waited += usize::from(wait.is_some());
+        pending.waited += usize::from(wait.is_some());
         let event = Event::ReviewFailed {
             set,
             error: format!("{error:#}"),
-            attempt: undecided.failures,
-            retry_in_ms: wait.map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)),
+            attempt: pending.failures,
+            retry_in_ms: wait.map(millis),
         };
         (event, wait)
     }
@@ -83,7 +84,7 @@ impl Retries {
 /// keeps one verdict.
 pub(super) struct FailedSets {
     retries: Retries,
-    sets: BTreeMap<usize, Undecided>,
+    sets: BTreeMap<usize, PendingSet>,
 }
 
 impl FailedSets {
@@ -95,11 +96,11 @@ impl FailedSets {
     }
 
     /// Takes the oldest set that is due at `now`.
-    pub(super) fn take_due(&mut self, now: Instant) -> Option<(usize, Undecided)> {
+    pub(super) fn take_due(&mut self, now: Instant) -> Option<(usize, PendingSet)> {
         let set = self
             .sets
             .iter()
-            .find(|(_, undecided)| undecided.due.is_some_and(|due| due <= now))
+            .find(|(_, pending)| pending.due.is_some_and(|due| due <= now))
             .map(|(set, _)| *set)?;
         self.sets.remove_entry(&set)
     }
@@ -113,12 +114,12 @@ impl FailedSets {
     pub(super) fn add(
         &mut self,
         set: usize,
-        mut undecided: Undecided,
+        mut pending: PendingSet,
         error: &anyhow::Error,
     ) -> Event {
-        let (event, wait) = self.retries.after_failure(set, &mut undecided, error);
-        undecided.due = wait.map(|wait| Instant::now() + wait);
-        self.sets.insert(set, undecided);
+        let (event, wait) = self.retries.after_failure(set, &mut pending, error);
+        pending.due = wait.map(|wait| Instant::now() + wait);
+        self.sets.insert(set, pending);
         event
     }
 
@@ -127,22 +128,22 @@ impl FailedSets {
     /// works again, so the waits end. A refusal stays, since a verdict does not lift it.
     pub(super) fn settle(&mut self, by: usize, changes: &[Change], events: &Events) {
         let covered: HashSet<&Path> = changes.iter().flat_map(Change::paths).collect();
-        self.sets.retain(|&set, undecided| {
+        self.sets.retain(|&set, pending| {
             if set > by {
                 return true;
             }
-            undecided
+            pending
                 .changes
                 .retain(|change| !change.paths().iter().all(|path| covered.contains(path)));
-            if undecided.changes.is_empty() {
+            if pending.changes.is_empty() {
                 events.send(Event::Settled { set, by });
             }
-            !undecided.changes.is_empty()
+            !pending.changes.is_empty()
         });
         let now = Instant::now();
-        for undecided in self.sets.values_mut() {
-            if undecided.due.is_some() {
-                undecided.due = Some(now);
+        for pending in self.sets.values_mut() {
+            if pending.due.is_some() {
+                pending.due = Some(now);
             }
         }
     }
@@ -150,9 +151,9 @@ impl FailedSets {
     /// Makes every set due at once, with all its waits still to come.
     pub(super) fn start_over(&mut self) {
         let now = Instant::now();
-        for undecided in self.sets.values_mut() {
-            undecided.waited = 0;
-            undecided.due = Some(now);
+        for pending in self.sets.values_mut() {
+            pending.waited = 0;
+            pending.due = Some(now);
         }
     }
 }
@@ -175,7 +176,7 @@ mod tests {
         let mut failed = FailedSets::new(Retries::new(Vec::new()));
         failed.add(
             2,
-            Undecided::new(vec![renamed.clone()], false),
+            PendingSet::new(vec![renamed.clone()], false),
             &anyhow::anyhow!("down"),
         );
 

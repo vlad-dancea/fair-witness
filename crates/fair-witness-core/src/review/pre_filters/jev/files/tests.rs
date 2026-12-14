@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::net::WebUrl;
-use crate::review::jev::fixtures::{decided, pilot_readme, project};
+use crate::review::pre_filters::jev::fixtures::{decided, pilot_readme, project};
 use crate::testing::{Reply, fake_model, fake_model_by, held};
 
 const DMP: &str = r#"{"dmp": {
@@ -259,14 +259,14 @@ async fn asks_about_each_file_with_the_questions_its_extension_needs() {
         files,
         [
             (
-                Some(Kind::Code),
+                Some(ClearedKind::Code),
                 Read::Text,
                 types(&["text/plain"]),
                 None,
                 true
             ),
             (
-                Some(Kind::Notes),
+                Some(ClearedKind::Notes),
                 Read::Text,
                 types(&["text/plain"]),
                 None,

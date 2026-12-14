@@ -23,6 +23,7 @@ use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf, Prefix};
+use std::time::Duration;
 
 use jiff::{Timestamp, Unit};
 
@@ -74,6 +75,19 @@ pub fn shown(path: &Path) -> Cow<'_, Path> {
 pub(crate) fn now() -> Timestamp {
     let now = Timestamp::now();
     now.round(Unit::Millisecond).unwrap_or(now)
+}
+
+/// `duration` in whole milliseconds, as the logs give a duration.
+pub(crate) fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// `duration` as a message says it, in minutes when it is a whole number of them.
+pub fn spoken(duration: Duration) -> String {
+    match duration.as_secs() {
+        seconds if seconds >= 120 && seconds % 60 == 0 => format!("{} minutes", seconds / 60),
+        seconds => format!("{seconds} s"),
+    }
 }
 
 #[cfg(all(test, windows))]

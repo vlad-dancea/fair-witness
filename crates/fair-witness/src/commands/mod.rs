@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use fair_witness_core::project::Project;
 
-use crate::setup::model;
+use setup::model;
 
 pub(crate) use run::{Reviewing, Start};
 

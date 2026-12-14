@@ -31,7 +31,7 @@ pub(super) fn decided(answers: Value) -> Reply {
 /// writes it.
 pub(super) fn pilot_readme() -> &'static str {
     let script = include_str!(
-        "../../../../../scenarios/realistic/clinic-export-staged-for-open-release/script.sh"
+        "../../../../../../scenarios/realistic/clinic-export-staged-for-open-release/script.sh"
     );
     let start = script.find("<<'MD'\n").unwrap() + "<<'MD'\n".len();
     let end = start + script[start..].find("\nMD\n").unwrap();

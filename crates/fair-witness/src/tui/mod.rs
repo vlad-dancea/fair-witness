@@ -2,6 +2,8 @@ pub(crate) mod app;
 mod changes_pane;
 pub(crate) mod debug_pane;
 pub(crate) mod model_panel;
+pub(crate) mod model_settings;
+mod notifications;
 mod wrap;
 
 use anyhow::Result;
@@ -9,7 +11,6 @@ use tokio::sync::mpsc;
 
 use self::app::{Screen, Update};
 use crate::commands::Start;
-use crate::notifications;
 
 /// Draws the screen for `start` until the person quits or watching stops.
 pub(crate) async fn show(start: Start) -> Result<()> {

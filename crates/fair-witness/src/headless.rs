@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use fair_witness_core::damap::Notices;
 use fair_witness_core::dmp::Dmp;
 use fair_witness_core::session::{Event, Record};
 use tokio::sync::mpsc::error::TryRecvError;
@@ -17,75 +16,6 @@ const WAITING_LINES: usize = 1_000;
 /// How long the writer may have lines to write without running out before `run` gives up on
 /// stdout, also when the reader makes room for some now and then.
 const READ_WITHIN: Duration = Duration::from_secs(30);
-
-/// Writes the login's notices to stderr, keeping stdout for events.
-pub(crate) struct ErrorOutput;
-
-impl Notices for ErrorOutput {
-    fn notice(&self, message: &str) {
-        eprintln!("{message}");
-    }
-}
-
-/// Resolves on Ctrl+C or on SIGTERM.
-#[cfg(unix)]
-pub(crate) fn signalled() -> Result<impl Future<Output = ()>> {
-    use tokio::signal::unix::{SignalKind, signal};
-    let mut terminate = signal(SignalKind::terminate())?;
-    let interrupted = tokio::signal::ctrl_c();
-    Ok(async move {
-        tokio::select! {
-            _ = terminate.recv() => {}
-            _ = interrupted => {}
-        }
-    })
-}
-
-/// Resolves on Ctrl+C, when the console window closes, when the user signs out or when Windows
-/// shuts down. Windows ends the process a few seconds after the last three, so the caller has
-/// that long to finish.
-#[cfg(windows)]
-pub(crate) fn signalled() -> Result<impl Future<Output = ()>> {
-    // tokio's handler holds off the end of the process after a close until the caller is done.
-    let mut closed = tokio::signal::windows::ctrl_close()?;
-    // Without the window, a sign-out still ends the process, only without warning, which costs
-    // less than not starting at all.
-    let session_ends = crate::session_end::session_ends()
-        .inspect_err(|e| {
-            eprintln!(
-                "Could not listen for a sign-out or shutdown, so either stops fair-witness without \
-                 warning: {e}"
-            );
-        })
-        .ok();
-    let interrupted = tokio::signal::ctrl_c();
-    Ok(async move {
-        let session_ends = async {
-            match session_ends {
-                Some(ends) => ends.await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            _ = closed.recv() => {}
-            () = session_ends => {}
-            _ = interrupted => {}
-        }
-    })
-}
-
-/// Resolves when stdin closes, on Ctrl+C or on SIGTERM.
-pub(crate) fn stop_requested() -> Result<impl Future<Output = ()>> {
-    let signalled = signalled()?;
-    let stdin_closed =
-        tokio::task::spawn_blocking(|| io::copy(&mut io::stdin().lock(), &mut io::sink()));
-    Ok(async move {
-        tokio::select! {
-            () = signalled => {}
-            _ = stdin_closed => {}
-        }
-    })
-}
 
 /// Says `heading` and then which DMP the reviews use on stderr, and prints each event with its
 /// time as a line of JSON on stdout, as the log holds it, until `stopped` resolves or, as

@@ -20,6 +20,10 @@ use super::secret;
 use super::tools::Tools;
 use super::{Trace, Verdict};
 use crate::model::{Effort, ModelChoice};
+use crate::{millis, spoken};
+
+/// The name the log gives the model's review, which is the last step of every review.
+pub const MODEL_STEP: &str = "model";
 
 const MAX_TURNS: usize = 12;
 /// How long the API may take to answer one request. A reply at a high effort from a busy API
@@ -306,18 +310,6 @@ fn definitions() -> Vec<Tool> {
     let mut definitions = Tools::definitions();
     definitions.push(verdict_tool());
     definitions
-}
-
-/// `duration` as a message says it, in minutes when it is a whole number of them.
-pub fn spoken(duration: Duration) -> String {
-    match duration.as_secs() {
-        seconds if seconds >= 120 && seconds % 60 == 0 => format!("{} minutes", seconds / 60),
-        seconds => format!("{seconds} s"),
-    }
-}
-
-fn millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn verdict_tool() -> Tool {

@@ -1,3 +1,6 @@
+mod file_types;
+mod jev;
+
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -7,10 +10,13 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
-use super::{Input, JevFilesDetails, JevSetDetails, Verdict};
+pub use file_types::{ClearedKind, FileTypes};
+pub use jev::{
+    Answer, Cut, Decision, FileReview, Fired, Jev, JevFiles, JevFilesDetails, JevSet,
+    JevSetDetails, Probability, Read, Rule, Unasked, Via,
+};
 
-/// The name the log gives the model's review, which is the last step of every review.
-pub const MODEL_STEP: &str = "model";
+use super::{Input, Verdict};
 
 /// What a step made of a change set.
 #[derive(Debug, Clone, PartialEq)]

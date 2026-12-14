@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::fit::{Cut, Fitted, fit};
 use super::{Answer, Criteria, Decision, Jev, MAX_REQUEST_BYTES, Question, too_large};
 use crate::escape;
-use crate::review::step::StepDetails;
+use crate::review::pre_filters::StepDetails;
 use crate::review::tools::Tools;
 use crate::review::{Input, Measures, Step, StepFuture, StepOutcome, StepRun, Verdict, prompt};
 use crate::watcher::{Change, Filter, Kind};
@@ -245,8 +245,8 @@ fn plan(text: &str) -> Value {
 mod tests {
     use super::*;
     use crate::net::WebUrl;
-    use crate::review::jev::Probability;
-    use crate::review::jev::fixtures::{decided, project};
+    use crate::review::pre_filters::jev::Probability;
+    use crate::review::pre_filters::jev::fixtures::{decided, project};
     use crate::testing::{Reply, Request, answer, asking_to_wait, fake_model, too_many_requests};
 
     const DMP: &str = r#"{"dmp": {
