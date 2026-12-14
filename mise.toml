@@ -2,7 +2,7 @@
 # Keep equal to cargo-dist-version in dist-workspace.toml so local and CI runs use the same dist.
 "aqua:axodotdev/cargo-dist" = "0.33.0"
 # clippy and rustfmt are listed so `check` finds them whatever rustup profile installs Rust.
-rust = { version = "1.99.1", components = "clippy,rustfmt" }
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 
 [tasks.format]
 description = "Format the Rust sources"

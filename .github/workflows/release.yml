@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install: false
           cache: false
@@ -81,7 +81,7 @@ jobs:
           ref: ${{ needs.validate.outputs.commit }}
           persist-credentials: false
 
-      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
@@ -119,7 +119,7 @@ jobs:
           ref: ${{ needs.validate.outputs.commit }}
           persist-credentials: false
 
-      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           install_args: aqua:axodotdev/cargo-dist
           cache_save: ${{ github.ref == 'refs/heads/main' }}
