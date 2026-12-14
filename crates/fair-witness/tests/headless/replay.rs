@@ -41,7 +41,7 @@ fn prints_the_same_sets_and_verdicts_on_every_run_with_stdin_closed() {
         "report_verdict",
         json!({
             "contradicts": true,
-            "dmp_field": "dataset[0].personal_data",
+            "updates": [{ "field": "dataset[0].personal_data", "value": "yes" }],
             "explanation": "Notes about people."
         }),
     );
@@ -76,7 +76,7 @@ fn prints_the_same_sets_and_verdicts_on_every_run_with_stdin_closed() {
     let verdict = |set: usize, contradicts: bool, explanation: &str| {
         let mut verdict = json!({ "contradicts": contradicts, "explanation": explanation });
         if contradicts {
-            verdict["dmp_field"] = json!("dataset[0].personal_data");
+            verdict["updates"] = json!([{ "field": "dataset[0].personal_data", "value": "yes" }]);
         }
         json!({ "event": "verdict", "set": set, "step": "model", "verdict": verdict })
     };

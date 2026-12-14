@@ -71,7 +71,7 @@ impl Step for FileTypes {
             },
             None => StepOutcome::Decided(Verdict {
                 contradicts: false,
-                dmp_field: None,
+                updates: Vec::new(),
                 explanation: CLEARED.to_string(),
             }),
         };
@@ -186,7 +186,7 @@ mod tests {
             outcome,
             StepOutcome::Decided(Verdict {
                 contradicts: false,
-                dmp_field: None,
+                updates: Vec::new(),
                 explanation: CLEARED.to_string(),
             })
         );

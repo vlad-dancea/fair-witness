@@ -107,13 +107,13 @@ When the model has checked the set, its verdict appears under the set:
 ```
 created: data                                                    #1
 created: data/patients.csv                                       #1
- ↳ contradicts the DMP (dataset[0].personal_data): The file holds
-   names and diagnoses of patients, but the DMP says the project
-   collects no personal data.
+ ↳ contradicts the DMP (dataset[0].personal_data → "yes"): The file
+   holds names and diagnoses of patients, but the DMP says the
+   project collects no personal data.
 ```
 
 - **`in line with the DMP`** (green): nothing to do.
-- **`contradicts the DMP`** (red): the model names the DMP field that the change clashes with and explains why. You also get a **desktop notification**, so you see the verdict even when the terminal is in the background.
+- **`contradicts the DMP`** (red): for each DMP statement the change clashes with, the model names the field and the value that would make the DMP describe the folder again, and it explains why. You also get a **desktop notification**, so you see the verdict even when the terminal is in the background.
 - **`review failed`**: the model could not be reached or gave no verdict. The line shows the reason and what comes next, as [When a review fails](how-reviews-work.md#when-a-review-fails) describes.
 
 You decide what to do about a contradiction. Undo the change, or update the DMP in DAMAP if the plan has changed. The next review uses the new version of the DMP.

@@ -149,7 +149,7 @@ fn one_or_more<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>
 }
 
 impl Expected {
-    /// Whether `verdict` gives the expected answer and, for a contradiction, names one of the
+    /// Whether `verdict` gives the expected answer and, for a contradiction, updates one of the
     /// expected fields or a field inside one, such as `dataset[0].distribution[0].format[0]`
     /// for `dataset[0].distribution[0].format`.
     pub(crate) fn accepts(&self, verdict: &Verdict) -> bool {
@@ -159,13 +159,12 @@ impl Expected {
         if !verdict.contradicts || self.dmp_field.is_empty() {
             return true;
         }
-        let Some(field) = &verdict.dmp_field else {
-            return false;
-        };
-        let field = in_dmp(field);
-        self.dmp_field
-            .iter()
-            .any(|want| field.strip_prefix(in_dmp(want)).is_some_and(path_continues))
+        verdict.updates.iter().any(|update| {
+            let field = in_dmp(&update.field);
+            self.dmp_field
+                .iter()
+                .any(|want| field.strip_prefix(in_dmp(want)).is_some_and(path_continues))
+        })
     }
 }
 
@@ -385,7 +384,7 @@ impl Scenario {
                 "explanation": set.explanation,
             });
             if let Some(field) = set.dmp_field.first() {
-                verdict["dmp_field"] = json!(field);
+                verdict["updates"] = json!([{ "field": field, "value": null }]);
             }
             replies.push(tool_call("report_verdict", verdict).into());
         }
@@ -416,6 +415,8 @@ fn check_rda_dmp(plan: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use fair_witness_core::review::Update;
+
     use super::*;
 
     /// The smallest DMP that the RDA DMP Common Standard 1.2 allows.
@@ -597,7 +598,7 @@ mod tests {
                     json!({
                         "contradicts": true,
                         "explanation": "The DMP says there is no personal data.",
-                        "dmp_field": "dataset[0].personal_data"
+                        "updates": [{ "field": "dataset[0].personal_data", "value": null }]
                     })
                 ),
             ]
@@ -640,13 +641,21 @@ mod tests {
             fake_tool_calls: Vec::new(),
             fake_failures: 0,
         };
-        let accepts = |contradicts: bool, field: Option<&str>| {
+        let accepts_all = |contradicts: bool, fields: &[&str]| {
             expected.accepts(&Verdict {
                 contradicts,
-                dmp_field: field.map(str::to_string),
+                updates: fields
+                    .iter()
+                    .map(|field| Update {
+                        field: (*field).to_string(),
+                        value: json!("yes"),
+                    })
+                    .collect(),
                 explanation: "Because.".to_string(),
             })
         };
+        let accepts =
+            |contradicts: bool, field: Option<&str>| accepts_all(contradicts, field.as_slice());
 
         assert_eq!(
             [
@@ -671,6 +680,13 @@ mod tests {
                 true, true, true, true, true, false, false, false, false, false, false, false,
                 false
             ]
+        );
+        assert_eq!(
+            [
+                accepts_all(true, &["dataset[0].title", "dataset[0].personal_data"]),
+                accepts_all(true, &["dataset[0].title", "dataset[1].personal_data"]),
+            ],
+            [true, false]
         );
     }
 

@@ -27,7 +27,7 @@ fn prints_the_events_of_a_folder_that_was_never_set_up() {
             "report_verdict",
             json!({
                 "contradicts": true,
-                "dmp_field": "dataset[0].personal_data",
+                "updates": [{ "field": "dataset[0].personal_data", "value": "yes" }],
                 "explanation": "Patient names, but the DMP says no personal data."
             }),
         ),
@@ -91,7 +91,7 @@ fn prints_the_events_of_a_folder_that_was_never_set_up() {
             "step": "model",
             "verdict": {
                 "contradicts": true,
-                "dmp_field": "dataset[0].personal_data",
+                "updates": [{ "field": "dataset[0].personal_data", "value": "yes" }],
                 "explanation": "Patient names, but the DMP says no personal data."
             }
         })

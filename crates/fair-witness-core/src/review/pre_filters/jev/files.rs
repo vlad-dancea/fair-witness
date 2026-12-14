@@ -712,7 +712,7 @@ fn conclude(details: &mut JevFilesDetails) -> StepOutcome {
             let lowest = weakest.map_or(1.0, |(lowest, _)| f64::from(lowest));
             return StepOutcome::Decided(Verdict {
                 contradicts: false,
-                dmp_field: None,
+                updates: Vec::new(),
                 explanation: format!(
                     "No rule fires, and Jev gives each of its answers about the files a \
                      probability of at least {lowest:.3}, at least {threshold}."

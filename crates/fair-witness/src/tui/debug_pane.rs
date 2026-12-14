@@ -576,8 +576,8 @@ fn verdict_box(verdict: &Verdict, width: usize, lines: &mut Vec<Line<'static>>) 
         Span::styled(format!(" {}╮", "─".repeat(fill)), border),
     ]));
     let mut body = Vec::new();
-    if let Some(field) = verdict.dmp_field.as_ref().filter(|_| verdict.contradicts) {
-        body.push(BodyLine::keyed("field", field));
+    for update in &verdict.updates {
+        body.push(BodyLine::keyed("update", update.to_string()));
     }
     body.push(BodyLine::new(&verdict.explanation, Style::new()));
     for body_line in &body {
@@ -837,7 +837,14 @@ mod tests {
             "Done.",
             vec![(
                 "report_verdict".to_string(),
-                json!({ "contradicts": true, "dmp_field": "personal_data", "explanation": "Ages are personal." }),
+                json!({
+                    "contradicts": true,
+                    "updates": [
+                        { "field": "personal_data", "value": "yes" },
+                        { "field": "dataset[1]", "value": { "title": "Ages" } }
+                    ],
+                    "explanation": "Ages are personal."
+                }),
             )],
         ));
         let lines = texts(&mut pane, 40);
@@ -861,7 +868,9 @@ mod tests {
                 "  Done.",
                 "",
                 "  ╭─ ✗ contradicts the DMP ────────────╮",
-                "  │ field: personal_data               │",
+                "  │ update: personal_data → \"yes\"      │",
+                "  │ update: dataset[1] →               │",
+                "  │         {\"title\":\"Ages\"}           │",
                 "  │ Ages are personal.                 │",
                 "  ╰────────────────────────────────────╯",
             ],
@@ -1011,7 +1020,7 @@ mod tests {
         };
         let cleared = Verdict {
             contradicts: false,
-            dmp_field: None,
+            updates: Vec::new(),
             explanation: "Only notes.".to_string(),
         };
 
@@ -1058,7 +1067,7 @@ mod tests {
                 "report_verdict",
                 json!({
                     "contradicts": true,
-                    "dmp_field": "dataset[0].personal_data",
+                    "updates": [{ "field": "dataset[0].personal_data", "value": "yes" }],
                     "explanation": "Participant names, but the DMP says no personal data."
                 }),
             ),

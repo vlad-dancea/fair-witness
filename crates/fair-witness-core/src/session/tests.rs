@@ -183,7 +183,7 @@ async fn collects_the_changes_made_during_a_review_in_sets_of_their_own() {
     seen.extend(
         until(
             &mut events,
-            "#3 verdict: contradicts false (None): Nothing is left to check.",
+            "#3 verdict: contradicts false []: Nothing is left to check.",
         )
         .await,
     );
@@ -204,21 +204,21 @@ async fn collects_the_changes_made_during_a_review_in_sets_of_their_own() {
             r#"#3 changes [Deleted("results.csv")]"#,
             "#1 reply 1: report_verdict",
             "#1 model decided: contradicts false",
-            "#1 verdict: contradicts false (None): Results, as planned.",
+            "#1 verdict: contradicts false []: Results, as planned.",
             "#2 reviewing",
             "#2 DMP File ec89159f21fc",
             "#2 prompt changed: results.csv (gone since, so it can no longer be read)",
             "#2 request 1",
             "#2 reply 1: report_verdict",
             "#2 model decided: contradicts false",
-            "#2 verdict: contradicts false (None): New results, as planned.",
+            "#2 verdict: contradicts false []: New results, as planned.",
             "#3 reviewing",
             "#3 DMP File ec89159f21fc",
             "#3 prompt deleted: results.csv",
             "#3 request 1",
             "#3 reply 1: report_verdict",
             "#3 model decided: contradicts false",
-            "#3 verdict: contradicts false (None): Nothing is left to check.",
+            "#3 verdict: contradicts false []: Nothing is left to check.",
         ]
     );
     assert_eq!(server.join().unwrap().len(), 3);
@@ -238,7 +238,7 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
             "report_verdict",
             json!({
                 "contradicts": true,
-                "dmp_field": "dataset[0].personal_data",
+                "updates": [{ "field": "dataset[0].personal_data", "value": "yes" }],
                 "explanation": "Patient names, but the DMP says no personal data."
             }),
         ),
@@ -271,7 +271,7 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
             "#1 request 1",
             "#1 reply 1: report_verdict",
             "#1 model decided: contradicts false",
-            "#1 verdict: contradicts false (None): Notes are not data.",
+            "#1 verdict: contradicts false []: Notes are not data.",
             r#"#2 changes [Created("patients.csv")]"#,
             "#2 reviewing",
             "#2 DMP File ec89159f21fc",
@@ -282,7 +282,7 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
             "#2 request 2",
             "#2 reply 2: report_verdict",
             "#2 model decided: contradicts true",
-            "#2 verdict: contradicts true (Some(\"dataset[0].personal_data\")): \
+            "#2 verdict: contradicts true [dataset[0].personal_data = \"yes\"]: \
              Patient names, but the DMP says no personal data.",
         ]
     );
@@ -294,6 +294,12 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(logged, seen);
+    let last = fs::read_to_string(&log).unwrap();
+    let last: Value = serde_json::from_str(last.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        last["verdict"]["updates"],
+        json!([{ "field": "dataset[0].personal_data", "value": "yes" }])
+    );
     let mut first = serde_json::to_value(&seen[0]).unwrap();
     let time = first.as_object_mut().unwrap().remove("time").unwrap();
     assert_eq!(time, json!(seen[0].time.to_string()));
@@ -376,7 +382,7 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
             "#2 request 1",
             "#2 reply 1: report_verdict",
             "#2 model decided: contradicts false",
-            "#2 verdict: contradicts false (None): Survey answers, as planned.",
+            "#2 verdict: contradicts false []: Survey answers, as planned.",
         ]
     );
     assert_eq!(server.join().unwrap().len(), 2);
@@ -416,7 +422,7 @@ async fn reviews_a_failed_set_again_under_its_number_once_a_later_set_gets_its_v
     seen.extend(
         until(
             &mut events,
-            "#1 verdict: contradicts false (None): Notes are not data.",
+            "#1 verdict: contradicts false []: Notes are not data.",
         )
         .await,
     );
@@ -441,14 +447,14 @@ async fn reviews_a_failed_set_again_under_its_number_once_a_later_set_gets_its_v
             "#2 request 1".to_string(),
             "#2 reply 1: report_verdict".to_string(),
             "#2 model decided: contradicts false".to_string(),
-            "#2 verdict: contradicts false (None): Survey answers, as planned.".to_string(),
+            "#2 verdict: contradicts false []: Survey answers, as planned.".to_string(),
             "#1 reviewing".to_string(),
             "#1 DMP File ec89159f21fc".to_string(),
             "#1 prompt created: notes.txt".to_string(),
             "#1 request 1".to_string(),
             "#1 reply 1: report_verdict".to_string(),
             "#1 model decided: contradicts false".to_string(),
-            "#1 verdict: contradicts false (None): Notes are not data.".to_string(),
+            "#1 verdict: contradicts false []: Notes are not data.".to_string(),
         ]
     );
     assert_eq!(server.join().unwrap().len(), 3);
@@ -474,14 +480,14 @@ async fn settles_a_failed_set_when_a_newer_verdict_covers_all_its_paths() {
     fs::write(&results, "b").unwrap();
     until(
         &mut events,
-        "#2 verdict: contradicts false (None): New results, as planned.",
+        "#2 verdict: contradicts false []: New results, as planned.",
     )
     .await;
     let settled = events.recv().await.unwrap();
     fs::write(root.path().join("notes.txt"), "Ask about consent").unwrap();
     let next = until(
         &mut events,
-        "#3 verdict: contradicts false (None): Notes are not data.",
+        "#3 verdict: contradicts false []: Notes are not data.",
     )
     .await;
 
@@ -497,7 +503,7 @@ async fn settles_a_failed_set_when_a_newer_verdict_covers_all_its_paths() {
             "#3 request 1",
             "#3 reply 1: report_verdict",
             "#3 model decided: contradicts false",
-            "#3 verdict: contradicts false (None): Notes are not data.",
+            "#3 verdict: contradicts false []: Notes are not data.",
         ]
     );
     assert_eq!(server.join().unwrap().len(), 3);
@@ -524,7 +530,7 @@ async fn reviews_only_what_a_newer_verdict_left_of_a_failed_set() {
     fs::write(&results, "b").unwrap();
     let seen = until(
         &mut events,
-        "#1 verdict: contradicts false (None): Notes are not data.",
+        "#1 verdict: contradicts false []: Notes are not data.",
     )
     .await;
 
@@ -594,7 +600,7 @@ async fn reports_what_changed_between_two_sessions_once_as_a_set_of_its_own() {
     let (state, mut events) = keeping_session(&project, Some(reviewer(endpoint)));
     let seen = until(
         &mut events,
-        "#1 verdict: contradicts false (None): All as planned.",
+        "#1 verdict: contradicts false []: All as planned.",
     )
     .await;
     stop(&state, events);
@@ -666,7 +672,7 @@ async fn brings_back_a_set_whose_review_failed_at_the_next_start() {
     stop(&state, events);
 
     let (state, mut events) = keeping_session(&project, Some(Scripted::new([fine()])));
-    let seen = until(&mut events, "#1 verdict: contradicts false (None): Fine.").await;
+    let seen = until(&mut events, "#1 verdict: contradicts false []: Fine.").await;
     stop(&state, events);
 
     assert_eq!(
@@ -718,7 +724,7 @@ async fn sees_an_edit_during_a_review_as_new_at_the_next_start() {
     release.send(()).unwrap();
     until(
         &mut events,
-        "#1 verdict: contradicts false (None): Results, as planned.",
+        "#1 verdict: contradicts false []: Results, as planned.",
     )
     .await;
     stop(&state, events);
@@ -989,7 +995,7 @@ async fn logs_what_shadow_steps_decided_and_asks_the_model_the_same_as_without_t
         shadowed[shadowed.len() - 2..],
         [
             "#1 model decided: contradicts false",
-            "#1 verdict: contradicts false (None): Code is not data.",
+            "#1 verdict: contradicts false []: Code is not data.",
         ]
     );
 }
@@ -1003,7 +1009,7 @@ async fn names_the_pre_filter_that_decided_and_asks_the_model_nothing() {
         seen[seen.len() - 2..],
         [
             "#1 file-types decided: contradicts false",
-            "#1 verdict by file-types: contradicts false (None): Every change is to analysis \
+            "#1 verdict by file-types: contradicts false []: Every change is to analysis \
              code, notes, figures or folders, or is a rename that keeps the file type, which a \
              DMP does not cover.",
         ]

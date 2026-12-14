@@ -62,9 +62,9 @@ since the last run:                                              #1
 deleted: data/old.csv                                            #1
 created: data/patients.csv                                       #1
 changed: notes.md                                                #1
- ↳ contradicts the DMP (dataset[0].personal_data): The file holds
-   names and diagnoses of patients, but the DMP says the project
-   collects no personal data.
+ ↳ contradicts the DMP (dataset[0].personal_data → "yes"): The file
+   holds names and diagnoses of patients, but the DMP says the
+   project collects no personal data.
 ```
 
 The model checks this set like any other, and fair-witness tells the model that nothing watched the folder when these changes were made. The screen opens before the comparison ends, and the set appears once the comparison is done.

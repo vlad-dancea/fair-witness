@@ -453,7 +453,9 @@ mod tests {
 
     use fair_witness_core::dmp::{Dmp, DmpOrigin, DmpVersion};
     use fair_witness_core::project::Project;
-    use fair_witness_core::review::{MODEL_STEP, ModelReviewer, Trace, Verdict};
+    use fair_witness_core::review::{
+        MODEL_STEP, ModelReviewer, Trace, Update as ReviewUpdate, Verdict,
+    };
     use fair_witness_core::testing::{api, rda_dmp};
     use fair_witness_core::watcher::Change;
     use ratatui::Terminal;
@@ -540,7 +542,7 @@ mod tests {
                 step: MODEL_STEP.to_string(),
                 verdict: Verdict {
                     contradicts: false,
-                    dmp_field: None,
+                    updates: Vec::new(),
                     explanation: "Meeting notes are not research data.".to_string(),
                 },
             },
@@ -591,7 +593,7 @@ mod tests {
                     "report_verdict",
                     json!({
                         "contradicts": true,
-                        "dmp_field": "dataset[0].personal_data",
+                        "updates": [{ "field": "dataset[0].personal_data", "value": "yes" }],
                         "explanation": "The table names participants with their birth dates, \
                                         but the DMP says the project keeps no personal data."
                     }),
@@ -602,7 +604,10 @@ mod tests {
                 step: MODEL_STEP.to_string(),
                 verdict: Verdict {
                     contradicts: true,
-                    dmp_field: Some("dataset[0].personal_data".to_string()),
+                    updates: vec![ReviewUpdate {
+                        field: "dataset[0].personal_data".to_string(),
+                        value: json!("yes"),
+                    }],
                     explanation: "The table names participants with their birth dates, but \
                                   the DMP says the project keeps no personal data."
                         .to_string(),

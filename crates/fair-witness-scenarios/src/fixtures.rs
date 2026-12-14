@@ -75,7 +75,9 @@ pub(crate) fn review(
 
 pub(crate) fn verdict(contradicts: bool, field: Option<&str>) -> Value {
     json!({ "event": "verdict", "verdict": {
-        "contradicts": contradicts, "dmp_field": field, "explanation": "Because."
+        "contradicts": contradicts,
+        "updates": field.map(|field| json!([{ "field": field, "value": "yes" }])).unwrap_or(json!([])),
+        "explanation": "Because."
     } })
 }
 

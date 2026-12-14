@@ -132,14 +132,17 @@ impl ChangesPane {
                 });
             }
             Event::Verdict { set, verdict, .. } if verdict.contradicts => {
-                let field = verdict
-                    .dmp_field
-                    .map(|field| format!(" ({field})"))
-                    .unwrap_or_default();
+                let updates: Vec<String> =
+                    verdict.updates.iter().map(ToString::to_string).collect();
+                let updates = if updates.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", updates.join(", "))
+                };
                 self.add_verdict(
                     set,
                     vec![
-                        format!("contradicts the DMP{field}:").red().bold(),
+                        format!("contradicts the DMP{updates}:").red().bold(),
                         Span::raw(format!(" {}", verdict.explanation)),
                     ],
                 );
@@ -319,7 +322,7 @@ mod tests {
             step: MODEL_STEP.to_string(),
             verdict: Verdict {
                 contradicts: false,
-                dmp_field: None,
+                updates: Vec::new(),
                 explanation: explanation.to_string(),
             },
         }

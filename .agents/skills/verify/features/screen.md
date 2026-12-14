@@ -7,7 +7,7 @@ pane with what the model saw and answered.
 ## Sub-features
 
 - `screen-header`: the folder, the DMP and the model in the header.
-- `screen-verdict`: a change set and its verdict, `contradicts the DMP (<field>): <explanation>`.
+- `screen-verdict`: a change set and its verdict, `contradicts the DMP (<field> → <value>): <explanation>`.
 - `screen-debug`: `d` shows `Debug: what the AI sees and does`, `Tab` switches panes, `c` expands.
 - `screen-model`: `m` lists the API's models and chooses one.
 - `screen-quit`: `q` quits with exit code 0 and saves `state.json`.
@@ -21,15 +21,15 @@ pane with what the model saw and answered.
 Preconditions: the run's project is set up, as in [setup.md](setup.md), and `doctor` says TU
 Wien's DAMAP is reachable.
 
-- **Start.** `URL=$($D fake "$RUN" check '{"contradicts":true,"dmp_field":"dataset[0].personal_data","explanation":"Patient names, but the DMP says no personal data."}')`,
+- **Start.** `URL=$($D fake "$RUN" check '{"contradicts":true,"updates":[{"field":"dataset[0].personal_data","value":"yes"}],"explanation":"Patient names, but the DMP says no personal data."}')`,
   then `$D tui "$RUN" screen fair-witness run --ai-url "$URL" --model fake`. After 6 seconds
   `$D look "$RUN" screen started` shows `Watching <project>`, `Comparing changes with project
   #<id> - <title>.`, `Using fake from <URL>.` and `No changes yet.`
 - **Change.** `printf 'name\nAnna Gruber\n' > "$RUN/project/patients.csv"`. After 8 seconds
   `look` shows `created: patients.csv` with `#1` and
-  `↳ contradicts the DMP (dataset[0].personal_data): Patient names, ...` under it.
+  `↳ contradicts the DMP (dataset[0].personal_data → "yes"): Patient names, ...` under it.
 - **Debug.** `$D keys "$RUN" screen d`, then `look`. The debug pane shows the prompt with
-  `created: patients.csv` and a box `✗ contradicts the DMP` with the field and the explanation.
+  `created: patients.csv` and a box `✗ contradicts the DMP` with the update and the explanation.
 - **Quit.** `$D keys "$RUN" screen q`, then `look`, which ends with `[exited 0]`. The project
   now has `.fair-witness/state.json`, `madmp.json` and a `log/` with the events and diagnostics.
 

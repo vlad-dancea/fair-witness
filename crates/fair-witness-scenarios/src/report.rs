@@ -118,8 +118,8 @@ pub(crate) struct Accuracy {
     pub correct: usize,
     /// Sets whose verdict says the opposite of what the scenario expects.
     pub wrong: usize,
-    /// Sets whose verdict finds the expected contradiction but names a field that `dmp_field`
-    /// does not accept.
+    /// Sets whose verdict finds the expected contradiction but updates no field that `dmp_field`
+    /// accepts.
     pub wrong_field: usize,
     /// Sets without a verdict, since the last attempt failed or never ended.
     pub failed: usize,
@@ -313,7 +313,14 @@ impl SetOutcome {
             self.problems.push(format!(
                 "expected {}, but the verdict is {}: {:?}",
                 describe(expected.contradicts, &expected.dmp_field),
-                describe(verdict.contradicts, verdict.dmp_field.as_slice()),
+                describe(
+                    verdict.contradicts,
+                    &verdict
+                        .updates
+                        .iter()
+                        .map(|update| update.field.clone())
+                        .collect::<Vec<_>>()
+                ),
                 verdict.explanation
             ));
         }
@@ -521,7 +528,7 @@ mod tests {
                 ] })),
                 record(json!({ "event": "verdict", "set": 2, "verdict": {
                     "contradicts": true,
-                    "dmp_field": "dataset[0].sensitive_data",
+                    "updates": [{ "field": "dataset[0].sensitive_data", "value": "yes" }],
                     "explanation": "Diagnoses."
                 } })),
                 record(json!({ "event": "changes", "set": 3, "changes": [
