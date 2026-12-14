@@ -233,7 +233,7 @@ async fn asks_about_each_file_with_the_questions_its_extension_needs() {
         outcome,
         Ok(StepOutcome::Decided(Verdict {
             contradicts: false,
-            dmp_field: None,
+            updates: Vec::new(),
             explanation: "No rule fires, and Jev gives each of its answers about the files a \
                           probability of at least 0.920, at least 0.9."
                 .to_string(),
@@ -411,7 +411,7 @@ async fn clears_no_change_it_did_not_read() {
         folder_outcome,
         Ok(StepOutcome::Decided(Verdict {
             contradicts: false,
-            dmp_field: None,
+            updates: Vec::new(),
             explanation: "No rule fires, and Jev gives each of its answers about the files a \
                           probability of at least 1.000, at least 0.9."
                 .to_string(),

@@ -17,7 +17,8 @@ order and exits after the last:
 - `models` answers the model list that `setup` and the `m` panel ask for, with one model, `fake`.
 - `check` answers the model check that `setup` and `run` make once as they start.
 - A JSON object, such as `{"contradicts":false,"explanation":"Fits the plan."}`, is the verdict on
-  the next change set. `dmp_field` is optional.
+  the next change set. `updates`, a list of
+  `{"field":...,"value":...}`, is optional.
 
 ## Launch
 

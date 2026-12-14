@@ -815,7 +815,7 @@ mod tests {
             [
                 "#1 model decided: contradicts false",
                 "#1 hangs in shadow failed: no answer within 60 s",
-                "#1 verdict: contradicts false (None): Fine.",
+                "#1 verdict: contradicts false []: Fine.",
             ]
         );
     }

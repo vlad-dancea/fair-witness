@@ -70,9 +70,16 @@ pub(super) fn describe(event: &Event) -> String {
             } else {
                 format!(" by {step}")
             };
+            let updates: Vec<String> = verdict
+                .updates
+                .iter()
+                .map(|update| format!("{} = {}", update.field, update.value))
+                .collect();
             format!(
-                "#{set} verdict{by}: contradicts {} ({:?}): {}",
-                verdict.contradicts, verdict.dmp_field, verdict.explanation
+                "#{set} verdict{by}: contradicts {} [{}]: {}",
+                verdict.contradicts,
+                updates.join(", "),
+                verdict.explanation
             )
         }
         Event::ReviewFailed {
@@ -172,7 +179,7 @@ impl Reviewer for Scripted {
 pub(super) fn fine() -> Result<Verdict> {
     Ok(Verdict {
         contradicts: false,
-        dmp_field: None,
+        updates: Vec::new(),
         explanation: "Fine.".to_string(),
     })
 }

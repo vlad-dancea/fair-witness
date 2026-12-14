@@ -174,7 +174,7 @@ impl ModelReviewer {
             }
             for call in calls {
                 let result = if call.fn_name == "report_verdict" {
-                    match serde_json::from_value(call.fn_arguments.clone()) {
+                    match serde_json::from_value::<Verdict>(call.fn_arguments.clone()) {
                         Ok(verdict) => return Ok(verdict),
                         Err(e) => Err(format!("invalid verdict: {e}")),
                     }
@@ -322,9 +322,22 @@ fn verdict_tool() -> Tool {
                     "type": "boolean",
                     "description": "Whether the changes contradict the DMP."
                 },
-                "dmp_field": {
-                    "type": "string",
-                    "description": "If they do: the DMP field they contradict, e.g. `dataset[0].personal_data`."
+                "updates": {
+                    "type": "array",
+                    "description": "If they do: one update for each DMP statement they contradict.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "field": {
+                                "type": "string",
+                                "description": "The DMP field, e.g. `dataset[0].personal_data`."
+                            },
+                            "value": {
+                                "description": "The JSON value the field should hold so that the DMP describes the folder again, e.g. `\"yes\"`."
+                            }
+                        },
+                        "required": ["field", "value"]
+                    }
                 },
                 "explanation": {
                     "type": "string",
@@ -397,11 +410,38 @@ mod tests {
 
     use super::fixtures::{reviewer, traced, verdict};
     use super::*;
+    use crate::review::Update;
     use crate::testing::{
         EFFORT_NOT_ALLOWED, EFFORT_REFUSED, api, bad_request, failure, fake_model, one_token,
         too_many_requests, tool_call,
     };
     use crate::watcher::Change;
+
+    #[tokio::test]
+    async fn drops_the_updates_of_a_verdict_without_a_contradiction() {
+        let root = tempfile::tempdir().unwrap();
+        let (endpoint, server) = fake_model(vec![tool_call(
+            "report_verdict",
+            json!({
+                "contradicts": false,
+                "updates": [{ "field": "dataset[0].personal_data", "value": "no" }],
+                "explanation": "A log file."
+            }),
+        )]);
+
+        let changes = [Change::Created("log.txt".into())];
+        let (verdict, _) = traced(&reviewer(endpoint), root.path(), "{}", &changes).await;
+
+        server.join().unwrap();
+        assert_eq!(
+            verdict.unwrap(),
+            Verdict {
+                contradicts: false,
+                updates: Vec::new(),
+                explanation: "A log file.".to_string(),
+            }
+        );
+    }
 
     #[tokio::test]
     async fn runs_tools_until_the_model_reports_a_verdict() {
@@ -414,7 +454,10 @@ mod tests {
                 "report_verdict",
                 json!({
                     "contradicts": true,
-                    "dmp_field": "dataset[0].personal_data",
+                    "updates": [
+                        { "field": "dataset[0].personal_data", "value": "yes" },
+                        { "field": "dataset[1]", "value": { "title": "Patients" } }
+                    ],
                     "explanation": "Patient names, but the DMP says no personal data."
                 }),
             ),
@@ -432,8 +475,17 @@ mod tests {
 
         assert!(verdict.contradicts);
         assert_eq!(
-            verdict.dmp_field.as_deref(),
-            Some("dataset[0].personal_data")
+            verdict.updates,
+            [
+                Update {
+                    field: "dataset[0].personal_data".to_string(),
+                    value: json!("yes"),
+                },
+                Update {
+                    field: "dataset[1]".to_string(),
+                    value: json!({ "title": "Patients" }),
+                },
+            ]
         );
         let requests = server.join().unwrap();
         let (head, body) = &requests[0];

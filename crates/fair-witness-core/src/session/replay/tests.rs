@@ -197,7 +197,7 @@ async fn tries_a_failed_review_again_in_place_and_goes_on_after_one_it_gives_up(
             "#1 reviewing".to_string(),
             "#1 attempt 1 failed, again in 1 ms: the API is down".to_string(),
             "#1 reviewing".to_string(),
-            "#1 verdict: contradicts false (None): Fine.".to_string(),
+            "#1 verdict: contradicts false []: Fine.".to_string(),
             r#"#2 changes [Created("b.csv"), Changed("data/a.csv")]"#.to_string(),
             "#2 reviewing".to_string(),
             "#2 attempt 1 failed, again in 1 ms: the API is down".to_string(),
@@ -208,7 +208,7 @@ async fn tries_a_failed_review_again_in_place_and_goes_on_after_one_it_gives_up(
             "#3 attempt 1 failed, no more by itself: the model failed: the key expired".to_string(),
             r#"#4 changes [Changed("data/a.csv")]"#.to_string(),
             "#4 reviewing".to_string(),
-            "#4 verdict: contradicts false (None): Fine.".to_string(),
+            "#4 verdict: contradicts false []: Fine.".to_string(),
         ]
     );
     // Every attempt reads the folder of its own commit, not of one that came after.

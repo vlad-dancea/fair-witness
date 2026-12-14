@@ -22,7 +22,7 @@ Preconditions: `drive.sh build` ran and `doctor` shows no `STALE` line.
 
 - **Folder and DMP.** `mkdir "$RUN/headless"`, a folder that never ran `setup`, and
   `printf '%s\n' '{"dmp": {"title": "Soil samples", "dataset": [{"personal_data": "no"}]}}' > "$RUN/dmp.json"`.
-- **Verdict.** `URL=$($D fake "$RUN" check '{"contradicts":true,"dmp_field":"dataset[0].personal_data","explanation":"Patient names, but the DMP says no personal data."}')`, then
+- **Verdict.** `URL=$($D fake "$RUN" check '{"contradicts":true,"updates":[{"field":"dataset[0].personal_data","value":"yes"}],"explanation":"Patient names, but the DMP says no personal data."}')`, then
   `(sleep 3; printf 'name\nAnna Gruber\n' > "$RUN/headless/patients.csv"; sleep 5) | target/debug/fair-witness run --headless --project "$RUN/headless" --dmp-file "$RUN/dmp.json" --ai-url "$URL" --model fake --debounce-ms 200 > "$RUN/evidence/events.jsonl" 2> "$RUN/evidence/stderr.txt"; echo "exit $?"`.
   It prints `exit 0`. `events.jsonl` has `changes` with `{"created":"patients.csv"}`, then
   `reviewing`, `trace` lines and the `verdict` with the fake's JSON. `stderr.txt` has

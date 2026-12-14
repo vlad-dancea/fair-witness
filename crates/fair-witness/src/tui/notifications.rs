@@ -28,15 +28,11 @@ pub(crate) fn show(event: &Event, comes_back: bool, updates: &UnboundedSender<Up
 fn content(event: &Event, comes_back: bool) -> Option<(String, String)> {
     match event {
         Event::Verdict { set, verdict, .. } if verdict.contradicts => {
-            let field = verdict
-                .dmp_field
-                .as_ref()
-                .map(|field| format!(" ({field})"))
-                .unwrap_or_default();
-            Some((
-                format!("#{set} contradicts the DMP{field}"),
-                verdict.explanation.clone(),
-            ))
+            let mut body = verdict.explanation.clone();
+            for update in &verdict.updates {
+                body.push_str(&format!("\n{update}"));
+            }
+            Some((format!("#{set} contradicts the DMP"), body))
         }
         // Only for its first attempt, so that one set gives one notification. Notification daemons
         // keep a history, so the rest of an error stays in the run's log.
@@ -64,7 +60,7 @@ mod tests {
 
     use fair_witness_core::model::{Effort, ModelChoice};
     use fair_witness_core::project::Project;
-    use fair_witness_core::review::{ModelReviewer, Trace};
+    use fair_witness_core::review::{MODEL_STEP, ModelReviewer, Trace, Verdict};
     use fair_witness_core::session::{ReviewOptions, Session};
     use fair_witness_core::testing::{api, empty_dmp, failure, fake_model};
 
@@ -134,6 +130,35 @@ mod tests {
                  or start run again"
                     .to_string(),
                 format!("the model test failed: {why}"),
+            ))
+        );
+    }
+
+    #[test]
+    fn lists_each_update_a_contradiction_proposes() {
+        let verdict: Verdict = serde_json::from_value(serde_json::json!({
+            "contradicts": true,
+            "updates": [
+                { "field": "dataset[0].personal_data", "value": "yes" },
+                { "field": "dataset[1]", "value": { "title": "Interviews" } }
+            ],
+            "explanation": "Names of people the DMP does not plan for."
+        }))
+        .unwrap();
+        let event = Event::Verdict {
+            set: 4,
+            step: MODEL_STEP.to_string(),
+            verdict,
+        };
+
+        assert_eq!(
+            content(&event, false),
+            Some((
+                "#4 contradicts the DMP".to_string(),
+                "Names of people the DMP does not plan for.\n\
+                 dataset[0].personal_data → \"yes\"\n\
+                 dataset[1] → {\"title\":\"Interviews\"}"
+                    .to_string(),
             ))
         );
     }

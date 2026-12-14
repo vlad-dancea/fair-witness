@@ -15,7 +15,7 @@ fair-witness run --headless --project ~/research/my-project --dmp-file dmp.json 
 {"time":"2026-10-23T13:48:20.105Z","event":"trace","set":1,"trace":{"dmp_version":{"origin":"file","modified":"2026-10-20T08:15:00Z","hash":"ec89159f21fc"}}}
 {"time":"2026-10-23T13:48:20.105Z","event":"trace","set":1,"trace":{...}}
 {"time":"2026-10-23T13:48:24.913Z","event":"step","set":1,"step":"model","outcome":{"decided":{...}},"elapsed_ms":4808,"measures":{"tokens_in":9787,"tokens_out":212}}
-{"time":"2026-10-23T13:48:24.913Z","event":"verdict","set":1,"step":"model","verdict":{"contradicts":true,"dmp_field":"dataset[0].personal_data","explanation":"..."}}
+{"time":"2026-10-23T13:48:24.913Z","event":"verdict","set":1,"step":"model","verdict":{"contradicts":true,"updates":[{"field":"dataset[0].personal_data","value":"yes"}],"explanation":"..."}}
 ```
 
 Messages for people as `run` starts, such as which DMP it uses, go to stderr. Nothing more goes to stderr until `run` stops.
@@ -30,7 +30,7 @@ Each line on stdout is one event, the same as in the events log in `.fair-witnes
 | `reviewing` | `set` | A review of the set starts, for the first attempt and for each later one |
 | `trace` | `set`, `trace` | The model's review did something, as the debug pane shows it. [Traces](#traces) lists them |
 | `step` | `set`, `step`, `shadow`, `outcome`, `elapsed_ms`, `measures`, `details` | A step of the review ended on the set, after `elapsed_ms` milliseconds. [Steps](#steps) explains the fields |
-| `verdict` | `set`, `step`, `verdict` | A step decided the set. `step` names it, and is `model` in a log from before there were other steps. `verdict` has `contradicts`, `explanation` and, when the step names one, the `dmp_field` that a contradiction clashes with |
+| `verdict` | `set`, `step`, `verdict` | A step decided the set. `step` names it, and is `model` in a log from before there were other steps. `verdict` has `contradicts`, `explanation` and, for a contradiction, the `updates` the step proposes for the DMP. Each update is `{"field":path,"value":json}`: the maDMP field, such as `dataset[0].personal_data`, and the value that makes the DMP describe the folder again. A dataset the DMP does not list comes as the field `dataset[n]`, with n the number of datasets in the DMP, and the dataset object as its value. A verdict without a contradiction has no `updates` |
 | `review_failed` | `set`, `error`, `attempt`, `retry_in_ms` | A review failed. `attempt` counts the failed attempts at the set from 1. [How a set ends](#how-a-set-ends) explains `retry_in_ms` |
 | `settled` | `set`, `by` | The verdict on the newer set `by` covers all that was left of this failed set |
 | `watch_errors` | `set`, `errors` | Watching failed for some folders, or the system dropped events, so changes may go unseen. [Troubleshooting](troubleshooting.md) lists the causes. Watching goes on, unless the system stopped watching the project folder itself. Then a `watch_stopped` event comes after this one, or without it. The changes that `run` finds by looking through the folder again come in the next set. `set` is the number of the set before them, or 0 before the first set |

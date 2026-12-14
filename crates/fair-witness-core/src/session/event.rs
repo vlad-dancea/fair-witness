@@ -345,7 +345,7 @@ mod tests {
 
         let verdict = Verdict {
             contradicts: false,
-            dmp_field: None,
+            updates: Vec::new(),
             explanation: "Fine.".to_string(),
         };
         let event = Event::Verdict {

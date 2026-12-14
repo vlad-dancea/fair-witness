@@ -95,7 +95,7 @@ impl JevSet {
         Ok(if no >= threshold {
             StepOutcome::Decided(Verdict {
                 contradicts: false,
-                dmp_field: None,
+                updates: Vec::new(),
                 explanation: format!("{probability}, at least {threshold}."),
             })
         } else {
@@ -375,7 +375,7 @@ mod tests {
                 (
                     Ok(StepOutcome::Decided(Verdict {
                         contradicts: false,
-                        dmp_field: None,
+                        updates: Vec::new(),
                         explanation: "Jev gives no contradiction a probability of 0.970, at \
                                       least 0.9."
                             .to_string(),

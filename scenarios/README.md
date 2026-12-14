@@ -144,7 +144,7 @@ Each `[[set]]` has these keys:
 |---|---|---|---|
 | `changes` | list of changes | no | The changes that fair-witness should report, in any order, as its `changes` events give them. Leave it out to skip the comparison, such as for a bulk import. |
 | `contradicts` | boolean | yes | Whether the changes contradict the DMP. The fake model hands it in as its verdict. |
-| `dmp_field` | string or list of strings | no | The DMP field that the changes contradict, such as `dataset[0].personal_data`, or each field that a careful reviewer could name. Allowed only when `contradicts` is true. Left out, any field counts. A verdict's field counts when it is one of these fields or a field inside one, with or without a leading `dmp.`, so `dataset[0].distribution[0].format[0]` counts for `dataset[0].distribution[0].format`. The fake model names the first field. |
+| `dmp_field` | string or list of strings | no | The DMP field that the changes contradict, such as `dataset[0].personal_data`, or each field that a careful reviewer could name. Allowed only when `contradicts` is true. Left out, any field counts. A verdict counts when the field of one of its updates is one of these fields or a field inside one, with or without a leading `dmp.`, so `dataset[0].distribution[0].format[0]` counts for `dataset[0].distribution[0].format`. The fake model proposes one update, to the first field, with the value `null`. |
 | `kind` | string | for a contradiction in `realistic/` | The [kind](#kinds) of contradiction that the set holds. For a set that does not contradict the DMP, the kind that it looks like, which makes it a near miss. The runner checks that the kind exists and writes it to `results.json` with the rest of the set. |
 | `explanation` | string | yes | Why this verdict is right, for the person who checks the scenario. The fake model hands it in as its explanation. The runner does not compare it with a real model's explanation. |
 | `fake_tool_calls` | list of tool calls | no | The tools that the fake model calls before its verdict, in order. A real model chooses its own. |
@@ -296,14 +296,14 @@ After runs with a real model, the runner prints these tables:
 - Why reviews failed, such as a wrong key or too many requests.
 - Why attempts failed before a set got a later outcome.
 
-A verdict is right when its answer to whether the changes contradict the DMP matches `contradicts`. For a contradiction, it must also name a field that `dmp_field` accepts.
+A verdict is right when its answer to whether the changes contradict the DMP matches `contradicts`. For a contradiction, one of its updates must also be to a field that `dmp_field` accepts.
 
 | Column | Meaning |
 |---|---|
 | `sets` | The change sets of all runs with this model and effort. |
 | `right` | Sets with a right verdict. `correct` in `results.json`. |
 | `wrong` | Sets whose verdict gives the opposite answer. |
-| `wrong field` | Sets whose verdict finds the expected contradiction but names a field that `dmp_field` does not accept, such as two fields in one. |
+| `wrong field` | Sets whose verdict finds the expected contradiction but updates no field that `dmp_field` accepts, such as an update whose field names two fields in one. |
 | `failed` | Sets without a verdict, because the review failed or never ended. Settled sets do not count here. |
 | `settled` | Failed sets whose paths the verdict on a newer set covers. They get no verdict of their own and count neither way. |
 | `accuracy` | `right` divided by the sets that are not settled. |
