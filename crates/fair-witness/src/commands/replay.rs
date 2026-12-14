@@ -4,12 +4,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::dmp::{Dmp, FileDmp};
 use fair_witness_core::review::ModelReviewer;
-use fair_witness_core::session::{Range, Replay, Replaying};
+use fair_witness_core::session::{Range, Replay, Replaying, ReviewOptions};
 use tokio::task::JoinError;
 
 use super::Failure;
 use super::ai::{AiArgs, EFFORT_VALUES, ai, model_reviewer};
 use crate::headless::{self, Closing};
+use crate::signals;
 
 #[derive(clap::Args)]
 #[command(
@@ -55,7 +56,7 @@ pub(super) struct Args {
 pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     // Listening before startup, which can wait on a large clone, lets a script stop it then. Only
     // signals stop a replay, since a script may run it with stdin closed.
-    let stopped = headless::signalled().map_err(Failure::NotStarted)?;
+    let stopped = signals::signalled().map_err(Failure::NotStarted)?;
     let pre_filters = args.ai.pre_filters().map_err(Failure::NotStarted)?;
     tokio::pin!(stopped);
     let checking = tokio::select! {
@@ -92,17 +93,15 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
             reviewer,
             unchecked,
         }) => {
-            let replay = replay
-                .reviewing(dmp.clone(), reviewer)
+            let mut options = ReviewOptions::new(dmp.clone(), reviewer)
                 .pre_filters(pre_filters)
-                .following(Arc::new(file));
-            (replay, Some(dmp), unchecked)
+                .dmp_source(Arc::new(file));
+            if let Some(waits) = args.ai.retry_waits() {
+                options = options.retry_waits(waits);
+            }
+            (replay.reviewing(options), Some(dmp), unchecked)
         }
         None => (replay, None, vec!["Changes are not checked.".to_string()]),
-    };
-    let replay = match args.ai.retry_waits() {
-        Some(waits) => replay.retry_waits(waits),
-        None => replay,
     };
     let Replaying {
         records,

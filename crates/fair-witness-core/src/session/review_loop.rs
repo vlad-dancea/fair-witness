@@ -8,20 +8,93 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::Instant;
 
 use super::event::{Event, Events};
-use super::retry::{FailedSets, Retries, Undecided};
+use super::failed_sets::{FailedSets, PendingSet, RETRY_WAITS, Retries};
 use crate::dmp::{Dmp, DmpSource, kept_warning};
 use crate::review::{
     Input, MODEL_STEP, Measures, PreFilter, Reviewer, StepOutcome, StepResult, StepRun, Trace,
-    Verdict, spoken,
+    Verdict,
 };
 use crate::state::StateKeeper;
 use crate::watcher::Filter;
+use crate::{millis, spoken};
 
 /// How long asking for the DMP may hold up a review, for all its requests together, since each has
 /// a limit of 15 s of its own.
 const DMP_WITHIN: Duration = Duration::from_secs(20);
 /// How long a pre-filter may take, after which it counts as failed.
 const STEP_WITHIN: Duration = Duration::from_secs(60);
+
+/// How a session or a replay reviews each change set: against which DMP, with which reviewer and
+/// pre-filters, and with which waits before a failed set goes again.
+pub struct ReviewOptions {
+    dmp: Dmp,
+    reviewer: Arc<dyn Reviewer>,
+    pre_filters: Vec<PreFilter>,
+    dmp_source: Option<Arc<dyn DmpSource>>,
+    retry_waits: Vec<Duration>,
+}
+
+impl ReviewOptions {
+    /// Reviews each change set against `dmp` with `reviewer`.
+    pub fn new(dmp: Dmp, reviewer: Arc<dyn Reviewer>) -> Self {
+        Self {
+            dmp,
+            reviewer,
+            pre_filters: Vec::new(),
+            dmp_source: None,
+            retry_waits: RETRY_WAITS.to_vec(),
+        }
+    }
+
+    /// Runs `pre_filters` on each change set, as `PreFilter` says.
+    pub fn pre_filters(self, pre_filters: Vec<PreFilter>) -> Self {
+        Self {
+            pre_filters,
+            ..self
+        }
+    }
+
+    /// Asks `source` for the DMP before each review, and goes on with the one it has when that
+    /// fails.
+    pub fn dmp_source(self, source: Arc<dyn DmpSource>) -> Self {
+        Self {
+            dmp_source: Some(source),
+            ..self
+        }
+    }
+
+    /// Waits `waits` before the further attempts at a failed set instead of `RETRY_WAITS`.
+    pub fn retry_waits(self, waits: Vec<Duration>) -> Self {
+        Self {
+            retry_waits: waits,
+            ..self
+        }
+    }
+
+    pub(super) fn into_loop(
+        self,
+        root: PathBuf,
+        filter: Filter,
+        events: Arc<Events>,
+        state: Option<Arc<StateKeeper>>,
+        another_model: Arc<Notify>,
+    ) -> ReviewLoop {
+        let retries = Retries::new(self.retry_waits);
+        ReviewLoop {
+            pre_filters: self.pre_filters,
+            reviewer: self.reviewer,
+            dmp: self.dmp,
+            dmp_source: self.dmp_source,
+            root,
+            filter,
+            events,
+            state,
+            failed: FailedSets::new(retries.clone()),
+            retries,
+            another_model,
+        }
+    }
+}
 
 /// Reviews the change sets that the watcher queues, and keeps the ones that fail for another
 /// attempt.
@@ -44,7 +117,7 @@ impl ReviewLoop {
     // the sets that came meanwhile wait in `queued`. A failed set that is due goes first, the
     // oldest of them, and until then it holds up nothing. A review stays limited by its timeout,
     // so the sets in `queued` always get their turn.
-    pub(super) async fn run(&mut self, mut queued: UnboundedReceiver<(usize, Undecided)>) {
+    pub(super) async fn run(&mut self, mut queued: UnboundedReceiver<(usize, PendingSet)>) {
         let mut more_to_come = true;
         loop {
             // A model chosen during the last review counts before the next one starts, or a set
@@ -54,7 +127,7 @@ impl ReviewLoop {
                 () = self.another_model.notified() => self.failed.start_over(),
                 () = std::future::ready(()) => {}
             }
-            let (set, undecided) = match self.failed.take_due(Instant::now()) {
+            let (set, pending) = match self.failed.take_due(Instant::now()) {
                 Some(due) => due,
                 None => {
                     let next_due = self.failed.next_due();
@@ -78,25 +151,25 @@ impl ReviewLoop {
                     }
                 }
             };
-            match self.review_set(set, &undecided).await {
+            match self.review_set(set, &pending).await {
                 Ok((step, verdict)) => {
                     if let Some(state) = &self.state {
                         state.decided(set);
                     }
                     let step = step.to_string();
                     self.events.send(Event::Verdict { set, step, verdict });
-                    self.failed.settle(set, &undecided.changes, &self.events);
+                    self.failed.settle(set, &pending.changes, &self.events);
                 }
-                Err(e) => self.events.send(self.failed.add(set, undecided, &e)),
+                Err(e) => self.events.send(self.failed.add(set, pending, &e)),
             }
         }
     }
 
     /// Reviews `set` until it has a verdict or a failure leaves no further attempt, so that no
     /// failed set is left to be reviewed again once it returns.
-    pub(super) async fn decide(&mut self, set: usize, mut undecided: Undecided) {
+    pub(super) async fn review_until_decided(&mut self, set: usize, mut pending: PendingSet) {
         loop {
-            let error = match self.review_set(set, &undecided).await {
+            let error = match self.review_set(set, &pending).await {
                 Ok((step, verdict)) => {
                     let step = step.to_string();
                     self.events.send(Event::Verdict { set, step, verdict });
@@ -104,7 +177,7 @@ impl ReviewLoop {
                 }
                 Err(error) => error,
             };
-            let (failed, wait) = self.retries.after_failure(set, &mut undecided, &error);
+            let (failed, wait) = self.retries.after_failure(set, &mut pending, &error);
             self.events.send(failed);
             match wait {
                 Some(wait) => tokio::time::sleep(wait).await,
@@ -117,11 +190,11 @@ impl ReviewLoop {
     async fn review_set(
         &mut self,
         set: usize,
-        undecided: &Undecided,
+        pending: &PendingSet,
     ) -> Result<(&'static str, Verdict)> {
         if let Some(state) = &self.state {
             state
-                .before_review(set, &undecided.changes, &self.filter)
+                .before_review(set, &pending.changes, &self.filter)
                 .await;
         }
         self.events.send(Event::Reviewing { set });
@@ -136,8 +209,8 @@ impl ReviewLoop {
             root: &self.root,
             filter: &self.filter,
             dmp: &self.dmp.text,
-            changes: &undecided.changes,
-            since_last_run: undecided.since_last_run,
+            changes: &pending.changes,
+            since_last_run: pending.since_last_run,
         };
         // Side by side, so that the model looks at the folder when it would without the shadow
         // steps, and the verdict comes after what they made of the set.
@@ -176,7 +249,7 @@ impl ReviewLoop {
                 Ok(verdict) => StepResult::Decided(verdict.clone()),
                 Err(e) => StepResult::Failed(format!("{e:#}")),
             },
-            elapsed_ms: elapsed_ms(started),
+            elapsed_ms: millis(started.elapsed()),
             measures: tokens.into_inner().unwrap_or_else(PoisonError::into_inner),
             details: None,
         });
@@ -202,7 +275,7 @@ impl ReviewLoop {
             step: step.name().to_string(),
             shadow: pre_filter.is_shadow(),
             outcome: StepResult::from(&run.outcome),
-            elapsed_ms: elapsed_ms(started),
+            elapsed_ms: millis(started.elapsed()),
             measures: run.measures,
             details: run.details,
         });
@@ -211,13 +284,13 @@ impl ReviewLoop {
 }
 
 pub(super) async fn move_past_unreviewed(
-    mut queued: UnboundedReceiver<(usize, Undecided)>,
+    mut queued: UnboundedReceiver<(usize, PendingSet)>,
     state: Option<&StateKeeper>,
     filter: &Filter,
 ) {
-    while let Some((set, undecided)) = queued.recv().await {
+    while let Some((set, pending)) = queued.recv().await {
         if let Some(state) = state {
-            state.before_review(set, &undecided.changes, filter).await;
+            state.before_review(set, &pending.changes, filter).await;
             state.decided(set);
         }
     }
@@ -245,10 +318,6 @@ async fn bring_up_to_date(dmp: &mut Dmp, source: &dyn DmpSource, events: &Events
         });
     }
     *dmp = next;
-}
-
-fn elapsed_ms(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Adds the tokens of a reply of the model to `measures`, as `tokens_in` and `tokens_out`.
@@ -290,14 +359,14 @@ mod tests {
     use crate::dmp::{DmpFuture, DmpOrigin};
     use crate::review::{ReviewFuture, Step, StepFuture};
     use crate::session::fixtures::{Scripted, describe, down, fine, refused, statuses};
-    use crate::session::{Event, RETRY_WAITS, Record};
+    use crate::session::{Event, Record};
     use crate::testing::{empty_dmp, rda_dmp};
     use crate::watcher::Change;
 
-    fn created(set: usize, path: &str) -> (usize, Undecided) {
+    fn created(set: usize, path: &str) -> (usize, PendingSet) {
         (
             set,
-            Undecided::new(vec![Change::Created(path.into())], false),
+            PendingSet::new(vec![Change::Created(path.into())], false),
         )
     }
 
@@ -313,21 +382,14 @@ mod tests {
         fn new(reviewer: Arc<dyn Reviewer>) -> Self {
             let root = tempfile::tempdir().unwrap();
             let (sender, reported) = mpsc::unbounded_channel();
-            let retries = Retries::new(RETRY_WAITS.to_vec());
             Self {
-                review_loop: ReviewLoop {
-                    pre_filters: Vec::new(),
-                    reviewer,
-                    dmp: empty_dmp(),
-                    dmp_source: None,
-                    root: root.path().to_path_buf(),
-                    filter: Filter::new(root.path()).unwrap(),
-                    events: Arc::new(Events::new(sender, None)),
-                    state: None,
-                    failed: FailedSets::new(retries.clone()),
-                    retries,
-                    another_model: Arc::default(),
-                },
+                review_loop: ReviewOptions::new(empty_dmp(), reviewer).into_loop(
+                    root.path().to_path_buf(),
+                    Filter::new(root.path()).unwrap(),
+                    Arc::new(Events::new(sender, None)),
+                    None,
+                    Arc::default(),
+                ),
                 reported,
                 _root: root,
             }
@@ -337,7 +399,7 @@ mod tests {
         /// only the waits can decide what goes next.
         async fn run(
             &mut self,
-            queued: UnboundedReceiver<(usize, Undecided)>,
+            queued: UnboundedReceiver<(usize, PendingSet)>,
             meanwhile: impl Future<Output = ()>,
         ) {
             tokio::select! {

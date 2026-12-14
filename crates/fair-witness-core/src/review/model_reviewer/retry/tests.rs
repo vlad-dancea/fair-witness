@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::model::{Effort, ModelChoice};
-use crate::review::agent::fixtures::{reviewer, traced, verdict};
-use crate::review::agent::{MAX_ANSWER, REQUEST_TIMEOUT, REVIEW_TIMEOUT};
+use crate::review::model_reviewer::fixtures::{reviewer, traced, verdict};
+use crate::review::model_reviewer::{MAX_ANSWER, REQUEST_TIMEOUT, REVIEW_TIMEOUT};
 use crate::testing::{
     EFFORT_NOT_ALLOWED, Reply, api, asking_to_wait, bad_request, cut_off, failure, fake_model,
     hang_up, no_answer, page, redirect, too_many_requests, tool_call,

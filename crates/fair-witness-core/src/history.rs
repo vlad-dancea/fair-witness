@@ -88,7 +88,7 @@ struct Commit {
 }
 
 /// What a commit changed that a review may see, in the folder that holds the commit.
-pub(crate) struct Step {
+pub(crate) struct CommitChanges {
     pub(crate) commit: String,
     pub(crate) changes: Vec<Change>,
 }
@@ -157,14 +157,14 @@ impl History {
     /// and nothing else that git put there before, and lists the changes of the commit against its
     /// first parent, or against nothing for a root commit, in git's order and without what the
     /// filter skips.
-    pub(crate) fn step(&self, at: usize) -> Result<Step> {
+    pub(crate) fn check_out(&self, at: usize) -> Result<CommitChanges> {
         let commit = &self.commits[at];
         // The folder holds the commit before this one, which is its first parent, except at the
         // start of a range that begins inside the history.
         if at == 0
             && let Some(parent) = &commit.parent
         {
-            self.check_out(parent)?;
+            self.git_checkout(parent)?;
         }
         let changes = self.changes(commit)?;
         // What a commit deletes or moves away is judged while the folder still holds it. The
@@ -178,13 +178,13 @@ impl History {
                 Change::Created(_) | Change::Changed(_) => false,
             })
             .collect();
-        self.check_out(&commit.id)?;
+        self.git_checkout(&commit.id)?;
         let changes = changes
             .into_iter()
             .zip(leaves_skipped)
             .filter_map(|(change, leaves_skipped)| self.visible(change, leaves_skipped))
             .collect();
-        Ok(Step {
+        Ok(CommitChanges {
             commit: commit.id.clone(),
             changes,
         })
@@ -214,7 +214,7 @@ impl History {
         }
     }
 
-    fn check_out(&self, id: &str) -> Result<()> {
+    fn git_checkout(&self, id: &str) -> Result<()> {
         let mut checkout = git_in(&self.git);
         checkout
             .arg("--work-tree")

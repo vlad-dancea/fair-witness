@@ -1,8 +1,9 @@
 use std::fs;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use super::*;
-use crate::review::{Input, MODEL_STEP, ReviewFuture, Trace};
+use crate::review::{Input, MODEL_STEP, ReviewFuture, Reviewer, Trace};
 use crate::session::fixtures::{Scripted, describe, down, fine, refused};
 use crate::testing::{GitRepo, empty_dmp};
 use crate::watcher::Change;
@@ -135,8 +136,7 @@ async fn reviews_each_commit_in_the_folder_of_the_commit_and_the_same_way_every_
         let root = replay.history.root().to_path_buf();
         // Without waits, a review that failed would end the test instead of holding it up.
         let replay = replay
-            .reviewing(empty_dmp(), reviewer.clone())
-            .retry_waits(Vec::new());
+            .reviewing(ReviewOptions::new(empty_dmp(), reviewer.clone()).retry_waits(Vec::new()));
         runs.push((reported(replay).await, reviewer.read()));
         assert!(!root.exists(), "the clone is removed when the replay ends");
     }
@@ -181,9 +181,10 @@ async fn tries_a_failed_review_again_in_place_and_goes_on_after_one_it_gives_up(
         fine(),
     ]);
     let reviewer = ReadsFolder::new(scripted);
-    let replay = open(&repo)
-        .reviewing(empty_dmp(), reviewer.clone())
-        .retry_waits(vec![Duration::from_millis(1)]);
+    let replay = open(&repo).reviewing(
+        ReviewOptions::new(empty_dmp(), reviewer.clone())
+            .retry_waits(vec![Duration::from_millis(1)]),
+    );
 
     let events = reported(replay).await;
 
@@ -256,7 +257,9 @@ async fn stops_in_the_middle_of_a_review_and_removes_its_folder_when_nothing_rea
     let Replaying {
         mut records,
         stopped,
-    } = replay.reviewing(empty_dmp(), Arc::new(Hangs)).start();
+    } = replay
+        .reviewing(ReviewOptions::new(empty_dmp(), Arc::new(Hangs)))
+        .start();
     let first = records.recv().await.unwrap();
     assert!(matches!(first.event, Event::Changes { set: 1, .. }));
     assert!(root.exists());

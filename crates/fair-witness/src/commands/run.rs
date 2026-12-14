@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use fair_witness_core::damap::Login;
 use fair_witness_core::dmp::{DamapDmp, Dmp, DmpSource, FileDmp};
 use fair_witness_core::project::{Config, NOT_SET_UP, Project};
-use fair_witness_core::session::{Record, Session};
+use fair_witness_core::session::{Record, ReviewOptions, Session};
 use fair_witness_core::shown;
 use fair_witness_core::state::StateKeeper;
 use fair_witness_core::watcher::DEBOUNCE;
@@ -14,9 +14,11 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::Failure;
 use super::ai::{Ai, AiArgs, ai, model_reviewer};
-use crate::headless::{self, Closing, ErrorOutput};
-use crate::model_settings::ModelSettings;
+use crate::headless::{self, Closing};
+use crate::prompts::StderrNotices;
 use crate::prompts::TerminalPrompts;
+use crate::signals;
+use crate::tui::model_settings::ModelSettings;
 use crate::{diagnostics, tui};
 
 #[derive(clap::Args)]
@@ -96,7 +98,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         return shown.map_err(Failure::Failed);
     }
     // Listening before startup, which can wait on DAMAP for a while, lets a script stop it then.
-    let stopped = headless::stop_requested().map_err(Failure::NotStarted)?;
+    let stopped = signals::stop_requested().map_err(Failure::NotStarted)?;
     tokio::pin!(stopped);
     let start = tokio::select! {
         start = start(here, args) => start.map_err(Failure::NotStarted)?,
@@ -151,9 +153,6 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
 
     let mut session =
         Session::new(project.clone()).debounce(Duration::from_millis(args.debounce_ms));
-    if let Some(waits) = args.ai.retry_waits() {
-        session = session.retry_waits(waits);
-    }
     if let Some((events, state)) = &kept {
         session = session
             .logging_to(events.clone())
@@ -161,10 +160,14 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     }
     if let Some(checking) = &checking {
         let reviewer = &checking.reviewing.settings.reviewer;
-        session = session
-            .reviewing(checking.reviewing.dmp.clone(), reviewer.clone())
+        let mut options = ReviewOptions::new(checking.reviewing.dmp.clone(), reviewer.clone())
             .pre_filters(pre_filters)
-            .following(checking.dmp_source.clone())
+            .dmp_source(checking.dmp_source.clone());
+        if let Some(waits) = args.ai.retry_waits() {
+            options = options.retry_waits(waits);
+        }
+        session = session
+            .reviewing(options)
             .trying_again_on(reviewer.choice_changed());
     }
     let records = session.start()?;
@@ -267,7 +270,7 @@ fn status(ai: Option<&Ai>, checking: Option<&Checking>) -> Vec<String> {
 /// copy saved before standing in for it, with a warning, when DAMAP cannot be reached.
 async fn first_download(damap: &DamapDmp, headless: bool) -> Result<Dmp> {
     let login = if headless {
-        Login::SavedOnly(&ErrorOutput)
+        Login::SavedOnly(&StderrNotices)
     } else {
         Login::Ask(&TerminalPrompts)
     };

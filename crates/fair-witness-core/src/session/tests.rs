@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::fixtures::{Scripted, describe, descriptions, down, fine, refused, statuses};
-use super::{Event, Record, Session};
+use super::{Event, Record, ReviewOptions, Session};
 use crate::dmp::{DamapDmp, Dmp, DmpOrigin, DmpVersion};
 use crate::model::{Effort, ModelChoice};
 use crate::project::{Credentials, DamapLogin, Project};
@@ -80,7 +80,7 @@ async fn ends_when_a_review_panics() {
     let root = tempfile::tempdir().unwrap();
     let mut events = Session::new(Project::new(root.path().to_path_buf()))
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), Arc::new(Panics))
+        .reviewing(ReviewOptions::new(empty_dmp(), Arc::new(Panics)))
         .start()
         .unwrap();
 
@@ -120,7 +120,7 @@ async fn ends_with_why_once_the_project_folder_is_moved() {
     fs::create_dir(&root).unwrap();
     let mut events = Session::new(Project::new(root.clone()))
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), Arc::new(Stalls))
+        .reviewing(ReviewOptions::new(empty_dmp(), Arc::new(Stalls)))
         .start()
         .unwrap();
 
@@ -166,7 +166,7 @@ async fn collects_the_changes_made_during_a_review_in_sets_of_their_own() {
     ]);
     let mut events = Session::new(Project::new(root.path().to_path_buf()))
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), reviewer(endpoint))
+        .reviewing(ReviewOptions::new(empty_dmp(), reviewer(endpoint)))
         .start()
         .unwrap();
     let results = root.path().join("results.csv");
@@ -247,7 +247,7 @@ async fn reviews_each_change_set_and_logs_its_numbered_events() {
     let log = project.run_log().unwrap().events;
     let mut events = Session::new(project)
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), reviewer(endpoint))
+        .reviewing(ReviewOptions::new(empty_dmp(), reviewer(endpoint)))
         .logging_to(log.clone())
         .start()
         .unwrap();
@@ -344,7 +344,7 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
     .unwrap();
     let mut events = Session::new(Project::new(root.path().to_path_buf()))
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), Arc::new(reviewer))
+        .reviewing(ReviewOptions::new(empty_dmp(), Arc::new(reviewer)))
         .start()
         .unwrap();
 
@@ -406,7 +406,7 @@ async fn reviews_a_failed_set_again_under_its_number_once_a_later_set_gets_its_v
     ]);
     let mut events = Session::new(Project::new(root.path().to_path_buf()))
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), reviewer(endpoint))
+        .reviewing(ReviewOptions::new(empty_dmp(), reviewer(endpoint)))
         .start()
         .unwrap();
 
@@ -464,7 +464,7 @@ async fn settles_a_failed_set_when_a_newer_verdict_covers_all_its_paths() {
     ]);
     let mut events = Session::new(Project::new(root.path().to_path_buf()))
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), reviewer(endpoint))
+        .reviewing(ReviewOptions::new(empty_dmp(), reviewer(endpoint)))
         .start()
         .unwrap();
     let results = root.path().join("results.csv");
@@ -513,7 +513,7 @@ async fn reviews_only_what_a_newer_verdict_left_of_a_failed_set() {
     ]);
     let mut events = Session::new(Project::new(root.path().to_path_buf()))
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), reviewer(endpoint))
+        .reviewing(ReviewOptions::new(empty_dmp(), reviewer(endpoint)))
         .start()
         .unwrap();
     let results = root.path().join("results.csv");
@@ -554,7 +554,7 @@ fn keeping_session(
         .debounce(Duration::from_millis(50))
         .keeping_state(state.clone());
     if let Some(reviewer) = reviewer {
-        session = session.reviewing(empty_dmp(), reviewer);
+        session = session.reviewing(ReviewOptions::new(empty_dmp(), reviewer));
     }
     (state, session.start().unwrap())
 }
@@ -856,8 +856,10 @@ async fn reviews_each_set_against_the_plan_as_damap_has_it_then() {
     );
     let mut events = Session::new(project.clone())
         .debounce(Duration::from_millis(50))
-        .reviewing(first.clone(), reviewer(endpoint))
-        .following(Arc::new(DamapDmp::new(project, damap.url.clone(), 3)))
+        .reviewing(
+            ReviewOptions::new(first.clone(), reviewer(endpoint))
+                .dmp_source(Arc::new(DamapDmp::new(project, damap.url.clone(), 3))),
+        )
         .start()
         .unwrap();
 
@@ -937,8 +939,7 @@ async fn review_code_with(
     let (endpoint, server) = fake_model(vec![tool_call("report_verdict", verdict); replies]);
     let mut events = Session::new(Project::new(root.path().to_path_buf()))
         .debounce(Duration::from_millis(50))
-        .reviewing(empty_dmp(), reviewer(endpoint))
-        .pre_filters(pre_filters)
+        .reviewing(ReviewOptions::new(empty_dmp(), reviewer(endpoint)).pre_filters(pre_filters))
         .start()
         .unwrap();
 

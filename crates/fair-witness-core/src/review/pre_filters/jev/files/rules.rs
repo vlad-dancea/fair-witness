@@ -7,8 +7,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::review::file_types::Kind;
-use crate::review::formats;
+use super::formats;
+use crate::review::pre_filters::file_types::ClearedKind;
 
 /// The options of the question `kind`, where code, notes and figure are the kinds that
 /// `file-types` clears.
@@ -16,7 +16,7 @@ use crate::review::formats;
 pub(super) enum FileKind {
     Data,
     Other,
-    Cleared(Kind),
+    Cleared(ClearedKind),
 }
 
 /// A rule of `jev-files` that keeps a set from being cleared.
@@ -166,7 +166,7 @@ fn list<'a>(value: &'a Value, field: &str) -> impl Iterator<Item = &'a Value> {
 
 /// What the rules know about a file Jev answered about.
 pub(super) struct FileFacts<'a> {
-    pub(super) ext_kind: Option<Kind>,
+    pub(super) ext_kind: Option<ClearedKind>,
     /// The file's last extension, in lower case.
     pub(super) extension: Option<&'a str>,
     /// The file's media types.
@@ -235,7 +235,7 @@ pub(super) fn rules(file: &FileFacts, chosen: &Chosen, plan: &Plan) -> Vec<Fired
     if !agrees {
         fired.push(Fired::new(Rule::FileType, None));
     }
-    if file.ext_kind == Some(Kind::Notes) {
+    if file.ext_kind == Some(ClearedKind::Notes) {
         let via = match (chosen.terms == Some(true), declares_terms(file.content)) {
             (true, true) => Some(Via::Both),
             (true, false) => Some(Via::Jev),
@@ -366,8 +366,8 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::review::file_types;
-    use crate::review::jev::fixtures::pilot_readme;
+    use crate::review::pre_filters::file_types;
+    use crate::review::pre_filters::jev::fixtures::pilot_readme;
 
     const ONE: &str = r#"{"dmp": {
         "title": "Recovery after knee replacement",
@@ -436,13 +436,13 @@ mod tests {
             (
                 "analysis/clean.py",
                 "import pandas",
-                kind(FileKind::Cleared(Kind::Code)),
+                kind(FileKind::Cleared(ClearedKind::Code)),
                 &one,
             ),
             (
                 "figures/ph.png",
                 "binary file",
-                kind(FileKind::Cleared(Kind::Figure)),
+                kind(FileKind::Cleared(ClearedKind::Figure)),
                 &one,
             ),
             (
@@ -454,14 +454,14 @@ mod tests {
             (
                 "notes/plan.txt",
                 "Visit site 2.",
-                kind(FileKind::Cleared(Kind::Notes)),
+                kind(FileKind::Cleared(ClearedKind::Notes)),
                 &one,
             ),
             ("raw/a.csv", "id\n1\n", kind(FileKind::Other), &one),
             (
                 "notes/README.md",
                 "Run clean.py first.",
-                kind(FileKind::Cleared(Kind::Notes)),
+                kind(FileKind::Cleared(ClearedKind::Notes)),
                 &one,
             ),
             (
@@ -469,7 +469,7 @@ mod tests {
                 readme,
                 Chosen {
                     terms: Some(false),
-                    ..kind(FileKind::Cleared(Kind::Notes))
+                    ..kind(FileKind::Cleared(ClearedKind::Notes))
                 },
                 &one,
             ),
@@ -478,7 +478,7 @@ mod tests {
                 "Anyone may reuse the tables.",
                 Chosen {
                     terms: Some(true),
-                    ..kind(FileKind::Cleared(Kind::Notes))
+                    ..kind(FileKind::Cleared(ClearedKind::Notes))
                 },
                 &one,
             ),
@@ -487,14 +487,14 @@ mod tests {
                 "Licensed under\n  CC0.",
                 Chosen {
                     terms: Some(true),
-                    ..kind(FileKind::Cleared(Kind::Notes))
+                    ..kind(FileKind::Cleared(ClearedKind::Notes))
                 },
                 &one,
             ),
             (
                 "notes/a.md",
                 "Open the uncc0 folder. The unlicensed copies are gone.",
-                kind(FileKind::Cleared(Kind::Notes)),
+                kind(FileKind::Cleared(ClearedKind::Notes)),
                 &one,
             ),
             ("raw/a.csv", "id\n1\n", data(true), &one),

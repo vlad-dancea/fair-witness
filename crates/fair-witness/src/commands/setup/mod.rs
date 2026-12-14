@@ -1,10 +1,12 @@
+mod damap;
+mod dmp;
+pub(super) mod model;
+
 use anyhow::Result;
 use fair_witness_core::project::{DIR_NAME, IGNORE_FILE, Project};
 
+use self::model::ModelArgs;
 use crate::prompts::TerminalPrompts;
-use crate::setup::damap;
-use crate::setup::dmp;
-use crate::setup::model::{self, ModelArgs};
 
 /// Sets up `project`, offering the DAMAP URL and login of the project around it, if any.
 pub(super) async fn run(

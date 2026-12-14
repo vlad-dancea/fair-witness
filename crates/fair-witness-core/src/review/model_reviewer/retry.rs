@@ -6,9 +6,10 @@ use genai::chat::{ChatOptions, ChatRequest, ChatResponse};
 use reqwest::StatusCode;
 use serde_json::json;
 
-use super::{ModelReviewer, millis, spoken};
+use super::ModelReviewer;
 use crate::review::provider::{Failure, classify, timed_out, why_failed};
 use crate::review::{Refused, Trace};
+use crate::{millis, spoken};
 
 /// How often a request goes again after a failure that may go away, such as 429 Too Many
 /// Requests. Reviews that share a model race for each request its limit frees, so one can lose

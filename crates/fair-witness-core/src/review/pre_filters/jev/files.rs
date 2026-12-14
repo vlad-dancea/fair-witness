@@ -15,14 +15,13 @@ use self::rules::{Chosen, FileFacts, FileKind, Plan};
 use super::fit::{Cut, Fitted, fit};
 use super::{Answer, Criteria, Decision, Jev, Options, Probability, Question, Usage, too_large};
 use crate::escape;
-use crate::review::file_types::Kind;
-use crate::review::step::StepDetails;
+use crate::review::pre_filters::StepDetails;
+use crate::review::pre_filters::file_types::{self, ClearedKind};
 use crate::review::tools::Tools;
-use crate::review::{
-    Input, Measures, Step, StepFuture, StepOutcome, StepRun, Verdict, file_types, formats, prompt,
-};
+use crate::review::{Input, Measures, Step, StepFuture, StepOutcome, StepRun, Verdict, prompt};
 use crate::watcher::{Change, Filter};
 
+mod formats;
 mod rules;
 
 pub use rules::{Fired, Rule, Via};
@@ -65,19 +64,19 @@ const KINDS: [(FileKind, &str, &str); 5] = [
          for a repository or a deposit, a licence, an agreement, a form, a letter or an e-mail.",
     ),
     (
-        FileKind::Cleared(Kind::Notes),
+        FileKind::Cleared(ClearedKind::Notes),
         "notes",
         "The file is prose that people of the project wrote for people: notes, a README, \
          documentation, a draft, a report or a bibliography. It holds no table of records.",
     ),
     (
-        FileKind::Cleared(Kind::Code),
+        FileKind::Cleared(ClearedKind::Code),
         "code",
         "The file is source code, a notebook or a script that reads, processes, analyses, plots or \
          simulates data. It is not the data the code reads or writes.",
     ),
     (
-        FileKind::Cleared(Kind::Figure),
+        FileKind::Cleared(ClearedKind::Figure),
         "figure",
         "The file is a plot, chart, map or diagram made to show results. A photo or image that is \
          itself data of the study is data.",
@@ -293,7 +292,7 @@ impl JevFilesDetails {
 pub struct FileReview {
     pub change: Change,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ext_kind: Option<Kind>,
+    pub ext_kind: Option<ClearedKind>,
     pub read: Read,
     /// The media types of the file, by its extension and whether it is binary.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -562,7 +561,7 @@ fn plan_state(plan: &Plan, names: &[String]) -> Value {
 
 /// What Jev is asked about a file: what kind it is, and when its extension does not settle that,
 /// what the plan says about the data it may hold.
-fn questions(ext_kind: Option<Kind>, names: &[String], text: bool) -> Questions {
+fn questions(ext_kind: Option<ClearedKind>, names: &[String], text: bool) -> Questions {
     let candidate = ext_kind.is_none();
     let about_file = |question: &str| format!("{FILE} {question}");
     let about_plan = |question: &str| format!("{PLAN} {FILE} {question}");
@@ -583,7 +582,7 @@ fn questions(ext_kind: Option<Kind>, names: &[String], text: bool) -> Questions 
             ),
         },
     );
-    if ext_kind == Some(Kind::Notes) {
+    if ext_kind == Some(ClearedKind::Notes) {
         questions.insert(
             Id::Terms,
             Question::Noul {
