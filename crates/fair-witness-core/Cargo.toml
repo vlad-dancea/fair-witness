@@ -34,7 +34,7 @@ rustix = { version = "1.1.5", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 # Asks Windows for the kind of drive, its file system and the sync client of a folder.
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_CloudFilters", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Storage_CloudFilters", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
 
 [dev-dependencies]
 # Lets the tests of the waits between attempts run in paused time.
