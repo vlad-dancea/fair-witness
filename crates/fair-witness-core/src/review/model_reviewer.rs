@@ -444,6 +444,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reads_null_updates_as_none() {
+        let root = tempfile::tempdir().unwrap();
+        let (endpoint, server) = fake_model(vec![tool_call(
+            "report_verdict",
+            json!({ "contradicts": true, "updates": null, "explanation": "Patient names." }),
+        )]);
+
+        let changes = [Change::Created("patients.csv".into())];
+        let (verdict, _) = traced(&reviewer(endpoint), root.path(), "{}", &changes).await;
+
+        server.join().unwrap();
+        assert_eq!(
+            verdict.unwrap(),
+            Verdict {
+                contradicts: true,
+                updates: Vec::new(),
+                explanation: "Patient names.".to_string(),
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn runs_tools_until_the_model_reports_a_verdict() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join("data")).unwrap();

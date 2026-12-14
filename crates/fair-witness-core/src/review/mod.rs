@@ -32,12 +32,13 @@ pub struct Verdict {
     pub explanation: String,
 }
 
-/// A verdict as a model or a log writes it, which may list updates without a contradiction.
+/// A verdict as a model or a log writes it, which may list updates without a contradiction or
+/// send `null` for none.
 #[derive(Deserialize)]
 struct VerdictFields {
     contradicts: bool,
     #[serde(default)]
-    updates: Vec<Update>,
+    updates: Option<Vec<Update>>,
     explanation: String,
 }
 
@@ -45,7 +46,7 @@ impl From<VerdictFields> for Verdict {
     fn from(fields: VerdictFields) -> Self {
         Self {
             updates: if fields.contradicts {
-                fields.updates
+                fields.updates.unwrap_or_default()
             } else {
                 Vec::new()
             },
