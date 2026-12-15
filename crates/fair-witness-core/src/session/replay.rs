@@ -10,6 +10,7 @@ use super::failed_sets::PendingSet;
 use super::review_loop::{ReviewLoop, ReviewOptions};
 pub use crate::history::Range;
 use crate::history::{CommitChanges, History};
+use crate::watcher::HiddenPaths;
 
 /// Reviews a git history one commit at a time, as `fair-witness replay` does.
 pub struct Replay {
@@ -20,10 +21,10 @@ pub struct Replay {
 impl Replay {
     /// Blocks while git clones `source`, a path or URL that `git clone` takes, and lists the
     /// commits in `range`. The replay reports the change sets without reviewing them until
-    /// `reviewing` says how.
-    pub fn open(source: &str, range: &Range) -> Result<Self> {
+    /// `reviewing` says how, and leaves out the paths in `hidden` everywhere.
+    pub fn open(source: &str, range: &Range, hidden: HiddenPaths) -> Result<Self> {
         Ok(Self {
-            history: History::open(source, range)?,
+            history: History::open(source, range, hidden)?,
             reviews: None,
         })
     }
@@ -97,7 +98,11 @@ async fn replay(history: &Arc<History>, events: &Events, mut review_loop: Option
         if events.sender.is_closed() {
             return;
         }
-        let CommitChanges { commit, changes } = match look_at(history.clone(), at).await {
+        let CommitChanges {
+            commit,
+            changes,
+            hidden,
+        } = match look_at(history.clone(), at).await {
             Ok(commit_changes) => commit_changes,
             Err(error) => {
                 events.send(Event::WatchStopped {
@@ -108,6 +113,12 @@ async fn replay(history: &Arc<History>, events: &Events, mut review_loop: Option
         };
         // The watcher ends no set when nothing it reports happened, and set numbers have no gaps.
         if changes.is_empty() {
+            if !hidden.is_empty() {
+                events.send(Event::Hidden {
+                    commit,
+                    paths: hidden,
+                });
+            }
             continue;
         }
         set += 1;

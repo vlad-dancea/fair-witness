@@ -6,7 +6,7 @@ use super::*;
 use crate::review::{Input, MODEL_STEP, ReviewFuture, Reviewer, Trace};
 use crate::session::fixtures::{Scripted, describe, down, fine, refused};
 use crate::testing::{GitRepo, empty_dmp};
-use crate::watcher::Change;
+use crate::watcher::{Change, HiddenPaths};
 
 /// A reviewer that notes what the folder holds when it is asked, and otherwise answers as
 /// `Scripted` does.
@@ -65,7 +65,12 @@ fn history() -> (GitRepo, Vec<String>) {
 }
 
 fn open(repo: &GitRepo) -> Replay {
-    Replay::open(repo.path().to_str().unwrap(), &Range::default()).unwrap()
+    Replay::open(
+        repo.path().to_str().unwrap(),
+        &Range::default(),
+        HiddenPaths::none(),
+    )
+    .unwrap()
 }
 
 /// What a replay reports, without the steps of the reviews, until it ends.
@@ -268,4 +273,46 @@ async fn stops_in_the_middle_of_a_review_and_removes_its_folder_when_nothing_rea
     stopped.await.unwrap();
 
     assert!(!root.exists());
+}
+
+#[tokio::test]
+async fn reports_a_commit_that_changed_only_hidden_paths_and_reviews_none_of_them() {
+    let repo = GitRepo::new();
+    repo.write("data/a.csv", "one\n");
+    repo.write("dmp.md", "The plan\n");
+    let first = repo.commit("Start with a plan");
+    repo.write("dmp.md", "The final plan\n");
+    repo.write(".venv/x.py", "x = 1\n");
+    let second = repo.commit("Update the plan");
+    repo.commit("Change nothing");
+    repo.write("data/a.csv", "two\n");
+    let third = repo.commit("Change the data");
+    let hidden = HiddenPaths::new(vec!["dmp.md".to_string()]).unwrap();
+    let replay = Replay::open(repo.path().to_str().unwrap(), &Range::default(), hidden)
+        .unwrap()
+        .reviewing(
+            ReviewOptions::new(empty_dmp(), Scripted::new([fine(), fine()]))
+                .retry_waits(Vec::new()),
+        );
+
+    let events = reported(replay).await;
+
+    let changed = |path: &str| Change::Changed(path.into());
+    let expected: Vec<Event> = [
+        vec![changes(
+            1,
+            vec![Change::Created("data/a.csv".into())],
+            &first,
+        )],
+        verdicts(1).into(),
+        // The ignored venv does not make it a set, and the set numbers have no gap.
+        vec![Event::Hidden {
+            commit: second,
+            paths: vec!["dmp.md".into()],
+        }],
+        vec![changes(2, vec![changed("data/a.csv")], &third)],
+        verdicts(2).into(),
+    ]
+    .concat();
+    assert_eq!(events, expected);
 }

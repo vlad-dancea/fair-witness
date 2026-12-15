@@ -179,7 +179,9 @@ impl ChangesPane {
                 self.note(format!("stopped writing the log in .fair-witness/log/: {error}").red());
             }
             Event::StateProblem { error } => self.note(error.yellow()),
-            Event::Trace { .. }
+            // Only a replay hides paths, and it has no screen.
+            Event::Hidden { .. }
+            | Event::Trace { .. }
             | Event::Step { .. }
             | Event::DmpStatus { .. }
             | Event::WatchStopped { .. } => {}
