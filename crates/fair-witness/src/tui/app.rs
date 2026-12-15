@@ -483,7 +483,9 @@ mod tests {
             status,
         );
         let reviewing = Reviewing { dmp, settings };
-        Screen::new(root, Some(reviewing), Vec::new(), true)
+        // As `run` says it with the default pre-filters.
+        let status = vec!["Jev clears harmless change sets first (jev-files).".to_string()];
+        Screen::new(root, Some(reviewing), status, true)
     }
 
     /// Three change sets: one in line with the DMP, one that contradicts it after the model
@@ -733,7 +735,7 @@ mod tests {
             cell.modifier.contains(Modifier::DIM)
         };
         // The top left corners of the changes pane and the debug pane.
-        let (changes, debug) = ((0, 5), (60, 5));
+        let (changes, debug) = ((0, 6), (60, 6));
 
         screen.handle_key(KeyCode::Char('d').into());
         screen.handle_key(KeyCode::Up.into());

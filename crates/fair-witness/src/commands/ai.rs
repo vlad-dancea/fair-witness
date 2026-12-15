@@ -1,6 +1,8 @@
 //! The model that `run` and `replay` check changes with: its flags, the API and key they name and
 //! the check that the API takes the model.
 
+use std::fmt;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -67,64 +69,164 @@ pub(super) struct AiArgs {
     pub(super) retry_wait_ms: Option<u64>,
     #[arg(
         long,
+        env = "FAIR_WITNESS_PRE_FILTERS",
+        value_name = "STEPS",
+        default_value = "jev-files",
+        help = "The pre-filters that may clear a change set before the model sees it, separated by \
+                commas in the order they run: file-types, jev-set or jev-files. A set they leave \
+                undecided, or that a pre-filter fails on, goes to the model. `none` sends every \
+                change set to the model"
+    )]
+    pub(super) pre_filters: DecidingSteps,
+    #[arg(
+        long,
         hide = true,
         value_enum,
         value_name = "STEP",
         help = "Run this pre-filter in shadow mode, which logs what it would \
                 decide and changes no review, for a study; repeat for more"
     )]
-    pub(super) shadow: Vec<Shadowed>,
+    pub(super) shadow: Vec<StepName>,
     #[arg(
         long,
-        hide = true,
         env = "FAIR_WITNESS_JEV_URL",
         value_name = "URL",
-        help = "Base URL of OpenRouter's System One API, or of a proxy in front of it, for \
-                --shadow jev-set and --shadow jev-files"
+        default_value = "https://openrouter.ai/api/v1",
+        help = "Base URL of OpenRouter's System One API, which answers for Jev in jev-set and \
+                jev-files, or of a proxy in front of it"
     )]
-    pub(super) jev_url: Option<String>,
+    pub(super) jev_url: String,
     #[arg(
         long,
-        hide = true,
         env = "FAIR_WITNESS_JEV_API_KEY",
         hide_env_values = true,
-        help = "API key for the API at --jev-url, if it needs one"
+        help = "OpenRouter API key for Jev at --jev-url, which fair-witness never saves. Jev on \
+                this machine, such as a proxy that adds the key, needs none"
     )]
     pub(super) jev_api_key: Option<String>,
 }
 
-/// A pre-filter that `--shadow` runs, by the name its `Step` gives the log.
-#[derive(Clone, Copy, PartialEq, Debug, clap::ValueEnum)]
-pub(super) enum Shadowed {
+/// A pre-filter, by the name its `Step` gives the log.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
+pub(super) enum StepName {
     FileTypes,
     JevSet,
     JevFiles,
 }
 
+impl StepName {
+    fn asks_jev(self) -> bool {
+        match self {
+            StepName::FileTypes => false,
+            StepName::JevSet | StepName::JevFiles => true,
+        }
+    }
+}
+
+impl fmt::Display for StepName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use clap::ValueEnum;
+
+        let value = self.to_possible_value().expect("no step name is skipped");
+        f.write_str(value.get_name())
+    }
+}
+
+/// The deciding pre-filters that `--pre-filters` names, in the order they run, each once.
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct DecidingSteps(Vec<StepName>);
+
+impl FromStr for DecidingSteps {
+    type Err = String;
+
+    fn from_str(input: &str) -> Result<Self, String> {
+        use clap::ValueEnum;
+
+        if input.trim() == "none" {
+            return Ok(Self(Vec::new()));
+        }
+        let mut steps = Vec::new();
+        for name in input.split(',').map(str::trim) {
+            if name == "none" {
+                return Err("`none` turns every pre-filter off, so it goes alone".to_string());
+            }
+            let step = StepName::from_str(name, false).map_err(|_| {
+                let names: Vec<String> = StepName::value_variants()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect();
+                format!(
+                    "{name:?} is no pre-filter; name {}, or `none`",
+                    names.join(", ")
+                )
+            })?;
+            if steps.contains(&step) {
+                return Err(format!("{step} is named twice"));
+            }
+            steps.push(step);
+        }
+        Ok(Self(steps))
+    }
+}
+
 impl AiArgs {
-    /// The pre-filters that `--shadow` asks for, each in shadow mode.
-    pub(super) fn pre_filters(&self) -> Result<Vec<PreFilter>> {
-        self.shadow
+    /// The pre-filters to review with: the deciding ones in the order `--pre-filters` names
+    /// them, then the ones `--shadow` asks for. Jev on another machine needs an API key.
+    pub(super) fn review_steps(&self) -> Result<Vec<PreFilter>> {
+        let deciding = &self.pre_filters.0;
+        if let Some(both) = self.shadow.iter().find(|step| deciding.contains(step)) {
+            bail!(
+                "{both} decides already, so it cannot run in shadow mode too; leave out \
+                 --shadow {both} or take {both} out of --pre-filters"
+            );
+        }
+        let mut steps = Vec::new();
+        for (name, deciding) in deciding
             .iter()
-            .map(|shadowed| {
-                let step: Arc<dyn Step> = match shadowed {
-                    Shadowed::FileTypes => Arc::new(FileTypes),
-                    Shadowed::JevSet => Arc::new(JevSet::new(self.jev()?)),
-                    Shadowed::JevFiles => Arc::new(JevFiles::new(self.jev()?)),
-                };
-                Ok(PreFilter::Shadow(step))
-            })
-            .collect()
+            .map(|name| (name, true))
+            .chain(self.shadow.iter().map(|name| (name, false)))
+        {
+            let step: Arc<dyn Step> = match name {
+                StepName::FileTypes => Arc::new(FileTypes),
+                StepName::JevSet => Arc::new(JevSet::new(self.jev()?)),
+                StepName::JevFiles => Arc::new(JevFiles::new(self.jev()?)),
+            };
+            steps.push(match deciding {
+                true => PreFilter::Deciding(step),
+                false => PreFilter::Shadow(step),
+            });
+        }
+        Ok(steps)
+    }
+
+    /// The header line that says which pre-filters may clear a change set before the model, if
+    /// any may.
+    pub(super) fn pre_filters_line(&self) -> Option<String> {
+        let deciding = &self.pre_filters.0;
+        if deciding.is_empty() {
+            return None;
+        }
+        let names: Vec<String> = deciding.iter().map(ToString::to_string).collect();
+        let names = names.join(", ");
+        Some(match deciding.iter().any(|step| step.asks_jev()) {
+            true => format!("Jev clears harmless change sets first ({names})."),
+            false => format!("Pre-filters clear harmless change sets first ({names})."),
+        })
     }
 
     fn jev(&self) -> Result<Jev> {
-        let Some(url) = &self.jev_url else {
+        let url = WebUrl::parse(&self.jev_url)?;
+        if self.jev_api_key.is_none() && !url.on_this_machine() {
+            let instead = match self.pre_filters.0.iter().any(|step| step.asks_jev()) {
+                true => "or pass --pre-filters=none to send every change set to the model",
+                false => "or leave out --shadow jev-set and --shadow jev-files",
+            };
             bail!(
-                "--shadow jev-set and --shadow jev-files need --jev-url, the base URL of \
-                 OpenRouter's System One API, such as https://openrouter.ai/api/v1"
+                "Jev at {url} needs an API key. Set FAIR_WITNESS_JEV_API_KEY or pass \
+                 --jev-api-key, {instead}"
             );
-        };
-        Jev::new(WebUrl::parse(url)?, self.jev_api_key.clone())
+        }
+        Jev::new(url, self.jev_api_key.clone())
     }
 
     /// The waits between attempts at a failed set that `--retry-wait-ms` asks for, if it does.
@@ -265,48 +367,178 @@ mod tests {
 
     use super::*;
 
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        ai: AiArgs,
+    }
+
+    /// The flags as `run` and `replay` read them from `arguments`.
+    fn parsed(arguments: &[&str]) -> Result<AiArgs, clap::Error> {
+        use clap::Parser;
+
+        Cli::try_parse_from(["fair-witness"].iter().chain(arguments)).map(|cli| cli.ai)
+    }
+
     fn args(model: Option<&str>, effort: Option<&str>) -> AiArgs {
         AiArgs {
-            ai_url: None,
-            api_key: None,
             model: model.map(str::to_string),
             effort: effort.map(|name| name.parse().unwrap()),
-            skip_model_check: false,
-            retry_wait_ms: None,
-            shadow: Vec::new(),
-            jev_url: None,
-            jev_api_key: None,
+            ..parsed(&[]).unwrap()
         }
     }
 
+    /// The pre-filters that `arguments` ask for, each by its name in the log, with `shadow` for
+    /// the ones in shadow mode.
+    fn steps(arguments: &[&str]) -> Result<Vec<String>, String> {
+        let args = parsed(arguments).map_err(|e| e.kind().to_string())?;
+        let steps = args.review_steps().map_err(|e| e.to_string())?;
+        Ok(steps
+            .iter()
+            .map(|step| match step.is_shadow() {
+                true => format!("{} shadow", step.step().name()),
+                false => step.step().name().to_string(),
+            })
+            .collect())
+    }
+
+    const ON_THIS_MACHINE: &str = "--jev-url=http://127.0.0.1:8412/api/v1";
+
     #[test]
-    fn names_each_shadowed_pre_filter_as_its_step_does() {
+    fn decides_with_jev_files_unless_told_otherwise() {
+        let args = parsed(&[]).unwrap();
+
+        assert_eq!(args.pre_filters, DecidingSteps(vec![StepName::JevFiles]));
+        assert_eq!(args.jev_url, "https://openrouter.ai/api/v1");
+    }
+
+    #[test]
+    fn runs_the_deciding_pre_filters_in_the_order_named_then_the_shadow_ones() {
+        assert_eq!(
+            [
+                steps(&[ON_THIS_MACHINE]),
+                steps(&["--pre-filters=none"]),
+                steps(&[ON_THIS_MACHINE, "--pre-filters", "jev-files, file-types"]),
+                steps(&[
+                    ON_THIS_MACHINE,
+                    "--pre-filters=file-types",
+                    "--shadow=jev-files",
+                    "--shadow=jev-set",
+                ]),
+            ],
+            [
+                Ok(vec!["jev-files".to_string()]),
+                Ok(vec![]),
+                Ok(vec!["jev-files".to_string(), "file-types".to_string()]),
+                Ok(vec![
+                    "file-types".to_string(),
+                    "jev-files shadow".to_string(),
+                    "jev-set shadow".to_string(),
+                ]),
+            ]
+        );
+    }
+
+    #[test]
+    fn names_each_pre_filter_as_its_step_does() {
         use clap::ValueEnum;
 
-        for shadowed in Shadowed::value_variants() {
-            let name = shadowed.to_possible_value().unwrap().get_name().to_string();
-            let args = AiArgs {
-                shadow: vec![*shadowed],
-                jev_url: Some("http://127.0.0.1:8412/api/v1".to_string()),
-                ..args(None, None)
-            };
-            let pre_filters = args.pre_filters().unwrap();
-            assert_eq!(pre_filters[0].step().name(), name);
-            assert!(pre_filters[0].is_shadow());
+        for name in StepName::value_variants() {
+            let pre_filters = format!("--pre-filters={name}");
+            assert_eq!(
+                steps(&[ON_THIS_MACHINE, &pre_filters]),
+                Ok(vec![name.to_string()])
+            );
         }
     }
 
     #[test]
-    fn asks_for_jev_s_address_with_the_jev_step() {
-        let args = AiArgs {
-            shadow: vec![Shadowed::FileTypes, Shadowed::JevFiles],
-            ..args(None, None)
+    fn refuses_none_with_a_step_a_step_named_twice_and_a_name_it_does_not_know() {
+        let refusal = |list: &str| {
+            parsed(&["--pre-filters", list])
+                .err()
+                .unwrap()
+                .to_string()
+                .lines()
+                .next()
+                .unwrap()
+                .to_string()
         };
 
         assert_eq!(
-            args.pre_filters().err().unwrap().to_string(),
-            "--shadow jev-set and --shadow jev-files need --jev-url, the base URL of \
-             OpenRouter's System One API, such as https://openrouter.ai/api/v1"
+            [
+                refusal("none,jev-set"),
+                refusal("jev-files,jev-set,jev-files"),
+                refusal("jev-file"),
+            ],
+            [
+                "error: invalid value 'none,jev-set' for '--pre-filters <STEPS>': `none` turns \
+                 every pre-filter off, so it goes alone",
+                "error: invalid value 'jev-files,jev-set,jev-files' for '--pre-filters <STEPS>': \
+                 jev-files is named twice",
+                "error: invalid value 'jev-file' for '--pre-filters <STEPS>': \"jev-file\" is no \
+                 pre-filter; name file-types, jev-set, jev-files, or `none`",
+            ]
+        );
+    }
+
+    #[test]
+    fn refuses_a_pre_filter_that_decides_and_runs_in_shadow_mode() {
+        assert_eq!(
+            steps(&[ON_THIS_MACHINE, "--shadow=file-types", "--shadow=jev-files"]),
+            Err(
+                "jev-files decides already, so it cannot run in shadow mode too; leave out \
+                 --shadow jev-files or take jev-files out of --pre-filters"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn needs_a_key_only_for_jev_on_another_machine() {
+        assert_eq!(
+            [
+                steps(&[]),
+                steps(&["--pre-filters=none", "--shadow=jev-set"]),
+                steps(&[ON_THIS_MACHINE]),
+                steps(&["--jev-api-key=sk-or-test"]),
+                steps(&["--pre-filters=file-types"]),
+                steps(&["--pre-filters=none"]),
+            ],
+            [
+                Err("Jev at https://openrouter.ai/api/v1 needs an API key. Set \
+                     FAIR_WITNESS_JEV_API_KEY or pass --jev-api-key, or pass --pre-filters=none \
+                     to send every change set to the model"
+                    .to_string()),
+                Err("Jev at https://openrouter.ai/api/v1 needs an API key. Set \
+                     FAIR_WITNESS_JEV_API_KEY or pass --jev-api-key, or leave out --shadow \
+                     jev-set and --shadow jev-files"
+                    .to_string()),
+                Ok(vec!["jev-files".to_string()]),
+                Ok(vec!["jev-files".to_string()]),
+                Ok(vec!["file-types".to_string()]),
+                Ok(vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn tells_the_header_which_pre_filters_clear_sets_first() {
+        let line = |arguments: &[&str]| parsed(arguments).unwrap().pre_filters_line();
+
+        assert_eq!(
+            [
+                line(&[]),
+                line(&["--pre-filters=file-types,jev-set"]),
+                line(&["--pre-filters=file-types"]),
+                line(&["--pre-filters=none", "--shadow=jev-files"]),
+            ],
+            [
+                Some("Jev clears harmless change sets first (jev-files).".to_string()),
+                Some("Jev clears harmless change sets first (file-types, jev-set).".to_string()),
+                Some("Pre-filters clear harmless change sets first (file-types).".to_string()),
+                None,
+            ]
         );
     }
 

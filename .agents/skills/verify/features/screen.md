@@ -6,7 +6,7 @@ pane with what the model saw and answered.
 
 ## Sub-features
 
-- `screen-header`: the folder, the DMP and the model in the header.
+- `screen-header`: the folder, the DMP, the deciding pre-filters and the model in the header.
 - `screen-verdict`: a change set and its verdict, `contradicts the DMP (<field> → <value>): <explanation>`.
 - `screen-debug`: `d` shows `Debug: what the AI sees and does`, `Tab` switches panes, `c` expands.
 - `screen-model`: `m` lists the API's models and chooses one.
@@ -22,7 +22,7 @@ Preconditions: the run's project is set up, as in [setup.md](setup.md), and `doc
 Wien's DAMAP is reachable.
 
 - **Start.** `URL=$($D fake "$RUN" check '{"contradicts":true,"updates":[{"field":"dataset[0].personal_data","value":"yes"}],"explanation":"Patient names, but the DMP says no personal data."}')`,
-  then `$D tui "$RUN" screen fair-witness run --ai-url "$URL" --model fake`. After 6 seconds
+  then `$D tui "$RUN" screen fair-witness run --ai-url "$URL" --model fake --pre-filters=none`. After 6 seconds
   `$D look "$RUN" screen started` shows `Watching <project>`, `Comparing changes with project
   #<id> - <title>.`, `Using fake from <URL>.` and `No changes yet.`
 - **Change.** `printf 'name\nAnna Gruber\n' > "$RUN/project/patients.csv"`. After 8 seconds
@@ -35,6 +35,9 @@ Wien's DAMAP is reachable.
 
 ## Gotchas
 
+- Without `--pre-filters=none`, `jev-files` asks Jev at OpenRouter first, so the window ends at
+  once with `[exited 2]` unless `FAIR_WITNESS_JEV_API_KEY` is set or `--jev-url` names a server on
+  this machine. The header then also says `Jev clears harmless change sets first (jev-files).`
 - With a new `--ai-url`, the model saved for the old URL does not apply. Without `--model fake`
   the window ends at once with `[exited 2]` and an empty screen. To read such an error, start
   `sh -c 'fair-witness run ... 2>"$RUN/evidence/err.txt"'` in `tui`.

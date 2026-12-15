@@ -58,6 +58,11 @@ impl WebUrl {
     pub fn for_secrets(&self) -> Result<SecretUrl, InTheClear> {
         SecretUrl::check(self.clone())
     }
+
+    /// Whether the address names this machine, such as `http://localhost:8412`.
+    pub fn on_this_machine(&self) -> bool {
+        Url::parse(&self.0).is_ok_and(|url| on_this_machine(&url))
+    }
 }
 
 impl AsRef<str> for WebUrl {

@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use fair_witness_core::damap::Login;
 use fair_witness_core::dmp::{DamapDmp, Dmp, DmpSource, FileDmp};
 use fair_witness_core::project::{Config, NOT_SET_UP, Project};
+use fair_witness_core::review::PreFilter;
 use fair_witness_core::session::{Record, ReviewOptions, Session};
 use fair_witness_core::shown;
 use fair_witness_core::state::StateKeeper;
@@ -85,6 +86,7 @@ enum Source {
 struct Checking {
     reviewing: Reviewing,
     dmp_source: Arc<dyn DmpSource>,
+    pre_filters: Vec<PreFilter>,
     /// Why the API could not say whether it takes the model, if it could not.
     unchecked: Vec<String>,
 }
@@ -133,7 +135,6 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     }
     let saved = config.as_ref().and_then(|config| config.ai.as_ref());
     let ai = ai(saved, || Ok(project.credentials()?.ai), &args.ai)?;
-    let pre_filters = args.ai.pre_filters()?;
 
     // A folder that never ran `setup` gets neither a log nor a saved state, since `run` writes
     // nothing into it.
@@ -149,7 +150,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
         ),
         _ => None,
     };
-    let status = status(ai.as_ref(), checking.as_ref());
+    let status = status(ai.as_ref(), checking.as_ref(), &args.ai);
 
     let mut session =
         Session::new(project.clone()).debounce(Duration::from_millis(args.debounce_ms));
@@ -161,7 +162,7 @@ async fn start(here: &Path, args: Args) -> Result<Start> {
     if let Some(checking) = &checking {
         let reviewer = &checking.reviewing.settings.reviewer;
         let mut options = ReviewOptions::new(checking.reviewing.dmp.clone(), reviewer.clone())
-            .pre_filters(pre_filters)
+            .pre_filters(checking.pre_filters.clone())
             .dmp_source(checking.dmp_source.clone());
         if let Some(waits) = args.ai.retry_waits() {
             options = options.retry_waits(waits);
@@ -212,7 +213,8 @@ fn dmp_source(args: &Args, config: Option<&Config>) -> Option<Source> {
     })
 }
 
-/// Checks that the API takes the model and gets the DMP, which a run that checks changes needs.
+/// Sets up the pre-filters, checks that the API takes the model and gets the DMP, which a run
+/// that checks changes needs.
 async fn checking(
     here: &Path,
     project: &Project,
@@ -220,7 +222,8 @@ async fn checking(
     ai: &Ai,
     args: &Args,
 ) -> Result<Checking> {
-    // Before the DMP, so that a refusal comes before any DAMAP login.
+    // Before the DMP, so that a missing Jev key or a refusal comes before any DAMAP login.
+    let pre_filters = args.ai.review_steps()?;
     let (reviewer, unchecked) = model_reviewer(ai, args.ai.skip_model_check).await?;
     let (dmp, dmp_source): (Dmp, Arc<dyn DmpSource>) = match source {
         Source::File(file) => {
@@ -244,17 +247,20 @@ async fn checking(
     Ok(Checking {
         reviewing: Reviewing { dmp, settings },
         dmp_source,
+        pre_filters,
         unchecked,
     })
 }
 
 /// The lines the header says besides the DMP's status: why the saved API key is not sent, why the
-/// model could not be checked, or why changes are not checked.
-fn status(ai: Option<&Ai>, checking: Option<&Checking>) -> Vec<String> {
+/// model could not be checked and which pre-filters may clear a set first, or why changes are
+/// not checked.
+fn status(ai: Option<&Ai>, checking: Option<&Checking>, args: &AiArgs) -> Vec<String> {
     let key_not_sent = ai.into_iter().filter_map(|ai| ai.key_not_sent.clone());
     match (ai, checking) {
         (_, Some(checking)) => key_not_sent
             .chain(checking.unchecked.iter().cloned())
+            .chain(args.pre_filters_line())
             .collect(),
         (Some(_), None) => key_not_sent
             .chain([
