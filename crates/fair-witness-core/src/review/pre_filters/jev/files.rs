@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -17,7 +18,7 @@ use super::{Answer, Criteria, Decision, Jev, Options, Probability, Question, Usa
 use crate::escape;
 use crate::review::pre_filters::StepDetails;
 use crate::review::pre_filters::file_types::{self, ClearedKind};
-use crate::review::tools::Tools;
+use crate::review::tools::{Contents, Tools};
 use crate::review::{Input, Measures, Step, StepFuture, StepOutcome, StepRun, Verdict, prompt};
 use crate::watcher::{Change, Filter};
 
@@ -375,6 +376,11 @@ pub enum Unasked {
     TooManyDatasets,
     /// No answer came before the step's deadline, or reading the changes ran past it.
     Deadline,
+    /// The file holds only whitespace, such as a `.gitkeep` that keeps a folder in git.
+    Blank,
+    /// The file is a `.gitignore` created or changed in place, which lists paths for git to
+    /// leave out and holds no data.
+    GitIgnore,
 }
 
 impl Step for JevFiles {
@@ -468,6 +474,11 @@ fn prepare(root: &Path, filter: Filter, dmp: &str, changes: &[Change]) -> Result
             size: Some(contents.size),
             ..review(read, Vec::new())
         };
+        if let Some(unasked) = holds_nothing(change, &contents) {
+            file.unasked = Some(unasked);
+            files.push(file);
+            continue;
+        }
         let candidate = ext_kind.is_none();
         if candidate && names.len() > MAX_OPTIONS {
             file.unasked = Some(Unasked::TooManyDatasets);
@@ -516,6 +527,19 @@ fn prepare(root: &Path, filter: Filter, dmp: &str, changes: &[Change]) -> Result
         files.push(file);
     }
     Ok(Prepared { plan, files, asks })
+}
+
+/// Why `change` needs no question, when its file holds nothing that a plan covers. A rename
+/// keeps the content of the old name, so a `.gitignore` clears only when created or changed.
+fn holds_nothing(change: &Change, contents: &Contents) -> Option<Unasked> {
+    if contents.binary {
+        return None;
+    }
+    if contents.text.trim().is_empty() {
+        return Some(Unasked::Blank);
+    }
+    let git_ignore = change.path().file_name() == Some(OsStr::new(".gitignore"));
+    (git_ignore && !matches!(change, Change::Renamed { .. })).then_some(Unasked::GitIgnore)
 }
 
 /// The option names of the plan's datasets, in its order, such as `dataset 2: Interviews`.
@@ -727,7 +751,7 @@ fn conclude(details: &mut JevFilesDetails) -> StepOutcome {
 
 /// Jev's answer with the lowest probability, and which question about which file it answers, or
 /// `None` when Jev answered nothing. When no threshold clears the set, why not instead: the first
-/// rule that fired, file not asked or refusal.
+/// rule that fired, file that Jev could not be asked about, or refusal.
 fn weakest(details: &JevFilesDetails) -> Result<Option<(Probability, String)>, String> {
     let path = |file: &FileReview| escape::path(file.change.path());
     for file in &details.files {
@@ -746,7 +770,7 @@ fn weakest(details: &JevFilesDetails) -> Result<Option<(Probability, String)>, S
                 format!("the plan has more than the {MAX_OPTIONS} datasets a choice can offer")
             }
             Some(Unasked::Deadline) => "no answer came in time".to_string(),
-            None => continue,
+            Some(Unasked::Blank | Unasked::GitIgnore) | None => continue,
         };
         return Err(format!("Jev was not asked about {}: {why}", path(file)));
     }
