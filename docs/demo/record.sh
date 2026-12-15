@@ -42,7 +42,10 @@ demo=$(mktemp -d)
 trap 'rm -r "$demo"' EXIT
 cp -r "$here/files" "$demo/urban-heat"
 # Settings exported for other work would override the ones the recording sets up.
-unset FAIR_WITNESS_AI_URL FAIR_WITNESS_MODEL FAIR_WITNESS_EFFORT FAIR_WITNESS_DEBOUNCE_MS
+unset FAIR_WITNESS_AI_URL FAIR_WITNESS_MODEL FAIR_WITNESS_EFFORT FAIR_WITNESS_DEBOUNCE_MS \
+  FAIR_WITNESS_JEV_URL FAIR_WITNESS_JEV_API_KEY
+# The model on Aqueduct decides every change, so the recording needs no OpenRouter key for Jev.
+export FAIR_WITNESS_PRE_FILTERS=none
 export FW_DEMO_PROJECT="$demo/urban-heat" FW_DEMO_BIN="$root/target/release/fair-witness"
 cd "$root"
 mise exec vhs@0.12.1 ttyd@1.7.7 -- vhs docs/demo/demo.tape

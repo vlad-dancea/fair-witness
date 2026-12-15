@@ -75,6 +75,10 @@ impl Run {
             .env_remove("FAIR_WITNESS_API_KEY")
             .env_remove("FAIR_WITNESS_MODEL")
             .env_remove("FAIR_WITNESS_EFFORT")
+            // So that no test reaches Jev. A test of the pre-filters names the ones it wants.
+            .env("FAIR_WITNESS_PRE_FILTERS", "none")
+            .env_remove("FAIR_WITNESS_JEV_URL")
+            .env_remove("FAIR_WITNESS_JEV_API_KEY")
             .envs(env.iter().copied())
             .stdin(stdin)
             .stdout(Stdio::piped())

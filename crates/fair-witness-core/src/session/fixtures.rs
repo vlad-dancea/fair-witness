@@ -7,7 +7,8 @@ use tokio::time::Instant;
 
 use super::{Event, Record};
 use crate::review::{
-    Input, MODEL_STEP, Refused, ReviewFuture, Reviewer, StepResult, Trace, Verdict,
+    Input, MODEL_STEP, Refused, ReviewFuture, Reviewer, Step, StepFuture, StepOutcome, StepResult,
+    StepRun, Trace, Verdict,
 };
 use crate::watcher::Change;
 
@@ -190,4 +191,21 @@ pub(super) fn down() -> Result<Verdict> {
 
 pub(super) fn refused() -> Result<Verdict> {
     Err(anyhow::Error::new(Refused("the key expired".to_string())).context("the model failed"))
+}
+
+/// A pre-filter named `.0` that gives what `.1` makes.
+pub(super) struct Gives(
+    pub(super) &'static str,
+    pub(super) fn() -> Result<StepOutcome>,
+);
+
+impl Step for Gives {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+
+    fn run<'a>(&'a self, _: &'a Input<'a>) -> StepFuture<'a> {
+        let outcome = (self.1)();
+        Box::pin(async move { StepRun::from(outcome) })
+    }
 }

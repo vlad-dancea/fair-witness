@@ -6,6 +6,7 @@ This tutorial sets up a project folder, makes a change that contradicts its DMP 
 
 - **A DAMAP instance** of version 5.0.1 or later that you can log in to, with at least one DMP. The default is TU Wien's, [damap.it.tuwien.ac.at](https://damap.it.tuwien.ac.at). To run one on your own machine, see [Running DAMAP locally](configuration.md#running-damap-locally).
 - **An AI model behind an OpenAI-compatible API.** The default is TU Wien's [Aqueduct](https://aqueduct.ai.datalab.tuwien.ac.at) gateway (`https://aqueduct.ai.datalab.tuwien.ac.at/v1`). Create an API token in its web interface. Any other API works if it serves `/v1/models` and `/v1/chat/completions` with tool calling, such as a local [Ollama](https://ollama.com) (`http://localhost:11434/v1`) or OpenAI.
+- **An [OpenRouter](https://openrouter.ai) API key**, for TypeSafe's Jev. Jev clears harmless change sets before the model sees them, as [Pre-filters](how-reviews-work.md#pre-filters) describes. Without a key, turn Jev off with `--pre-filters=none`, and the model checks every change set.
 
 The [README](../README.md#install) shows how to install fair-witness.
 
@@ -57,9 +58,15 @@ Run `setup` again any time to switch DMP, model or DAMAP instance. [Running setu
 
 ### 1. Start watching
 
+Give `run` your OpenRouter key for Jev, which fair-witness never saves, and start it:
+
 ```sh
+read -rs FAIR_WITNESS_JEV_API_KEY   # paste the key, kept out of the history
+export FAIR_WITNESS_JEV_API_KEY
 fair-witness run
 ```
+
+Without an OpenRouter key, run `fair-witness run --pre-filters=none` instead. The model then checks every change set, and the header leaves out the line about Jev.
 
 `run` downloads the DMP and opens the screen:
 
@@ -67,6 +74,7 @@ fair-witness run
 ╭ fair-witness ─────────────────────────────────────────────────────╮
 │Watching /home/you/research/my-project                             │
 │Comparing changes with project #3 - Soil samples 2026.             │
+│Jev clears harmless change sets first (jev-files).                 │
 │Using your-model from https://aqueduct.ai.datalab.tuwien.ac.at/v1. │
 ╰───────────────────────────────────────────────────────────────────╯
 ╭ Changes ──────────────────────────────────────────────────────────╮
@@ -75,7 +83,7 @@ fair-witness run
  q quit  ↑↓ PgUp PgDn scroll  End latest  d debug  m model
 ```
 
-- The **header** shows the folder, the DMP and the model.
+- The **header** shows the folder, the DMP, the pre-filters that may clear a change set first and the model.
 - The **Changes** pane lists the changes in the folder and the model's verdict on each set.
 - The **bottom line** lists the keys you can press.
 

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::dmp::{Dmp, FileDmp};
-use fair_witness_core::review::ModelReviewer;
+use fair_witness_core::review::{ModelReviewer, PreFilter};
 use fair_witness_core::session::{Range, Replay, Replaying, ReviewOptions};
 use tokio::task::JoinError;
 
@@ -57,7 +57,6 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     // Listening before startup, which can wait on a large clone, lets a script stop it then. Only
     // signals stop a replay, since a script may run it with stdin closed.
     let stopped = signals::signalled().map_err(Failure::NotStarted)?;
-    let pre_filters = args.ai.pre_filters().map_err(Failure::NotStarted)?;
     tokio::pin!(stopped);
     let checking = tokio::select! {
         checking = checking(here, &args) => checking.map_err(Failure::NotStarted)?,
@@ -91,6 +90,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
             dmp,
             file,
             reviewer,
+            pre_filters,
             unchecked,
         }) => {
             let mut options = ReviewOptions::new(dmp.clone(), reviewer)
@@ -99,7 +99,8 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
             if let Some(waits) = args.ai.retry_waits() {
                 options = options.retry_waits(waits);
             }
-            (replay.reviewing(options), Some(dmp), unchecked)
+            let status = unchecked.into_iter().chain(args.ai.pre_filters_line());
+            (replay.reviewing(options), Some(dmp), status.collect())
         }
         None => (replay, None, vec!["Changes are not checked.".to_string()]),
     };
@@ -137,6 +138,7 @@ struct Checking {
     dmp: Dmp,
     file: FileDmp,
     reviewer: Arc<ModelReviewer>,
+    pre_filters: Vec<PreFilter>,
     /// Why the API could not say whether it takes the model, if it could not.
     unchecked: Vec<String>,
 }
@@ -162,11 +164,13 @@ async fn checking(here: &Path, args: &Args) -> Result<Option<Checking>> {
     };
     let file = FileDmp::new(here, dmp_file);
     let dmp = file.read()?;
+    let pre_filters = args.ai.review_steps()?;
     let (reviewer, unchecked) = model_reviewer(&ai, args.ai.skip_model_check).await?;
     Ok(Some(Checking {
         dmp,
         file,
         reviewer,
+        pre_filters,
         unchecked,
     }))
 }

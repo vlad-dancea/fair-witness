@@ -1,6 +1,6 @@
 # How reviews work
 
-fair-witness groups the changes in a project folder into change sets and has an AI model check each set against the project's DMP.
+fair-witness groups the changes in a project folder into change sets and has an AI model check each set against the project's DMP. Pre-filters may clear a harmless set before the model sees it.
 
 ## How changes become sets
 
@@ -9,6 +9,42 @@ Changes less than two seconds apart go into one set. In a folder that never stay
 When a set has more than 50 changes, the Changes pane and the model get one line per folder instead, such as `created: 412 paths under data/raw/`. The model can still ask for every changed path, 200 at a time.
 
 Changes you make while the model checks a set show up at once as new sets. The model checks them in turn, and each verdict appears under its own set. A file can be gone by the time the model gets to its set. The set still lists the file, and fair-witness tells the model that the file can no longer be read.
+
+## Pre-filters
+
+Before the model sees a change set, pre-filters may clear it. A pre-filter clears a set that it judges harmless, such as one that only adds analysis code, and gives the verdict `in line with the DMP` with its own explanation. The model then never sees the set, which saves its tokens and time. A pre-filter never finds a contradiction. When it does not clear a set, the set goes to the next pre-filter, and after the last one to the model.
+
+A review runs these in order:
+
+1. The [ignore rules](configuration.md#what-is-ignored) leave noise out before a set forms.
+2. The pre-filters that `--pre-filters` names, in its order. By default this is `jev-files` alone.
+3. The model, for every set that no pre-filter cleared.
+
+The pre-filters are these:
+
+- `jev-files` asks TypeSafe's Jev decision model about each changed file on its own and checks Jev's answers against the DMP with fixed rules. It clears a set when no rule fires and Jev gives each of its answers a probability of at least 0.9.
+- `jev-set` asks Jev whether the set as a whole contradicts the DMP, and clears the set when Jev gives no contradiction a probability of at least 0.9.
+- `file-types` clears a set whose changes only create or change analysis code, notes, figures or folders, judged by the file extension. It sends nothing over the network.
+
+The header names the pre-filters, such as `Jev clears harmless change sets first (jev-files).`
+
+When a pre-filter fails, the set goes on as if the pre-filter had not cleared it. A failure is an error from Jev, a Jev that cannot be reached, or no answer within 60 seconds. The model checks everything that a pre-filter checks, so a failed pre-filter costs time but no safety. The events log records the failure, as [Steps](scripting.md#steps) describes.
+
+To send every change set to the model, pass `--pre-filters=none` or set `FAIR_WITNESS_PRE_FILTERS=none`.
+
+### What Jev gets
+
+Jev reads parts of your files, so `jev-files` and `jev-set` send them out of your machine. `jev-files` sends one request per changed file. The request holds:
+
+- the file's path, how it changed and, for a renamed file, its old path
+- the start of the file as the model would read it: up to the first 16 KB of text, or for a binary file its size and first bytes. The request is cut to fit 32,000 bytes.
+- for a file that may be data, the DMP's title and description, and the title, type and description of each dataset
+
+The request leaves out the DMP's contact, contributors and costs. It also leaves out whether a dataset holds personal or sensitive data, how it is shared, and its formats and sizes, which the rules check on your machine. Jev never gets a file that the model may not read, such as one that the ignore rules leave out or anything in `.fair-witness/`.
+
+`jev-set` sends one request per set. It holds the DMP without its contact, contributors and costs, one line per change and the start of each changed file.
+
+Both send their requests to OpenRouter at `--jev-url`, over HTTPS unless the server is on this machine. Each request lets only TypeSafe's endpoint with zero data retention answer, whatever your OpenRouter account allows, and asks OpenRouter to refuse it should that endpoint start keeping data. OpenRouter needs an API key, as [Jev's API key](configuration.md#jevs-api-key) describes.
 
 ## What the model reads
 
@@ -83,6 +119,8 @@ The model checks this set like any other, and fair-witness tells the model that 
 ## When `run` starts
 
 If `run` finds no DMP or no model, it still watches and lists changes but does not check them. The header says so.
+
+When a pre-filter asks Jev on another machine, `run` stops at once without an API key for it, as [Jev's API key](configuration.md#jevs-api-key) describes. A `run` that checks nothing needs no key.
 
 Before it watches, `run` asks the API once whether it accepts the model and effort. The request is like the first of a review but stops after one token. If the API refuses, `run` stops with the API's message, which often names the efforts the model accepts. A wrong choice then fails once at the start instead of in every review.
 

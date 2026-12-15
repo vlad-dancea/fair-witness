@@ -31,6 +31,9 @@
 | `--api-key` | `FAIR_WITNESS_API_KEY` | API key for the API at `--ai-url`. Needs `--ai-url` |
 | `--model` | `FAIR_WITNESS_MODEL` | Model to use, instead of the one chosen in `setup` |
 | `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, instead of the effort chosen with `m`. Any other name goes to the API as given, such as `low` or `xhigh`. [The model panel](#the-model-panel) explains `default` and `none` |
+| `--pre-filters <steps>` | `FAIR_WITNESS_PRE_FILTERS` | The [pre-filters](how-reviews-work.md#pre-filters) that may clear a change set before the model sees it, separated by commas in the order they run: `file-types`, `jev-set` or `jev-files` (default `jev-files`). `none` sends every change set to the model |
+| `--jev-url <url>` | `FAIR_WITNESS_JEV_URL` | Base URL of OpenRouter's API, which answers for Jev, or of a proxy in front of it (default `https://openrouter.ai/api/v1`) |
+| `--jev-api-key <key>` | `FAIR_WITNESS_JEV_API_KEY` | OpenRouter API key for Jev at `--jev-url`. fair-witness never saves it. [Jev's API key](configuration.md#jevs-api-key) says when it is needed |
 | `--debounce-ms <ms>` | `FAIR_WITNESS_DEBOUNCE_MS` | How long the folder has to be quiet before its changes count as one set, in milliseconds (default 2000). A set ends at the latest 30 times this long after its first change |
 
 ## `replay` options
@@ -47,6 +50,9 @@
 | `--api-key` | `FAIR_WITNESS_API_KEY` | API key for the API at `--ai-url`. Needs `--ai-url` |
 | `--model` | `FAIR_WITNESS_MODEL` | Model to use. It needs `--ai-url` and `--dmp-file` |
 | `--effort` | `FAIR_WITNESS_EFFORT` | How much the model reasons, as for `run` |
+| `--pre-filters <steps>` | `FAIR_WITNESS_PRE_FILTERS` | The pre-filters before the model, as for `run` |
+| `--jev-url <url>` | `FAIR_WITNESS_JEV_URL` | Base URL of OpenRouter's API for Jev, as for `run` |
+| `--jev-api-key <key>` | `FAIR_WITNESS_JEV_API_KEY` | OpenRouter API key for Jev, as for `run` |
 
 With `--dmp-file`, `--ai-url` and `--model`, `replay` checks each set. With none of them, it prints the sets only. With some of them, it cannot start and says which flag is missing.
 

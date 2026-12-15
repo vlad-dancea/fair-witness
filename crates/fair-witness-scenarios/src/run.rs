@@ -287,7 +287,9 @@ fn witness_command(
         // `check` asked the API about each real model and effort before all their runs, and the
         // fake model answers only what the scenario expects.
         .arg("--skip-model-check")
-        // Shadow mode changes no review, so every run also says what the pre-filters would do.
+        // The verdicts the scenarios expect are the model's. Shadow mode changes no review, so
+        // every run also says what the pre-filters would do.
+        .arg("--pre-filters=none")
         .arg("--shadow=file-types");
     if let Some(url) = &settings.jev_url {
         command
@@ -794,6 +796,7 @@ mod tests {
                 "large",
                 "--effort=high",
                 "--skip-model-check",
+                "--pre-filters=none",
                 "--shadow=file-types",
                 "--shadow=jev-set",
                 "--shadow=jev-files",

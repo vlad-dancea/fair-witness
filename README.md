@@ -37,10 +37,10 @@ $path = [Environment]::GetEnvironmentVariable('Path', 'User')
 
 ## Quick start
 
-You need a login for a DAMAP that holds a DMP for your project, and an AI model behind an OpenAI-compatible API. The defaults are TU Wien's DAMAP and TU Wien's Aqueduct model gateway. [What you need](docs/getting-started.md#what-you-need) gives their addresses and lists the alternatives.
+You need a login for a DAMAP that holds a DMP for your project, and an AI model behind an OpenAI-compatible API. The defaults are TU Wien's DAMAP and TU Wien's Aqueduct model gateway. By default, TypeSafe's Jev clears harmless changes before the model sees them, which needs an OpenRouter API key. [What you need](docs/getting-started.md#what-you-need) gives their addresses and lists the alternatives.
 
 1. In the folder you want to watch, run `fair-witness setup`. It logs you in to DAMAP and asks which DMP describes the folder and which model to use.
-2. Run `fair-witness run` and leave it open while you work.
+2. Export your OpenRouter key as `FAIR_WITNESS_JEV_API_KEY`, then run `fair-witness run` and leave it open while you work. Without a key, run `fair-witness run --pre-filters=none`, and the model checks every change.
 3. Change files in the folder as you usually do. A few seconds later the changes show up, followed by the model's verdict. A contradiction names the DMP field it clashes with and also shows a desktop notification.
 
 ## Documentation
