@@ -34,6 +34,22 @@ An API key goes over plain `http://` only to this machine, by the same rule. Any
 
 For an API on another machine, use `https://`. Or reach the API at `http://localhost` through an SSH tunnel, such as `ssh -L 11434:localhost:11434 lab-machine` for Ollama on a lab machine. For a plain `http://` address on another machine, `setup` neither asks for a key nor sends the saved one. An API that needs no key still works there. `setup` refuses a key given with `--api-key` for such an address.
 
+## Jev's API key
+
+The default pre-filter `jev-files` asks TypeSafe's Jev through OpenRouter, as [Pre-filters](how-reviews-work.md#pre-filters) describes. OpenRouter needs an API key, which you create in OpenRouter's web interface. fair-witness never saves this key, so give it to `run` and `replay` in the environment each time:
+
+```sh
+read -rs FAIR_WITNESS_JEV_API_KEY   # paste the key, kept out of the history
+export FAIR_WITNESS_JEV_API_KEY
+fair-witness run
+```
+
+`--jev-api-key` takes the key too, but your shell history then keeps it. The key goes only to `--jev-url`.
+
+When a pre-filter asks Jev on another machine and no key is given, `run` and `replay` stop at the start and say so. A Jev URL on this machine needs no key, such as a proxy at `http://localhost:8412/api/v1` that adds the key itself. To check without Jev, pass `--pre-filters=none` or set `FAIR_WITNESS_PRE_FILTERS=none`, and the model checks every change set. A `run` without a DMP or a model checks nothing and needs no key.
+
+Each request to Jev holds parts of your files, so fair-witness refuses a plain `http://` Jev URL on another machine, also without a key. [What Jev gets](how-reviews-work.md#what-jev-gets) lists what the requests hold.
+
 ## What setup saves
 
 Everything goes into a `.fair-witness/` folder at the root of the project:
