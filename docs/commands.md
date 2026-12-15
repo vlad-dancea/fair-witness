@@ -46,6 +46,8 @@
 | `--from <rev>` | | Replay the commits after this one. Without it, the replay starts at the first commit |
 | `--to <rev>` | | Replay up to and including this commit. Without it, the replay ends at `HEAD` |
 | `--dmp-file <path>` | | Check against the [RDA DMP JSON](how-reviews-work.md#what-the-model-reads) in this file. It needs a model too |
+| `--hide <pattern>` | | Leave the paths that this pattern matches out of the sets, the reviews and Jev's requests, as [Hiding paths](scripting.md#hiding-paths) describes. Repeat it for more patterns |
+| `--hide-file <path>` | | Hide the paths that the patterns in this file match, one per line as in a `.gitignore`, besides those of `--hide` |
 | `--ai-url` | `FAIR_WITNESS_AI_URL` | Base URL of the OpenAI-compatible API |
 | `--api-key` | `FAIR_WITNESS_API_KEY` | API key for the API at `--ai-url`. Needs `--ai-url` |
 | `--model` | `FAIR_WITNESS_MODEL` | Model to use. It needs `--ai-url` and `--dmp-file` |

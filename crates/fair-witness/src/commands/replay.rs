@@ -5,6 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use fair_witness_core::dmp::{Dmp, FileDmp};
 use fair_witness_core::review::{ModelReviewer, PreFilter};
 use fair_witness_core::session::{Range, Replay, Replaying, ReviewOptions};
+use fair_witness_core::watcher::HiddenPaths;
 use tokio::task::JoinError;
 
 use super::Failure;
@@ -49,6 +50,20 @@ pub(super) struct Args {
         help = "Check changes against the RDA DMP JSON in this file, which needs a model too"
     )]
     dmp_file: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "PATTERN",
+        help = "Leave the paths that this pattern matches, in the syntax of a .gitignore line, out \
+                of the change sets, the reviews and Jev's requests. Repeat it for more patterns"
+    )]
+    hide: Vec<String>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Hide the paths that the patterns in this file match, one pattern per line as in a \
+                .gitignore, besides those of --hide"
+    )]
+    hide_file: Option<PathBuf>,
     #[command(flatten)]
     ai: AiArgs,
 }
@@ -58,6 +73,8 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     // signals stop a replay, since a script may run it with stdin closed.
     let stopped = signals::signalled().map_err(Failure::NotStarted)?;
     tokio::pin!(stopped);
+    let hidden = hidden(here, &args).map_err(Failure::NotStarted)?;
+    let hidden_line = hidden_line(&hidden);
     let checking = tokio::select! {
         checking = checking(here, &args) => checking.map_err(Failure::NotStarted)?,
         () = &mut stopped => return Ok(()),
@@ -68,7 +85,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     };
     let mut opening = tokio::task::spawn_blocking({
         let source = args.repo.clone();
-        move || Replay::open(&source, &range)
+        move || Replay::open(&source, &range, hidden)
     });
     let replay = tokio::select! {
         replay = &mut opening => replay,
@@ -104,6 +121,7 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
         }
         None => (replay, None, vec!["Changes are not checked.".to_string()]),
     };
+    let status: Vec<String> = status.into_iter().chain(hidden_line).collect();
     let Replaying {
         records,
         stopped: ended,
@@ -120,6 +138,33 @@ pub(super) async fn run(here: &Path, args: Args) -> Result<(), Failure> {
     // A checkout that is running ends first, and then the folder is removed. Exiting before would
     // leave it behind.
     finished(printed, ended.await)
+}
+
+/// The patterns of `--hide`, then those of `--hide-file`.
+fn hidden(here: &Path, args: &Args) -> Result<HiddenPaths> {
+    let mut patterns = args.hide.clone();
+    if let Some(file) = &args.hide_file {
+        let file = here.join(file);
+        let text = std::fs::read_to_string(&file)
+            .with_context(|| format!("could not read {}", file.display()))?;
+        // As git reads a `.gitignore`, where a line that starts with `#` is a comment.
+        patterns.extend(
+            text.lines()
+                .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+                .map(str::to_string),
+        );
+    }
+    HiddenPaths::new(patterns)
+}
+
+/// Names each pattern as given, in JSON, so that the line can be read back to run the replay
+/// again.
+fn hidden_line(hidden: &HiddenPaths) -> Option<String> {
+    let patterns = hidden.patterns();
+    (!patterns.is_empty()).then(|| {
+        let listed = serde_json::to_string(patterns).expect("strings serialize");
+        format!("Hides the paths that these patterns match: {listed}")
+    })
 }
 
 /// Fails when printing failed or the replay task did. A panic in the task closes the events

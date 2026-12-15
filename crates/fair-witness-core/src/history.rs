@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use anyhow::{Context, Result, anyhow, bail};
 use tempfile::TempDir;
 
-use crate::watcher::{Change, Filter, NoiseRules};
+use crate::watcher::{Change, Filter, HiddenPaths, NoiseRules};
 
 /// What git reads as an empty file.
 #[cfg(windows)]
@@ -70,9 +70,9 @@ pub(crate) struct History {
     /// Where a commit is checked out. It has no `.git`, so a model that reads it cannot read the
     /// history or the commits to come.
     work: PathBuf,
-    /// The rules that `run` applies to a project without a `.fair-witness/ignore`. A commit's
-    /// own ignore file is not read, so that no commit can change which of its paths a review may
-    /// read.
+    /// The rules that `run` applies to a project without a `.fair-witness/ignore`, and the paths
+    /// that the replay hides. A commit's own ignore file is not read, so that no commit can
+    /// change which of its paths a review may read.
     filter: Filter,
     /// What `open` was given as fair-witness shows it, which is without the user info of a URL.
     source: String,
@@ -91,16 +91,19 @@ struct Commit {
 pub(crate) struct CommitChanges {
     pub(crate) commit: String,
     pub(crate) changes: Vec<Change>,
+    /// The paths of the commit's changes that the replay hides, in git's order, which a review
+    /// never sees.
+    pub(crate) hidden: Vec<PathBuf>,
 }
 
 impl History {
     /// Blocks while git clones `source`, a path or URL that `git clone` takes, and lists the
-    /// commits in `range`.
-    pub(crate) fn open(source: &str, range: &Range) -> Result<Self> {
+    /// commits in `range`, whose reviews never see the paths in `hidden`.
+    pub(crate) fn open(source: &str, range: &Range, hidden: HiddenPaths) -> Result<Self> {
         let temp = tempfile::tempdir().context("could not make a folder for the history")?;
         let work = temp.path().join("work");
         std::fs::create_dir(&work).context("could not make a folder for the history")?;
-        let filter = Filter::with(&work, NoiseRules::built_in());
+        let filter = Filter::with(&work, NoiseRules::built_in()).hiding(hidden);
         let clone = temp.path().join("git");
         let shown = shown(source);
         let mut command = git();
@@ -167,6 +170,17 @@ impl History {
             self.git_checkout(parent)?;
         }
         let changes = self.changes(commit)?;
+        let hidden = changes
+            .iter()
+            .flat_map(|change| match change {
+                Change::Renamed { from, to } => vec![from, to],
+                Change::Created(path) | Change::Changed(path) | Change::Deleted(path) => {
+                    vec![path]
+                }
+            })
+            .filter(|path| self.filter.hides_relative(path, false))
+            .cloned()
+            .collect();
         // What a commit deletes or moves away is judged while the folder still holds it. The
         // filter reads a folder's markers, such as `CACHEDIR.TAG` and `pyvenv.cfg`, from the disk,
         // and the checkout takes them away with the folder, which would make the files of a
@@ -187,6 +201,7 @@ impl History {
         Ok(CommitChanges {
             commit: commit.id.clone(),
             changes,
+            hidden,
         })
     }
 

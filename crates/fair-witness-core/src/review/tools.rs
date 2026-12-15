@@ -1,5 +1,5 @@
 use std::fmt::Write as _;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -156,6 +156,15 @@ impl Tools {
         let is_dir = matches!(found.entry, Entry::Folder(_));
         if self
             .filter
+            .hides_relative(&found.name, is_dir && !found.name_is_link)
+            || self.filter.hides_relative(&found.real, is_dir)
+        {
+            // What the walk says of a path that is not there, so that the model cannot tell that
+            // a hidden path exists. The system's code for a missing file is 2 on every platform.
+            return Err(format!("{path}: {}", io::Error::from_raw_os_error(2)));
+        }
+        if self
+            .filter
             .skips_relative(&found.name, is_dir && !found.name_is_link)
             || self.filter.skips_relative(&found.real, is_dir)
         {
@@ -279,6 +288,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::watcher::HiddenPaths;
 
     fn project() -> (tempfile::TempDir, Tools) {
         let dir = tempfile::tempdir().unwrap();
@@ -409,6 +419,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn answers_for_a_hidden_path_as_for_one_that_is_not_there() {
+        let (dir, _) = project();
+        let root = dir.path();
+        fs::create_dir(root.join("dmp")).unwrap();
+        fs::write(root.join("dmp/final.json"), "{}").unwrap();
+        fs::write(root.join("data/DMP.md"), "The plan").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../dmp/final.json", root.join("data/plan.json")).unwrap();
+        let hidden = HiddenPaths::new(vec!["/dmp/".to_string(), "DMP.md".to_string()]).unwrap();
+        let tools =
+            Tools::new(root, Filter::new(root).unwrap().hiding(hidden), Vec::new()).unwrap();
+        let missing = |path: &str| {
+            call(&tools, "read_file", path)
+                .unwrap_err()
+                .replace(path, "")
+        };
+
+        assert_eq!(missing("dmp/missing.json"), missing("data/missing.csv"));
+        for path in [
+            "dmp",
+            "dmp/final.json",
+            "data/DMP.md",
+            "data/../dmp/final.json",
+        ] {
+            for tool in ["read_file", "list_dir"] {
+                assert_eq!(
+                    call(&tools, tool, path).unwrap_err().replace(path, ""),
+                    missing("data/missing.csv"),
+                    "{tool} {path}"
+                );
+            }
+        }
+        #[cfg(unix)]
+        assert_eq!(missing("data/plan.json"), missing("data/missing.csv"));
+        assert_eq!(call(&tools, "list_dir", ".").unwrap(), "data/");
+        assert!(!call(&tools, "list_dir", "data").unwrap().contains("DMP"));
     }
 
     #[test]

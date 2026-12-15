@@ -2,16 +2,18 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use super::hidden::HiddenPaths;
 use super::noise::{NoiseRules, is_marked};
 use crate::boundary::ReadBoundary;
 
 /// Decides which paths in the project folder the watcher reports and the model's tools may read:
-/// those outside the `ReadBoundary` that the noise rules keep. Noise rules can only add to what
-/// is skipped, so no rule can open the boundary.
+/// those outside the `ReadBoundary` that are not hidden and that the noise rules keep. Hidden
+/// paths and noise rules can only add to what is skipped, so no rule can open the boundary.
 #[derive(Clone)]
 pub struct Filter {
     root: PathBuf,
     noise: NoiseRules,
+    hidden: HiddenPaths,
 }
 
 impl Filter {
@@ -24,7 +26,18 @@ impl Filter {
         Self {
             root: root.to_path_buf(),
             noise,
+            hidden: HiddenPaths::none(),
         }
+    }
+
+    /// Also skips `hidden`.
+    pub(crate) fn hiding(self, hidden: HiddenPaths) -> Self {
+        Self { hidden, ..self }
+    }
+
+    /// Whether `relative`, a path relative to the project folder, is skipped because it is hidden.
+    pub(crate) fn hides_relative(&self, relative: &Path, is_dir: bool) -> bool {
+        self.hidden.hides(relative, is_dir)
     }
 
     pub(crate) fn skips(&self, path: &Path, is_dir: bool) -> bool {
@@ -36,6 +49,7 @@ impl Filter {
     /// skipped when it holds one of the noise `MARKERS`, such as a cache tag.
     pub(crate) fn skips_relative(&self, relative: &Path, is_dir: bool) -> bool {
         ReadBoundary::contains(relative)
+            || self.hidden.hides(relative, is_dir)
             || self.noise.is_noise_where(relative, is_dir, |folder| {
                 is_marked(&self.root.join(folder))
             })

@@ -2,6 +2,7 @@
 
 mod dmp;
 mod harness;
+mod hidden;
 mod lifecycle;
 mod model;
 mod pre_filters;
