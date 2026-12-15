@@ -197,7 +197,7 @@ A set holds what one commit changed, so it can differ from the sets that `run` w
 
 ### Verdicts
 
-With a DMP and a model, a set that fails its review is tried again in place, after the waits that [When a review fails](how-reviews-work.md#when-a-review-fails) lists, before the next commit is checked out. The `review_failed` events say when. A refused request, a review that ran out of time while the model was answering, or a set that runs out of attempts, ends with a `review_failed` without `retry_in_ms`, and `replay` goes on with the next commit. A replay gives no `settled` events, since each set keeps its own verdict.
+With a DMP and a model, a set that fails its review is tried again in place, after the waits that [When a review fails](how-reviews-work.md#when-a-review-fails) lists, before the next commit is checked out. The `review_failed` events say when. A refused request, a second review that ran out of time while the model was answering, or a set that runs out of attempts, ends with a `review_failed` without `retry_in_ms`, and `replay` goes on with the next commit. A replay gives no `settled` events, since each set keeps its own verdict.
 
 ### Stopping and exit codes
 

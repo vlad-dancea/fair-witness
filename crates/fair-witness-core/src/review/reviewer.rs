@@ -33,9 +33,9 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-/// The error of a review that ran out of time while the model was still answering, which it
-/// would most likely do again for the same changes, so that trying again later would hold up the
-/// next sets for nothing.
+/// The error of a review that ran out of time while the model was still answering. Trying again
+/// later can end in time, since the model reasons for a different time on each try, but each try
+/// holds up the next sets for as long as a review may take.
 #[derive(Debug)]
 pub struct TooSlow(pub String);
 

@@ -228,23 +228,23 @@ async fn tries_a_failed_review_again_in_place_and_goes_on_after_one_it_gives_up(
 }
 
 #[tokio::test]
-async fn goes_on_after_a_set_the_model_never_answers_and_waits_for_one_it_answers_slowly() {
+async fn tries_a_set_the_model_never_answers_once_more_and_waits_for_one_it_answers_slowly() {
     let (repo, _) = history();
-    // Set 1 gets no answer. Set 2 gets its answer half the review's time after it asked, as from
-    // a model that reasons for minutes, and the others at once.
+    // Set 1 gets no answer at either attempt. Set 2 gets its answer half the review's time after
+    // it asked, as from a model that reasons for minutes, and the others at once.
     let mut asked = 0;
-    let (url, server) = fake_model_by(4, move |_| {
+    let (url, server) = fake_model_by(5, move |_| {
         asked += 1;
         let verdict = tool_call(
             "report_verdict",
             json!({ "contradicts": false, "explanation": "Fine." }),
         );
         match asked {
-            1 => no_answer(),
-            2 => {
+            1 | 2 => no_answer(),
+            3 => {
                 let (release, released) = std::sync::mpsc::channel::<()>();
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(1500));
+                    std::thread::sleep(Duration::from_secs(1));
                     drop(release);
                 });
                 held(verdict, released)
@@ -258,11 +258,15 @@ async fn goes_on_after_a_set_the_model_never_answers_and_waits_for_one_it_answer
             model: "test".to_string(),
             effort: Effort::default(),
         },
-        Duration::from_secs(3),
+        Duration::from_secs(2),
     )
     .unwrap();
-    // With the waits a failed set gets in `run`, which would hold up the replay for minutes.
-    let replay = open(&repo).reviewing(ReviewOptions::new(empty_dmp(), Arc::new(reviewer)));
+    // As many waits as a failed set gets in `run`, but short.
+    let replay =
+        open(&repo).reviewing(
+            ReviewOptions::new(empty_dmp(), Arc::new(reviewer))
+                .retry_waits(vec![Duration::from_millis(1); 5]),
+        );
     let started = std::time::Instant::now();
 
     let events = reported(replay).await;
@@ -274,7 +278,9 @@ async fn goes_on_after_a_set_the_model_never_answers_and_waits_for_one_it_answer
         [
             r#"#1 changes [Created("data/a.csv")]"#,
             "#1 reviewing",
-            "#1 attempt 1 failed, no more by itself: the model test gave no verdict within 3 s",
+            "#1 attempt 1 failed, again in 1 ms: the model test gave no verdict within 2 s",
+            "#1 reviewing",
+            "#1 attempt 2 failed, no more by itself: the model test gave no verdict within 2 s",
             r#"#2 changes [Created("b.csv"), Changed("data/a.csv")]"#,
             "#2 reviewing",
             "#2 verdict: contradicts false []: Fine.",
@@ -286,12 +292,12 @@ async fn goes_on_after_a_set_the_model_never_answers_and_waits_for_one_it_answer
             "#4 verdict: contradicts false []: Fine.",
         ]
     );
-    // The review of set 1 and the wait for set 2, with no request sent again.
+    // The two reviews of set 1 and the wait for set 2, with no request sent again.
     assert!(
-        took >= Duration::from_millis(4500) && took < Duration::from_secs(8),
+        took >= Duration::from_secs(5) && took < Duration::from_secs(9),
         "{took:?}"
     );
-    assert_eq!(server.join().unwrap().len(), 4);
+    assert_eq!(server.join().unwrap().len(), 5);
 }
 
 #[tokio::test]

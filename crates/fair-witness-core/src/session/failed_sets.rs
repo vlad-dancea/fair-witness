@@ -26,6 +26,8 @@ pub(super) struct PendingSet {
     pub(super) changes: Vec<Change>,
     pub(super) since_last_run: bool,
     failures: usize,
+    /// Whether a review of it already ran out of time while the model answered.
+    slow_before: bool,
     /// How many of the waits it has had.
     waited: usize,
     /// When it goes again by itself, if it does.
@@ -38,6 +40,7 @@ impl PendingSet {
             changes,
             since_last_run,
             failures: 0,
+            slow_before: false,
             waited: 0,
             due: None,
         }
@@ -56,8 +59,11 @@ impl Retries {
     }
 
     /// Counts a review of `pending` that failed with `error`, and gives the event that says so
-    /// and how long to wait before the next attempt, if there is one. A refusal and a review the
-    /// model was too slow for get no timed attempts, since they would only come back.
+    /// and how long to wait before the next attempt, if there is one. A refusal gets no timed
+    /// attempts, since it would only come back. A review the model was too slow for gets one: the
+    /// same model reasons for a different time on each try, and with g22 of the evaluation 3 of 7
+    /// such attempts ended in time, but every further one holds up the newer sets for the whole
+    /// time a review may take.
     pub(super) fn after_failure(
         &self,
         set: usize,
@@ -65,8 +71,9 @@ impl Retries {
         error: &anyhow::Error,
     ) -> (Event, Option<Duration>) {
         pending.failures += 1;
-        let again_alike = error.is::<Refused>() || error.is::<TooSlow>();
-        let wait = if again_alike {
+        let last = error.is::<Refused>() || (error.is::<TooSlow>() && pending.slow_before);
+        pending.slow_before |= error.is::<TooSlow>();
+        let wait = if last {
             None
         } else {
             self.waits.get(pending.waited).copied()
