@@ -337,13 +337,12 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
         )
         .into(),
     ]);
-    let reviewer = ModelReviewer::with_timeouts(
+    let reviewer = ModelReviewer::with_review_timeout(
         &api(&endpoint, None),
         ModelChoice {
             model: "test".to_string(),
             effort: Effort::default(),
         },
-        Duration::from_secs(1),
         Duration::from_secs(2),
     )
     .unwrap();
@@ -370,7 +369,6 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
             "#1 model test",
             "#1 prompt created: notes.txt",
             "#1 request 1",
-            "#1 request 1 waits 2000 ms: the API did not answer within 1 s",
             "#1 failed: the model test gave no verdict within 2 s",
             "#1 model failed: the model test gave no verdict within 2 s",
             "#1 attempt 1 failed, again in 60000 ms: the model test gave no verdict within 2 s",

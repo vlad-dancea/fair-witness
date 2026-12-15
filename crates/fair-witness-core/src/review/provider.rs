@@ -90,13 +90,13 @@ pub async fn list_models(api: &Api) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-pub(super) fn openai_compatible(api: &Api, timeout: Duration) -> Result<Client> {
+/// A client for `api` that gives up only on a connection it cannot make. The caller limits how
+/// long a request may take, since one reply can take minutes.
+pub(super) fn openai_compatible(api: &Api) -> Result<Client> {
     let url = api.url.as_str();
-    // The client genai builds by default, but for this API and with timeouts, of which genai sets
-    // none.
-    let web = WebConfig::default()
-        .with_connect_timeout(CONNECT_TIMEOUT)
-        .with_timeout(timeout);
+    // The client genai builds by default, but for this API and with a connect timeout, which
+    // genai does not set.
+    let web = WebConfig::default().with_connect_timeout(CONNECT_TIMEOUT);
     let http = net::for_server(web.apply_to_builder(HttpClient::builder()), url)
         .build()
         .with_context(|| format!("could not set up a client for the AI API at {url}"))?;
@@ -190,15 +190,6 @@ pub(super) fn classify(error: &genai::Error) -> Failure {
         webc::Error::Reqwest(e) if !e.is_builder() && !e.is_redirect() => unanswered(),
         _ => Failure::Other,
     }
-}
-
-/// Whether the API took a request but did not answer it before the client's timeout.
-pub(super) fn timed_out(error: &genai::Error) -> bool {
-    matches!(
-        error,
-        genai::Error::WebModelCall { webc_error: webc::Error::Reqwest(e), .. }
-            if e.is_timeout() && !e.is_connect()
-    )
 }
 
 /// Why a request failed, in one line and without the request and the full answer that genai's
@@ -371,7 +362,7 @@ mod tests {
     async fn sends_an_authorization_header_only_with_a_key() {
         let (url, server) = fake_model(vec![one_token(), one_token()]);
         for api_key in [Some("sk-test"), None] {
-            openai_compatible(&api(&url, api_key), Duration::from_secs(10))
+            openai_compatible(&api(&url, api_key))
                 .unwrap()
                 .exec_chat(
                     "small",
@@ -422,7 +413,7 @@ mod tests {
             assert!(net::same_url(one, other), "{one} and {other}");
             list_models(&api(one, None)).await.unwrap();
             for (url, api_key) in [(one, Some("sk-test")), (other, None)] {
-                openai_compatible(&api(url, api_key), Duration::from_secs(10))
+                openai_compatible(&api(url, api_key))
                     .unwrap()
                     .exec_chat(
                         "small",

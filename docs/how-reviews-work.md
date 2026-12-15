@@ -76,14 +76,13 @@ A review sends several requests to the API. When a request fails in a way that u
 
 - `408 Request Timeout`, `409 Conflict`, `429 Too Many Requests` and any `5xx` status
 - a connection that could not be made or broke off
-- a request that timed out
 - a reply that is not the API's JSON, such as a proxy's error page
 
 Before each retry, fair-witness waits as long as the API asks with `Retry-After`. Without that header, it waits 2 seconds and doubles the wait each time, up to a minute. It sends each request up to 10 more times, which adds up to about 6 minutes. The debug pane shows each wait.
 
 The review fails at once when the API asks to wait more than a minute, as for a daily quota. It also fails at once on any other status, such as `400`, `401`, `403` or `404`, because a retry would get the same answer.
 
-fair-witness waits up to 5 minutes for each reply and sends a request that got none again. A whole review gets 10 minutes, waits included. When fair-witness cannot read a reply, such as a tool call that a small model wrote wrong, it asks again up to two times.
+A whole review gets 10 minutes, waits included. fair-witness waits for each reply as long as the review has left, and it does not send a request again because the reply is slow. A model that reasons sends nothing until it is done, which can take more than 5 minutes for one reply, so a slow model looks the same as an API that hangs. The API keeps working on a request that fair-witness gave up on. When fair-witness cannot read a reply, such as a tool call that a small model wrote wrong, it asks again up to two times.
 
 ## When the folder moves
 

@@ -26,12 +26,10 @@ use crate::{millis, spoken};
 pub const MODEL_STEP: &str = "model";
 
 const MAX_TURNS: usize = 12;
-/// How long the API may take to answer one request. A reply at a high effort from a busy API
-/// can take minutes.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// How long a review may take, with the waits before a request goes again, so that a request
-/// that hangs gets one more try at most. Reviews run one after another, so a review that never
-/// ended would leave every later change set unreviewed.
+/// How long a review may take, with the waits before a request goes again. Reviews run one after
+/// another, so a review that never ended would leave every later change set unreviewed. A request
+/// gets all of the time left, since without streaming a model that still reasons looks the same
+/// as an API that hangs, and one reply at a high effort can take more than 5 minutes.
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long a check waits for the API: long enough for a busy one to answer with one token, and
 /// short enough that `run` does not seem to hang when it starts.
@@ -54,8 +52,6 @@ pub struct ModelReviewer {
     /// Kept to hide it in what a check or a review reports, since an API may repeat a key it
     /// refuses.
     api_key: Option<String>,
-    /// Kept to say how long the API had when the client gives up on a request.
-    request_timeout: Duration,
     review_timeout: Duration,
 }
 
@@ -73,22 +69,20 @@ pub enum ChoiceCheck {
 
 impl ModelReviewer {
     pub fn new(api: &Api, choice: ModelChoice) -> Result<Self> {
-        Self::with_timeouts(api, choice, REQUEST_TIMEOUT, REVIEW_TIMEOUT)
+        Self::with_review_timeout(api, choice, REVIEW_TIMEOUT)
     }
 
-    pub(crate) fn with_timeouts(
+    pub(crate) fn with_review_timeout(
         api: &Api,
         choice: ModelChoice,
-        request: Duration,
         review: Duration,
     ) -> Result<Self> {
         Ok(Self {
-            client: openai_compatible(api, request)?,
+            client: openai_compatible(api)?,
             choice: Mutex::new(choice),
             choice_changed: Arc::default(),
             allowing_effort: Mutex::default(),
             api_key: api.key().map(str::to_string),
-            request_timeout: request,
             review_timeout: review,
         })
     }
