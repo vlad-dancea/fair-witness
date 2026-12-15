@@ -421,6 +421,89 @@ async fn clears_no_change_it_did_not_read() {
 }
 
 #[tokio::test]
+async fn clears_blank_files_without_asking_jev() {
+    let root = project(&[
+        ("data/.gitkeep", ""),
+        ("models/.gitkeep", "\n"),
+        ("temp", " \r\n\t"),
+    ]);
+    let changes = [
+        Change::Created("data/.gitkeep".into()),
+        Change::Created("models/.gitkeep".into()),
+        Change::Changed("temp".into()),
+    ];
+    let (url, server) = fake_model(Vec::<Reply>::new());
+
+    let (outcome, measures, details) = run(&jev_files(&url), root.path(), DMP, &changes).await;
+
+    assert!(server.join().unwrap().is_empty());
+    assert!(measures.is_empty());
+    let unasked: Vec<Option<Unasked>> = details.files.into_iter().map(|f| f.unasked).collect();
+    assert_eq!(unasked, vec![Some(Unasked::Blank); 3]);
+    assert_eq!(details.clears_up_to, Some(Probability(1.0)));
+    assert!(matches!(outcome, Ok(StepOutcome::Decided(_))));
+}
+
+#[tokio::test]
+async fn asks_about_a_placeholder_with_content_and_a_git_ignore() {
+    // A student project kept a table schema in a `.gitkeep`.
+    let root = project(&[
+        (
+            "sql/.gitkeep",
+            "CREATE TABLE farmers (name VARCHAR(100));\n",
+        ),
+        // What git leaves out decides what reaches a host such as GitHub.
+        (".gitignore", "# Large inputs\ndata/raw/\n*.parquet\n"),
+        ("data/.gitkeep", ""),
+        ("LICENSE", "MIT License\n"),
+    ]);
+    let schema = [Change::Created("sql/.gitkeep".into())];
+    let git_ignore = [Change::Created(".gitignore".into())];
+    let with_licence = [
+        Change::Created("data/.gitkeep".into()),
+        Change::Created("LICENSE".into()),
+    ];
+    let other = || {
+        json!({
+            "kind": choice("other", 0.98),
+            "belongs": noul(0.1),
+            "dataset": choice(SENSORS, 0.6),
+            "identifies": noul(0.02)
+        })
+    };
+    let mut ran = Vec::new();
+    for changes in [&schema[..], &git_ignore, &with_licence] {
+        let (url, server) = fake_model(vec![decided(other())]);
+        let (outcome, _, _) = run(&jev_files(&url), root.path(), DMP, changes).await;
+        let asked: Vec<String> = server
+            .join()
+            .unwrap()
+            .iter()
+            .map(|(_, body)| path_in(body))
+            .collect();
+        ran.push((outcome, asked));
+    }
+
+    assert_eq!(
+        ran,
+        [
+            (
+                undecided("the rule file-type fires on sql/.gitkeep"),
+                vec!["sql/.gitkeep".to_string()],
+            ),
+            (
+                undecided("the rule file-type fires on .gitignore"),
+                vec![".gitignore".to_string()],
+            ),
+            (
+                undecided("the rule file-type fires on LICENSE"),
+                vec!["LICENSE".to_string()],
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn cuts_a_file_to_fit_the_request() {
     // Each `"` takes two bytes in the request, so these 16 KiB do not fit whole.
     let quotes = "\"".repeat(16 * 1024);

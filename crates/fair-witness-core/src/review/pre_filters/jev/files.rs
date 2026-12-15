@@ -375,6 +375,9 @@ pub enum Unasked {
     TooManyDatasets,
     /// No answer came before the step's deadline, or reading the changes ran past it.
     Deadline,
+    /// The file holds only whitespace, such as a `.gitkeep` that keeps a folder in git, so
+    /// nothing in it can contradict a plan.
+    Blank,
 }
 
 impl Step for JevFiles {
@@ -468,6 +471,11 @@ fn prepare(root: &Path, filter: Filter, dmp: &str, changes: &[Change]) -> Result
             size: Some(contents.size),
             ..review(read, Vec::new())
         };
+        if !contents.binary && contents.text.trim().is_empty() {
+            file.unasked = Some(Unasked::Blank);
+            files.push(file);
+            continue;
+        }
         let candidate = ext_kind.is_none();
         if candidate && names.len() > MAX_OPTIONS {
             file.unasked = Some(Unasked::TooManyDatasets);
@@ -727,7 +735,7 @@ fn conclude(details: &mut JevFilesDetails) -> StepOutcome {
 
 /// Jev's answer with the lowest probability, and which question about which file it answers, or
 /// `None` when Jev answered nothing. When no threshold clears the set, why not instead: the first
-/// rule that fired, file not asked or refusal.
+/// rule that fired, file that Jev could not be asked about, or refusal.
 fn weakest(details: &JevFilesDetails) -> Result<Option<(Probability, String)>, String> {
     let path = |file: &FileReview| escape::path(file.change.path());
     for file in &details.files {
@@ -746,7 +754,7 @@ fn weakest(details: &JevFilesDetails) -> Result<Option<(Probability, String)>, S
                 format!("the plan has more than the {MAX_OPTIONS} datasets a choice can offer")
             }
             Some(Unasked::Deadline) => "no answer came in time".to_string(),
-            None => continue,
+            Some(Unasked::Blank) | None => continue,
         };
         return Err(format!("Jev was not asked about {}: {why}", path(file)));
     }

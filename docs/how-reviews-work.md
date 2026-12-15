@@ -22,7 +22,7 @@ A review runs these in order:
 
 The pre-filters are these:
 
-- `jev-files` asks TypeSafe's Jev decision model about each changed file on its own and checks Jev's answers against the DMP with fixed rules. It clears a set when no rule fires and Jev gives each of its answers a probability of at least 0.9.
+- `jev-files` asks TypeSafe's Jev decision model about each changed file on its own and checks Jev's answers against the DMP with fixed rules. It clears a set when no rule fires and Jev gives each of its answers a probability of at least 0.9. It asks nothing about a file that holds only whitespace, such as a `.gitkeep`, since such a file cannot contradict a DMP.
 - `jev-set` asks Jev whether the set as a whole contradicts the DMP, and clears the set when Jev gives no contradiction a probability of at least 0.9.
 - `file-types` clears a set whose changes only create or change analysis code, notes, figures or folders, judged by the file extension. It sends nothing over the network.
 
@@ -34,7 +34,7 @@ To send every change set to the model, pass `--pre-filters=none` or set `FAIR_WI
 
 ### What Jev gets
 
-Jev reads parts of your files, so `jev-files` and `jev-set` send them out of your machine. `jev-files` sends one request per changed file. The request holds:
+Jev reads parts of your files, so `jev-files` and `jev-set` send them out of your machine. `jev-files` sends one request per changed file, except a file that holds only whitespace. The request holds:
 
 - the file's path, how it changed and, for a renamed file, its old path
 - the start of the file as the model would read it: up to the first 16 KB of text, or for a binary file its size and first bytes. The request is cut to fit 32,000 bytes.
