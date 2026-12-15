@@ -3,6 +3,7 @@ mod effect;
 mod filter;
 #[cfg(test)]
 mod fixtures;
+mod hidden;
 mod known;
 mod noise;
 mod os;
@@ -24,6 +25,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 pub use change::{Change, Kind};
 use effect::{Effect, arrived_at};
 pub(crate) use filter::Filter;
+pub use hidden::HiddenPaths;
 use known::Known;
 pub use noise::NoiseRules;
 pub(crate) use noise::counts_as_marker;

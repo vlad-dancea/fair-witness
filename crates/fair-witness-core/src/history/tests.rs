@@ -119,10 +119,13 @@ fn studied() -> Studied {
 }
 
 fn replayed(source: &GitRepo, range: &Range) -> Vec<(String, Vec<Change>)> {
-    let history = History::open(source.path().to_str().unwrap(), range).unwrap();
+    let history =
+        History::open(source.path().to_str().unwrap(), range, HiddenPaths::none()).unwrap();
     (0..history.commit_count())
         .map(|at| {
-            let CommitChanges { commit, changes } = history.check_out(at).unwrap();
+            let CommitChanges {
+                commit, changes, ..
+            } = history.check_out(at).unwrap();
             (commit, changes)
         })
         .collect()
@@ -162,7 +165,12 @@ fn replays_only_the_commits_after_from_up_to_and_including_to() {
 #[test]
 fn checks_out_each_commit_without_the_history_or_what_the_next_adds() {
     let Studied { repo, .. } = studied();
-    let history = History::open(repo.path().to_str().unwrap(), &Range::default()).unwrap();
+    let history = History::open(
+        repo.path().to_str().unwrap(),
+        &Range::default(),
+        HiddenPaths::none(),
+    )
+    .unwrap();
     let on_disk = |path: &str| history.root().join(path).exists();
 
     history.check_out(1).unwrap();
@@ -183,7 +191,11 @@ fn names_the_source_or_the_revision_that_git_does_not_know() {
     let source = repo.path().to_str().unwrap();
     let nowhere = tempfile::tempdir().unwrap();
     let not_a_repository = nowhere.path().to_str().unwrap();
-    let open = |source: &str, range: Range| History::open(source, &range).err().unwrap();
+    let open = |source: &str, range: Range| {
+        History::open(source, &range, HiddenPaths::none())
+            .err()
+            .unwrap()
+    };
 
     let no_repository = open(not_a_repository, Range::default()).to_string();
     let no_end = open(
@@ -355,14 +367,65 @@ fn shows_a_url_without_its_user_info_and_a_path_as_given() {
 
 #[test]
 fn leaves_the_token_of_a_url_out_of_the_error_for_a_repository_it_cannot_clone() {
-    let error = History::open("https://user:s3cr3t@127.0.0.1:9/x.git", &Range::default())
-        .err()
-        .unwrap()
-        .to_string();
+    let error = History::open(
+        "https://user:s3cr3t@127.0.0.1:9/x.git",
+        &Range::default(),
+        HiddenPaths::none(),
+    )
+    .err()
+    .unwrap()
+    .to_string();
 
     assert!(
         error.starts_with("could not clone https://127.0.0.1:9/x.git: "),
         "{error}"
     );
     assert!(!error.contains("s3cr3t"), "{error}");
+}
+
+#[test]
+fn leaves_hidden_paths_out_of_the_changes_and_names_them_apart() {
+    let repo = GitRepo::new();
+    repo.write("data/a.csv", "id\n1\n");
+    repo.write("dmp/plan.json", "{}\n");
+    repo.commit("Add the data and the plan");
+    repo.write("notes.md", "notes\n");
+    repo.git(["mv", "data/a.csv", "dmp/a.csv"]);
+    repo.commit("Move the data into the plan's folder");
+    repo.git(["mv", "dmp/plan.json", "plan.json"]);
+    repo.commit("Move the plan out of its folder");
+    let hidden = HiddenPaths::new(vec!["dmp/".to_string(), "*.md".to_string()]).unwrap();
+    let history = History::open(repo.path().to_str().unwrap(), &Range::default(), hidden).unwrap();
+
+    let commits: Vec<(Vec<Change>, Vec<PathBuf>)> = (0..history.commit_count())
+        .map(|at| {
+            let CommitChanges {
+                changes, hidden, ..
+            } = history.check_out(at).unwrap();
+            (changes, hidden)
+        })
+        .collect();
+
+    let paths = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+    assert_eq!(
+        commits,
+        [
+            (vec![created("data/a.csv")], paths(&["dmp/plan.json"])),
+            // A rename into a hidden folder is a deletion, as one into an ignored folder.
+            (
+                vec![deleted("data/a.csv")],
+                paths(&["dmp/a.csv", "notes.md"])
+            ),
+            // A rename out of one is a creation that names no hidden path.
+            (vec![created("plan.json")], paths(&["dmp/plan.json"])),
+        ]
+    );
+    // The reviews' filter hides them too, so no tool lists or reads them.
+    assert!(
+        history
+            .filter()
+            .skips_relative(Path::new("dmp/plan.json"), false)
+    );
+    assert!(history.filter().skips_relative(Path::new("dmp"), true));
+    assert!(!history.filter().skips_relative(Path::new("data"), true));
 }

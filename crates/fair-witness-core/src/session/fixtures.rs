@@ -97,6 +97,7 @@ pub(super) fn describe(event: &Event) -> String {
         Event::Settled { set, by } => format!("#{set} settled by #{by}"),
         Event::WatchErrors { set, errors } => format!("#{set} watch errors: {errors:?}"),
         Event::WatchStopped { error } => format!("watching stopped: {error}"),
+        Event::Hidden { commit, paths } => format!("{commit} hidden: {paths:?}"),
         Event::LogStopped { error } => format!("log stopped: {error}"),
         Event::StateProblem { error } => format!("state problem: {error}"),
         Event::DmpStatus {

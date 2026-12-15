@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use jiff::Timestamp;
@@ -27,6 +28,12 @@ pub enum Event {
         /// The git commit whose changes the set holds, in a replay.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commit: Option<String>,
+    },
+    /// A replayed commit that changed only `paths` that the replay hides, besides any that are
+    /// not research data, so it gets no change set and no review.
+    Hidden {
+        commit: String,
+        paths: Vec<PathBuf>,
     },
     Reviewing {
         set: usize,
