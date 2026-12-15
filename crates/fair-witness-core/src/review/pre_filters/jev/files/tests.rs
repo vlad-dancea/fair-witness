@@ -421,18 +421,16 @@ async fn clears_no_change_it_did_not_read() {
 }
 
 #[tokio::test]
-async fn clears_blank_files_and_git_ignores_without_asking_jev() {
+async fn clears_blank_files_without_asking_jev() {
     let root = project(&[
         ("data/.gitkeep", ""),
         ("models/.gitkeep", "\n"),
         ("temp", " \r\n\t"),
-        (".gitignore", "# Large inputs\ndata/raw/\n*.parquet\n"),
     ]);
     let changes = [
         Change::Created("data/.gitkeep".into()),
         Change::Created("models/.gitkeep".into()),
         Change::Changed("temp".into()),
-        Change::Created(".gitignore".into()),
     ];
     let (url, server) = fake_model(Vec::<Reply>::new());
 
@@ -441,36 +439,26 @@ async fn clears_blank_files_and_git_ignores_without_asking_jev() {
     assert!(server.join().unwrap().is_empty());
     assert!(measures.is_empty());
     let unasked: Vec<Option<Unasked>> = details.files.into_iter().map(|f| f.unasked).collect();
-    assert_eq!(
-        unasked,
-        [
-            Some(Unasked::Blank),
-            Some(Unasked::Blank),
-            Some(Unasked::Blank),
-            Some(Unasked::GitIgnore),
-        ]
-    );
+    assert_eq!(unasked, vec![Some(Unasked::Blank); 3]);
     assert_eq!(details.clears_up_to, Some(Probability(1.0)));
     assert!(matches!(outcome, Ok(StepOutcome::Decided(_))));
 }
 
 #[tokio::test]
-async fn asks_about_a_placeholder_with_content_and_a_git_ignore_renamed_from_data() {
+async fn asks_about_a_placeholder_with_content_and_a_git_ignore() {
     // A student project kept a table schema in a `.gitkeep`.
     let root = project(&[
         (
             "sql/.gitkeep",
             "CREATE TABLE farmers (name VARCHAR(100));\n",
         ),
-        (".gitignore", "name,email\nPat,pat@example.org\n"),
+        // What git leaves out decides what reaches a host such as GitHub.
+        (".gitignore", "# Large inputs\ndata/raw/\n*.parquet\n"),
         ("data/.gitkeep", ""),
         ("LICENSE", "MIT License\n"),
     ]);
     let schema = [Change::Created("sql/.gitkeep".into())];
-    let renamed = [Change::Renamed {
-        from: "farmers.csv".into(),
-        to: ".gitignore".into(),
-    }];
+    let git_ignore = [Change::Created(".gitignore".into())];
     let with_licence = [
         Change::Created("data/.gitkeep".into()),
         Change::Created("LICENSE".into()),
@@ -484,7 +472,7 @@ async fn asks_about_a_placeholder_with_content_and_a_git_ignore_renamed_from_dat
         })
     };
     let mut ran = Vec::new();
-    for changes in [&schema[..], &renamed, &with_licence] {
+    for changes in [&schema[..], &git_ignore, &with_licence] {
         let (url, server) = fake_model(vec![decided(other())]);
         let (outcome, _, _) = run(&jev_files(&url), root.path(), DMP, changes).await;
         let asked: Vec<String> = server
