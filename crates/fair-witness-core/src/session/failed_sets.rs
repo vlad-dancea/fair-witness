@@ -6,7 +6,7 @@ use tokio::time::Instant;
 
 use super::event::{Event, Events};
 use crate::millis;
-use crate::review::Refused;
+use crate::review::{Refused, TooSlow};
 use crate::watcher::Change;
 
 /// How long a change set whose review failed waits before each further attempt. Its reviews have
@@ -26,6 +26,8 @@ pub(super) struct PendingSet {
     pub(super) changes: Vec<Change>,
     pub(super) since_last_run: bool,
     failures: usize,
+    /// Whether a review of it already ran out of time while the model answered.
+    slow_before: bool,
     /// How many of the waits it has had.
     waited: usize,
     /// When it goes again by itself, if it does.
@@ -38,6 +40,7 @@ impl PendingSet {
             changes,
             since_last_run,
             failures: 0,
+            slow_before: false,
             waited: 0,
             due: None,
         }
@@ -57,7 +60,10 @@ impl Retries {
 
     /// Counts a review of `pending` that failed with `error`, and gives the event that says so
     /// and how long to wait before the next attempt, if there is one. A refusal gets no timed
-    /// attempts, since it would only come back.
+    /// attempts, since it would only come back. A review the model was too slow for gets one: the
+    /// same model reasons for a different time on each try, and with g22 of the evaluation 3 of 7
+    /// such attempts ended in time, but every further one holds up the newer sets for the whole
+    /// time a review may take.
     pub(super) fn after_failure(
         &self,
         set: usize,
@@ -65,9 +71,12 @@ impl Retries {
         error: &anyhow::Error,
     ) -> (Event, Option<Duration>) {
         pending.failures += 1;
-        let wait = match error.downcast_ref::<Refused>() {
-            Some(_) => None,
-            None => self.waits.get(pending.waited).copied(),
+        let last = error.is::<Refused>() || (error.is::<TooSlow>() && pending.slow_before);
+        pending.slow_before |= error.is::<TooSlow>();
+        let wait = if last {
+            None
+        } else {
+            self.waits.get(pending.waited).copied()
         };
         pending.waited += usize::from(wait.is_some());
         let event = Event::ReviewFailed {
@@ -125,7 +134,8 @@ impl FailedSets {
 
     /// Takes in the verdict on the set `by`, for `changes`. A review reads the folder as it is
     /// then, so the verdict also covers those paths in older sets, and it shows that the API
-    /// works again, so the waits end. A refusal stays, since a verdict does not lift it.
+    /// works again, so the waits end. A set without a timed attempt stays, since a verdict does
+    /// not make a refusal or a slow model go away.
     pub(super) fn settle(&mut self, by: usize, changes: &[Change], events: &Events) {
         let covered: HashSet<&Path> = changes.iter().flat_map(Change::paths).collect();
         self.sets.retain(|&set, pending| {

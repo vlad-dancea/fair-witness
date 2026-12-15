@@ -64,7 +64,7 @@ After `run` has started, it asks nobody to log in, and a DAMAP failure never fai
 
 When a review fails, fair-witness keeps the set and reviews it again under its own number. The line under the set says when. The attempts come after 1, 2, 5, 15 and 15 minutes, oldest set first, and fair-witness checks newer sets in the meantime. A verdict on any set shows that the API works again, so fair-witness then reviews the waiting sets at once. Each failing set gives one desktop notification, however many attempts it takes.
 
-fair-witness stops trying after the last attempt. It also stops at once when the API refuses the request with a `4xx` status other than `408`, `409` or `429`. Examples are `401`, `403` and `404`. The line then says that no more attempts come until you pick another model or start `run` again. Picking a model with `m` sends every waiting set again and starts its waits over, even when you pick the same model.
+fair-witness stops trying after the last attempt. It also stops at once when the API refuses the request with a `4xx` status other than `408`, `409` or `429`. Examples are `401`, `403` and `404`. And it stops after the second attempt when both ran out of time while the model was still answering. Such a model takes a different time on each try, so a second attempt often ends in time, but each further one would hold up the newer sets for 10 minutes. The line then says that no more attempts come until you pick another model or start `run` again. Picking a model with `m` sends every waiting set again and starts its waits over, even when you pick the same model.
 
 When you quit `run`, the attempts end. The changes of the waiting sets come back at the next start, as [While `run` is off](#while-run-is-off) describes. A folder that never ran `setup` has no saved state. There, the line says that no more attempts come in this run, and the changes stay unchecked.
 
@@ -76,14 +76,13 @@ A review sends several requests to the API. When a request fails in a way that u
 
 - `408 Request Timeout`, `409 Conflict`, `429 Too Many Requests` and any `5xx` status
 - a connection that could not be made or broke off
-- a request that timed out
 - a reply that is not the API's JSON, such as a proxy's error page
 
 Before each retry, fair-witness waits as long as the API asks with `Retry-After`. Without that header, it waits 2 seconds and doubles the wait each time, up to a minute. It sends each request up to 10 more times, which adds up to about 6 minutes. The debug pane shows each wait.
 
 The review fails at once when the API asks to wait more than a minute, as for a daily quota. It also fails at once on any other status, such as `400`, `401`, `403` or `404`, because a retry would get the same answer.
 
-fair-witness waits up to 5 minutes for each reply and sends a request that got none again. A whole review gets 10 minutes, waits included. When fair-witness cannot read a reply, such as a tool call that a small model wrote wrong, it asks again up to two times.
+A whole review gets 10 minutes, waits included. fair-witness waits for each reply as long as the review has left, and it does not send a request again because the reply is slow. A model that reasons sends nothing until it is done, which can take more than 5 minutes for one reply, so a slow model looks the same as an API that hangs. The API keeps working on a request that fair-witness gave up on. When fair-witness cannot read a reply, such as a tool call that a small model wrote wrong, it asks again up to two times.
 
 ## When the folder moves
 

@@ -4,11 +4,12 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::model::{Effort, ModelChoice};
+use crate::review::TooSlow;
 use crate::review::model_reviewer::fixtures::{reviewer, traced, verdict};
-use crate::review::model_reviewer::{MAX_ANSWER, REQUEST_TIMEOUT, REVIEW_TIMEOUT};
+use crate::review::model_reviewer::{MAX_ANSWER, REVIEW_TIMEOUT};
 use crate::testing::{
     EFFORT_NOT_ALLOWED, Reply, api, asking_to_wait, bad_request, cut_off, failure, fake_model,
-    hang_up, no_answer, page, redirect, too_many_requests, tool_call,
+    hang_up, held, page, redirect, too_many_requests, tool_call,
 };
 use crate::watcher::Change;
 
@@ -97,18 +98,13 @@ fn decides_what_to_do_about_each_failure() {
     }
 }
 
-fn timed_reviewer(
-    url: String,
-    request_timeout: Duration,
-    review_timeout: Duration,
-) -> ModelReviewer {
-    ModelReviewer::with_timeouts(
+fn timed_reviewer(url: String, review_timeout: Duration) -> ModelReviewer {
+    ModelReviewer::with_review_timeout(
         &api(&url, None),
         ModelChoice {
             model: "test".to_string(),
             effort: Effort::default(),
         },
-        request_timeout,
         review_timeout,
     )
     .unwrap()
@@ -194,10 +190,6 @@ async fn sends_the_request_again_after_a_failure_that_goes_away() {
             ),
         ),
         (
-            no_answer(),
-            retrying("the API did not answer within 1 s", 2000),
-        ),
-        (
             too_many_requests(None, limited),
             Trace::RateLimited {
                 turn: 1,
@@ -226,7 +218,7 @@ async fn sends_the_request_again_after_a_failure_that_goes_away() {
             let root = root.path().to_path_buf();
             tokio::spawn(async move {
                 let (url, server) = fake_model(vec![reply, verdict().into()]);
-                let reviewer = timed_reviewer(url, Duration::from_secs(1), REVIEW_TIMEOUT);
+                let reviewer = timed_reviewer(url, REVIEW_TIMEOUT);
                 let asked = Instant::now();
                 let (verdict, traces) = traced(&reviewer, &root, "{}", &[]).await;
 
@@ -476,12 +468,14 @@ async fn gives_up_on_a_review_that_runs_out_of_time_while_waiting() {
     ];
 
     for (url, server, retried) in cases {
-        let reviewer = timed_reviewer(url, REQUEST_TIMEOUT, Duration::from_secs(1));
+        let reviewer = timed_reviewer(url, Duration::from_secs(1));
         let asked = Instant::now();
         let (reviewed, traces) = traced(&reviewer, root.path(), "{}", &[]).await;
 
         let e = reviewed.unwrap_err();
         assert_eq!(e.to_string(), "the model test gave no verdict within 1 s");
+        // A wait that runs out the time says nothing about how fast the model answers.
+        assert!(!e.is::<TooSlow>(), "{e:#}");
         assert!(
             asked.elapsed() < Duration::from_secs(2),
             "{:?}",
@@ -496,6 +490,25 @@ async fn gives_up_on_a_review_that_runs_out_of_time_while_waiting() {
             assert_eq!(server.join().unwrap().len(), 1);
         }
     }
+}
+
+#[tokio::test]
+async fn waits_for_a_slow_reply_as_long_as_the_review_may_take() {
+    let root = tempfile::tempdir().unwrap();
+    let (release, released) = std::sync::mpsc::channel();
+    let (url, server) = fake_model(vec![held(verdict(), released)]);
+    let reviewer = timed_reviewer(url, Duration::from_secs(3));
+    // As a model that reasons for minutes, with nothing sent until it is done.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        drop(release);
+    });
+
+    let (verdict, traces) = traced(&reviewer, root.path(), "{}", &[]).await;
+
+    assert_eq!(verdict.unwrap().explanation, "A log file.");
+    assert_eq!(requests_and_waits(traces), [Trace::Request { turn: 1 }]);
+    assert_eq!(server.join().unwrap().len(), 1);
 }
 
 #[tokio::test]

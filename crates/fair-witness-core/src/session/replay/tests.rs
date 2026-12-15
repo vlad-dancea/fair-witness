@@ -1,11 +1,13 @@
+use serde_json::json;
 use std::fs;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use super::*;
-use crate::review::{Input, MODEL_STEP, ReviewFuture, Reviewer, Trace};
+use crate::model::{Effort, ModelChoice};
+use crate::review::{Input, MODEL_STEP, ModelReviewer, ReviewFuture, Reviewer, Trace};
 use crate::session::fixtures::{Scripted, describe, down, fine, refused};
-use crate::testing::{GitRepo, empty_dmp};
+use crate::testing::{GitRepo, api, empty_dmp, fake_model_by, held, no_answer, tool_call};
 use crate::watcher::{Change, HiddenPaths};
 
 /// A reviewer that notes what the folder holds when it is asked, and otherwise answers as
@@ -228,6 +230,79 @@ async fn tries_a_failed_review_again_in_place_and_goes_on_after_one_it_gives_up(
             "three, b.csv gone: true",
         ]
     );
+}
+
+#[tokio::test]
+async fn tries_a_set_the_model_never_answers_once_more_and_waits_for_one_it_answers_slowly() {
+    let (repo, _) = history();
+    // Set 1 gets no answer at either attempt. Set 2 gets its answer half the review's time after
+    // it asked, as from a model that reasons for minutes, and the others at once.
+    let mut asked = 0;
+    let (url, server) = fake_model_by(5, move |_| {
+        asked += 1;
+        let verdict = tool_call(
+            "report_verdict",
+            json!({ "contradicts": false, "explanation": "Fine." }),
+        );
+        match asked {
+            1 | 2 => no_answer(),
+            3 => {
+                let (release, released) = std::sync::mpsc::channel::<()>();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(1));
+                    drop(release);
+                });
+                held(verdict, released)
+            }
+            _ => verdict.into(),
+        }
+    });
+    let reviewer = ModelReviewer::with_review_timeout(
+        &api(&url, None),
+        ModelChoice {
+            model: "test".to_string(),
+            effort: Effort::default(),
+        },
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    // As many waits as a failed set gets in `run`, but short.
+    let replay =
+        open(&repo).reviewing(
+            ReviewOptions::new(empty_dmp(), Arc::new(reviewer))
+                .retry_waits(vec![Duration::from_millis(1); 5]),
+        );
+    let started = std::time::Instant::now();
+
+    let events = reported(replay).await;
+
+    let took = started.elapsed();
+    let flow: Vec<String> = events.iter().map(describe).collect();
+    assert_eq!(
+        flow,
+        [
+            r#"#1 changes [Created("data/a.csv")]"#,
+            "#1 reviewing",
+            "#1 attempt 1 failed, again in 1 ms: the model test gave no verdict within 2 s",
+            "#1 reviewing",
+            "#1 attempt 2 failed, no more by itself: the model test gave no verdict within 2 s",
+            r#"#2 changes [Created("b.csv"), Changed("data/a.csv")]"#,
+            "#2 reviewing",
+            "#2 verdict: contradicts false []: Fine.",
+            r#"#3 changes [Deleted("b.csv")]"#,
+            "#3 reviewing",
+            "#3 verdict: contradicts false []: Fine.",
+            r#"#4 changes [Changed("data/a.csv")]"#,
+            "#4 reviewing",
+            "#4 verdict: contradicts false []: Fine.",
+        ]
+    );
+    // The two reviews of set 1 and the wait for set 2, with no request sent again.
+    assert!(
+        took >= Duration::from_secs(5) && took < Duration::from_secs(9),
+        "{took:?}"
+    );
+    assert_eq!(server.join().unwrap().len(), 5);
 }
 
 #[tokio::test]
