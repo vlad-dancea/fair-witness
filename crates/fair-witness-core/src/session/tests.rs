@@ -371,7 +371,7 @@ async fn fails_a_change_set_the_api_does_not_answer_and_reviews_the_next() {
             "#1 request 1",
             "#1 failed: the model test gave no verdict within 2 s",
             "#1 model failed: the model test gave no verdict within 2 s",
-            "#1 attempt 1 failed, again in 60000 ms: the model test gave no verdict within 2 s",
+            "#1 attempt 1 failed, no more by itself: the model test gave no verdict within 2 s",
             r#"#2 changes [Created("survey.csv")]"#,
             "#2 reviewing",
             "#2 DMP File ec89159f21fc",

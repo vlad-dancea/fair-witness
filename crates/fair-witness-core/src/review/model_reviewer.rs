@@ -1,6 +1,7 @@
 mod retry;
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use tokio::sync::Notify;
 
 use super::prompt::{self, SYSTEM_PROMPT};
 use super::provider::{Api, Failure, classify, message, openai_compatible, why_failed};
-use super::reviewer::{Input, ReviewFuture, Reviewer};
+use super::reviewer::{Input, ReviewFuture, Reviewer, TooSlow};
 use super::secret;
 use super::tools::Tools;
 use super::{Trace, Verdict};
@@ -253,7 +254,14 @@ impl Reviewer for ModelReviewer {
     ) -> ReviewFuture<'a> {
         Box::pin(async move {
             let choice = self.choice();
-            let reviewed = self.converse(input, &choice, trace);
+            // Whether the last thing the review did was to send a request, which the model was
+            // then still answering, rather than to wait before one goes again.
+            let asking = AtomicBool::new(false);
+            let noting = |event: Trace| {
+                asking.store(matches!(event, Trace::Request { .. }), Ordering::Relaxed);
+                trace(event);
+            };
+            let reviewed = self.converse(input, &choice, &noting);
             match tokio::time::timeout(self.review_timeout, reviewed).await {
                 Ok(reviewed) => reviewed,
                 Err(_) => {
@@ -263,7 +271,11 @@ impl Reviewer for ModelReviewer {
                         spoken(self.review_timeout)
                     );
                     trace(Trace::Failed(why.clone()));
-                    Err(anyhow!(why))
+                    if asking.load(Ordering::Relaxed) {
+                        Err(anyhow::Error::new(TooSlow(why)))
+                    } else {
+                        Err(anyhow!(why))
+                    }
                 }
             }
         })

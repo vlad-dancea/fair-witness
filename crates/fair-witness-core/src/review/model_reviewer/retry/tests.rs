@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::model::{Effort, ModelChoice};
+use crate::review::TooSlow;
 use crate::review::model_reviewer::fixtures::{reviewer, traced, verdict};
 use crate::review::model_reviewer::{MAX_ANSWER, REVIEW_TIMEOUT};
 use crate::testing::{
@@ -473,6 +474,8 @@ async fn gives_up_on_a_review_that_runs_out_of_time_while_waiting() {
 
         let e = reviewed.unwrap_err();
         assert_eq!(e.to_string(), "the model test gave no verdict within 1 s");
+        // A wait that runs out the time says nothing about how fast the model answers.
+        assert!(!e.is::<TooSlow>(), "{e:#}");
         assert!(
             asked.elapsed() < Duration::from_secs(2),
             "{:?}",

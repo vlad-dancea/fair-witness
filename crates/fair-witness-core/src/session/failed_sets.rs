@@ -6,7 +6,7 @@ use tokio::time::Instant;
 
 use super::event::{Event, Events};
 use crate::millis;
-use crate::review::Refused;
+use crate::review::{Refused, TooSlow};
 use crate::watcher::Change;
 
 /// How long a change set whose review failed waits before each further attempt. Its reviews have
@@ -56,8 +56,8 @@ impl Retries {
     }
 
     /// Counts a review of `pending` that failed with `error`, and gives the event that says so
-    /// and how long to wait before the next attempt, if there is one. A refusal gets no timed
-    /// attempts, since it would only come back.
+    /// and how long to wait before the next attempt, if there is one. A refusal and a review the
+    /// model was too slow for get no timed attempts, since they would only come back.
     pub(super) fn after_failure(
         &self,
         set: usize,
@@ -65,9 +65,11 @@ impl Retries {
         error: &anyhow::Error,
     ) -> (Event, Option<Duration>) {
         pending.failures += 1;
-        let wait = match error.downcast_ref::<Refused>() {
-            Some(_) => None,
-            None => self.waits.get(pending.waited).copied(),
+        let again_alike = error.is::<Refused>() || error.is::<TooSlow>();
+        let wait = if again_alike {
+            None
+        } else {
+            self.waits.get(pending.waited).copied()
         };
         pending.waited += usize::from(wait.is_some());
         let event = Event::ReviewFailed {
@@ -125,7 +127,8 @@ impl FailedSets {
 
     /// Takes in the verdict on the set `by`, for `changes`. A review reads the folder as it is
     /// then, so the verdict also covers those paths in older sets, and it shows that the API
-    /// works again, so the waits end. A refusal stays, since a verdict does not lift it.
+    /// works again, so the waits end. A set without a timed attempt stays, since a verdict does
+    /// not make a refusal or a slow model go away.
     pub(super) fn settle(&mut self, by: usize, changes: &[Change], events: &Events) {
         let covered: HashSet<&Path> = changes.iter().flat_map(Change::paths).collect();
         self.sets.retain(|&set, pending| {

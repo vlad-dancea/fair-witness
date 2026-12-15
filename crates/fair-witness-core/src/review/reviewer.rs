@@ -33,6 +33,20 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
+/// The error of a review that ran out of time while the model was still answering, which it
+/// would most likely do again for the same changes, so that trying again later would hold up the
+/// next sets for nothing.
+#[derive(Debug)]
+pub struct TooSlow(pub String);
+
+impl fmt::Display for TooSlow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TooSlow {}
+
 pub type ReviewFuture<'a> = Pin<Box<dyn Future<Output = Result<Verdict>> + Send + 'a>>;
 
 /// Whatever gives a verdict on a change set, which is the model outside tests.

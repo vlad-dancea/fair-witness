@@ -20,7 +20,7 @@ pub use pre_filters::{
 };
 pub use prompt::first_message;
 pub use provider::{Api, list_models};
-pub use reviewer::{Input, Refused, ReviewFuture, Reviewer};
+pub use reviewer::{Input, Refused, ReviewFuture, Reviewer, TooSlow};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "VerdictFields")]
