@@ -92,14 +92,16 @@ pub(super) struct AiArgs {
         env = "FAIR_WITNESS_JEV_URL",
         value_name = "URL",
         default_value = "https://openrouter.ai/api/v1",
+        value_parser = WebUrl::parse,
         help = "Base URL of OpenRouter's System One API, which answers for Jev in jev-set and \
                 jev-files, or of a proxy in front of it"
     )]
-    pub(super) jev_url: String,
+    pub(super) jev_url: WebUrl,
     #[arg(
         long,
         env = "FAIR_WITNESS_JEV_API_KEY",
         hide_env_values = true,
+        value_name = "KEY",
         help = "OpenRouter API key for Jev at --jev-url, which fair-witness never saves. Jev on \
                 this machine, such as a proxy that adds the key, needs none"
     )]
@@ -215,7 +217,7 @@ impl AiArgs {
     }
 
     fn jev(&self) -> Result<Jev> {
-        let url = WebUrl::parse(&self.jev_url)?;
+        let url = &self.jev_url;
         if self.jev_api_key.is_none() && !url.on_this_machine() {
             let instead = match self.pre_filters.0.iter().any(|step| step.asks_jev()) {
                 true => "or pass --pre-filters=none to send every change set to the model",
@@ -226,7 +228,7 @@ impl AiArgs {
                  --jev-api-key, {instead}"
             );
         }
-        Jev::new(url, self.jev_api_key.clone())
+        Jev::new(url.clone(), self.jev_api_key.clone())
     }
 
     /// The waits between attempts at a failed set that `--retry-wait-ms` asks for, if it does.
@@ -409,7 +411,7 @@ mod tests {
         let args = parsed(&[]).unwrap();
 
         assert_eq!(args.pre_filters, DecidingSteps(vec![StepName::JevFiles]));
-        assert_eq!(args.jev_url, "https://openrouter.ai/api/v1");
+        assert_eq!(args.jev_url.as_str(), "https://openrouter.ai/api/v1");
     }
 
     #[test]
