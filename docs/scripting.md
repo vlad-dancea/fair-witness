@@ -27,6 +27,7 @@ Each line on stdout is one event, the same as in the events log in `.fair-witnes
 | `event` | Fields | When it comes |
 |---|---|---|
 | `changes` | `set`, `changes`, `since_last_run`, `commit` | A change set ended. Each entry of `changes` is `{"created":path}`, `{"changed":path}`, `{"deleted":path}` or `{"renamed":{"from":path,"to":path}}`. `since_last_run` is `true` on the set of changes made while `run` was off, as [While `run` is off](how-reviews-work.md#while-run-is-off) describes. `commit` is the id of the git commit that the set holds, and only `replay` gives it, as [Replaying a git history](#replaying-a-git-history) describes |
+| `hidden` | `commit`, `paths` | A replayed commit changed only `paths` that `--hide` hides, besides files that are ignored, so it gets no set and no review. Only `replay` gives it, as [Hiding paths](#hiding-paths) describes |
 | `reviewing` | `set` | A review of the set starts, for the first attempt and for each later one |
 | `trace` | `set`, `trace` | The model's review did something, as the debug pane shows it. [Traces](#traces) lists them |
 | `step` | `set`, `step`, `shadow`, `outcome`, `elapsed_ms`, `measures`, `details` | A step of the review ended on the set, after `elapsed_ms` milliseconds. [Steps](#steps) explains the fields |
@@ -194,6 +195,24 @@ A set holds what one commit changed, so it can differ from the sets that `run` w
 - A symlink and a binary file are files like any other.
 - Git LFS files appear as the pointer files that git stores, since `replay` reads no LFS setup.
 - `replay` ignores the global and system git configuration, the attributes file of your user and the git variables of a calling process, such as `GIT_DIR`. The same repository gives the same sets and the same files on every machine with the same git version.
+
+### Hiding paths
+
+`--hide` and `--hide-file` keep paths away from the reviews, such as a copy of the DMP that a project keeps among its files, from which the model could read the answer instead of finding it. Each pattern has the syntax of a `.gitignore` line and is matched against the path in the repository. `plan/` hides every folder named `plan` and what it holds, `/plan/` only the one at the top, and `*madmp*.json` every file with such a name. A `!` pattern takes a path back from an earlier pattern, unless a folder above it is hidden. It cannot take back what `replay` ignores anyway.
+
+```sh
+fair-witness replay ~/research/my-project --dmp-file dmp.json --hide 'docs/dmp/' --hide-file hidden.txt
+```
+
+A hidden path is left out of every set, as an ignored path is. A rename into a hidden path is a deletion, and a rename out of one is a creation. `list_changes` and `list_dir` never show a hidden path, and `read_file` answers for one as for a path that does not exist. Jev's pre-filters read the files through the same rules, so no request to Jev holds one either. A commit that changed only hidden paths gets no set. Instead `replay` prints a `hidden` event with the commit and the hidden paths it changed, so a script can count those commits:
+
+```
+{"time":"2026-11-12T09:14:05.204Z","event":"hidden","commit":"9c1f0e2a7b3d4c5e6f708192a3b4c5d6e7f80912","paths":["docs/dmp/final-madmp.json"]}
+```
+
+Before the events, stderr names the patterns in their order as a JSON list, such as `Hides the paths that these patterns match: ["docs/dmp/","*madmp*.json"]`, so the replay can be run again with them. A pattern that is not valid stops `replay` before it clones, with exit code 2.
+
+A file that copies a hidden file's text under another name is not hidden. `run` has no `--hide`, because it reads `.fair-witness/ignore`, whose rules leave paths out of the sets and the reviews in the same way.
 
 ### Verdicts
 
