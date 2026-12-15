@@ -7,14 +7,13 @@ use anyhow::anyhow;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::fixtures::{Scripted, describe, descriptions, down, fine, refused, statuses};
+use super::fixtures::{Gives, Scripted, describe, descriptions, down, fine, refused, statuses};
 use super::{Event, Record, ReviewOptions, Session};
 use crate::dmp::{DamapDmp, Dmp, DmpOrigin, DmpVersion};
 use crate::model::{Effort, ModelChoice};
 use crate::project::{Credentials, DamapLogin, Project};
 use crate::review::{
-    FileTypes, Input, ModelReviewer, PreFilter, ReviewFuture, Reviewer, Step, StepFuture,
-    StepOutcome, StepRun, Trace,
+    FileTypes, Input, ModelReviewer, PreFilter, ReviewFuture, Reviewer, StepOutcome, Trace,
 };
 use crate::state::StateKeeper;
 use crate::testing::{
@@ -915,23 +914,6 @@ async fn reviews_each_set_against_the_plan_as_damap_has_it_then() {
         2,
         "refreshes once before each review"
     );
-}
-
-/// A pre-filter named `.0` that gives what `.1` makes.
-pub(super) struct Gives(
-    pub(super) &'static str,
-    pub(super) fn() -> anyhow::Result<StepOutcome>,
-);
-
-impl Step for Gives {
-    fn name(&self) -> &'static str {
-        self.0
-    }
-
-    fn run<'a>(&'a self, _: &'a Input<'a>) -> StepFuture<'a> {
-        let outcome = (self.1)();
-        Box::pin(async move { StepRun::from(outcome) })
-    }
 }
 
 /// Reviews a new `analysis.py` with `pre_filters` and a model that finds nothing wrong, and gives

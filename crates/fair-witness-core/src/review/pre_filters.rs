@@ -82,8 +82,9 @@ pub trait Step: Send + Sync {
 /// A step other than the model, and whether its outcome counts.
 #[derive(Clone)]
 pub enum PreFilter {
-    /// A verdict of the step ends the review, so the model never sees the set, and its failure
-    /// fails the review.
+    /// A verdict of the step ends the review, so the model never sees the set. When the step
+    /// leaves the set undecided or fails, the set goes on to the next deciding step and then the
+    /// model, and the log records the failure.
     Deciding(Arc<dyn Step>),
     /// The log records what the step made of the set, and the review goes on as if it did not
     /// run. The step runs at the same time as the rest of the review, so the model starts when

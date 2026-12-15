@@ -226,10 +226,12 @@ impl ReviewLoop {
         }
     }
 
-    /// Runs the deciding pre-filters until one decides, and otherwise the model.
+    /// Runs the deciding pre-filters until one decides, and otherwise the model. A pre-filter
+    /// that fails passes the set on like one that leaves it undecided, since the model checks
+    /// everything a pre-filter could.
     async fn judge(&self, set: usize, input: &Input<'_>) -> Result<(&'static str, Verdict)> {
         for pre_filter in self.pre_filters.iter().filter(|p| !p.is_shadow()) {
-            if let StepOutcome::Decided(verdict) = self.run_step(set, pre_filter, input).await? {
+            if let Ok(StepOutcome::Decided(verdict)) = self.run_step(set, pre_filter, input).await {
                 return Ok((pre_filter.step().name(), verdict));
             }
         }
@@ -358,7 +360,7 @@ mod tests {
     use super::*;
     use crate::dmp::{DmpFuture, DmpOrigin};
     use crate::review::{ReviewFuture, Step, StepFuture};
-    use crate::session::fixtures::{Scripted, describe, down, fine, refused, statuses};
+    use crate::session::fixtures::{Gives, Scripted, describe, down, fine, refused, statuses};
     use crate::session::{Event, Record};
     use crate::testing::{empty_dmp, rda_dmp};
     use crate::watcher::Change;
@@ -416,6 +418,20 @@ mod tests {
                 records.push(record);
             }
             records
+        }
+
+        /// What the log says of the steps, the verdicts and the failures.
+        fn steps(&mut self) -> Vec<String> {
+            self.records()
+                .iter()
+                .filter(|record| {
+                    matches!(
+                        record.event,
+                        Event::Step { .. } | Event::Verdict { .. } | Event::ReviewFailed { .. }
+                    )
+                })
+                .map(|record| describe(&record.event))
+                .collect()
         }
 
         fn failures(&mut self) -> Vec<String> {
@@ -799,25 +815,173 @@ mod tests {
             started,
             "the model does not wait for the shadow step"
         );
-        let steps: Vec<String> = reviews
-            .records()
-            .iter()
-            .filter(|record| {
-                matches!(
-                    record.event,
-                    Event::Step { .. } | Event::Verdict { .. } | Event::ReviewFailed { .. }
-                )
-            })
-            .map(|record| describe(&record.event))
-            .collect();
         assert_eq!(
-            steps,
+            reviews.steps(),
             [
                 "#1 model decided: contradicts false",
                 "#1 hangs in shadow failed: no answer within 60 s",
                 "#1 verdict: contradicts false []: Fine.",
             ]
         );
+    }
+
+    fn clears() -> anyhow::Result<StepOutcome> {
+        fine().map(StepOutcome::Decided)
+    }
+
+    fn objects() -> anyhow::Result<StepOutcome> {
+        Ok(StepOutcome::Decided(Verdict {
+            contradicts: true,
+            updates: Vec::new(),
+            explanation: "Objects.".to_string(),
+        }))
+    }
+
+    fn passes() -> anyhow::Result<StepOutcome> {
+        Ok(StepOutcome::Undecided { finding: None })
+    }
+
+    /// Reviews a new `a.csv` with `pre_filters` and a model that finds it fine, and gives back
+    /// what the log says of the steps and the verdict, the paths the model was asked about and
+    /// how long the model waited before it was asked.
+    async fn judged(pre_filters: Vec<PreFilter>) -> (Vec<String>, Vec<String>, Option<Duration>) {
+        let scripted = Scripted::new([fine()]);
+        let mut reviews = Reviews::new(scripted.clone());
+        reviews.review_loop.pre_filters = pre_filters;
+        let (queue, queued) = mpsc::unbounded_channel();
+        queue.send(created(1, "a.csv")).unwrap();
+        drop(queue);
+        let started = Instant::now();
+
+        reviews.review_loop.run(queued).await;
+
+        let asked_after = scripted
+            .asked
+            .lock()
+            .unwrap()
+            .first()
+            .map(|(at, _)| at.duration_since(started));
+        (reviews.steps(), scripted.paths(), asked_after)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn takes_the_verdict_of_a_deciding_step_and_never_asks_the_model() {
+        let (steps, asked, _) = judged(vec![PreFilter::Deciding(Arc::new(Gives(
+            "jev-files",
+            clears,
+        )))])
+        .await;
+
+        assert_eq!(
+            steps,
+            [
+                "#1 jev-files decided: contradicts false",
+                "#1 verdict by jev-files: contradicts false []: Fine.",
+            ]
+        );
+        assert!(asked.is_empty(), "{asked:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn asks_the_model_about_a_set_the_deciding_step_passes_on() {
+        let (steps, asked, _) = judged(vec![PreFilter::Deciding(Arc::new(Gives(
+            "jev-files",
+            passes,
+        )))])
+        .await;
+
+        assert_eq!(
+            steps,
+            [
+                "#1 jev-files undecided: None",
+                "#1 model decided: contradicts false",
+                "#1 verdict: contradicts false []: Fine.",
+            ]
+        );
+        assert_eq!(asked, ["a.csv"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn asks_the_model_about_a_set_whose_deciding_step_failed_and_logs_the_failure() {
+        let (steps, asked, _) = judged(vec![PreFilter::Deciding(Arc::new(Gives(
+            "jev-files",
+            || Err(anyhow!("Jev answered 500 Internal Server Error: down")),
+        )))])
+        .await;
+
+        assert_eq!(
+            steps,
+            [
+                "#1 jev-files failed: Jev answered 500 Internal Server Error: down",
+                "#1 model decided: contradicts false",
+                "#1 verdict: contradicts false []: Fine.",
+            ]
+        );
+        assert_eq!(asked, ["a.csv"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn asks_the_model_a_minute_after_a_deciding_step_that_never_answers() {
+        let (steps, asked, asked_after) = judged(vec![PreFilter::Deciding(Arc::new(Hangs))]).await;
+
+        assert_eq!(
+            steps,
+            [
+                "#1 hangs failed: no answer within 60 s",
+                "#1 model decided: contradicts false",
+                "#1 verdict: contradicts false []: Fine.",
+            ]
+        );
+        assert_eq!(asked, ["a.csv"]);
+        assert_eq!(asked_after, Some(STEP_WITHIN));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn runs_the_deciding_steps_in_order_until_the_first_verdict() {
+        let (steps, asked, _) = judged(vec![
+            PreFilter::Deciding(Arc::new(Gives("fails", || Err(anyhow!("down"))))),
+            PreFilter::Deciding(Arc::new(Gives("passes", passes))),
+            PreFilter::Deciding(Arc::new(Gives("clears", clears))),
+            PreFilter::Deciding(Arc::new(Gives("objects", objects))),
+        ])
+        .await;
+
+        assert_eq!(
+            steps,
+            [
+                "#1 fails failed: down",
+                "#1 passes undecided: None",
+                "#1 clears decided: contradicts false",
+                "#1 verdict by clears: contradicts false []: Fine.",
+            ]
+        );
+        assert!(asked.is_empty(), "{asked:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn logs_the_shadow_steps_beside_the_deciding_ones_and_lets_them_change_nothing() {
+        let (steps, asked, _) = judged(vec![
+            PreFilter::Shadow(Arc::new(Gives("objects", objects))),
+            PreFilter::Deciding(Arc::new(Gives("passes", passes))),
+            PreFilter::Shadow(Arc::new(Gives("clears", clears))),
+        ])
+        .await;
+
+        let (verdict, logged) = steps.split_last().unwrap();
+        let mut logged = logged.to_vec();
+        // The shadow steps run beside the deciding ones, in no fixed order.
+        logged.sort();
+        assert_eq!(
+            logged,
+            [
+                "#1 clears in shadow decided: contradicts false",
+                "#1 model decided: contradicts false",
+                "#1 objects in shadow decided: contradicts true",
+                "#1 passes undecided: None",
+            ]
+        );
+        assert_eq!(verdict, "#1 verdict: contradicts false []: Fine.");
+        assert_eq!(asked, ["a.csv"]);
     }
 
     /// A reviewer that replies twice, with tokens, and then decides the set is fine.
